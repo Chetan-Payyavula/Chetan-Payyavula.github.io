@@ -5,52 +5,25 @@ const SIM_RATE = 10;              // race seconds per real second at 1x
 const PTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 const LENGTHS = { sprint: 12, short: 20, medium: 30, long: 44 };
 
+// 2026 grid. color = timing-tower colour, body/accent/accent2 = car livery
+const T = (name, short, color, body, accent, accent2, aero, power, rel, drivers) => ({ name, short, color, body, accent, accent2, aero, power, rel, drivers });
+const D = (name, code, pace, craft, tyre, wet) => ({ name, code, pace, craft, tyre, wet });
 const TEAMS = [
-  { name: 'Apex Velocity', short: 'APX', color: '#e8262c', aero: 90, power: 89, rel: 87, drivers: [
-    { name: 'Luca Ferrand', code: 'FER', pace: 94, craft: 89, tyre: 84, wet: 86 },
-    { name: 'Kai Sorensen', code: 'SOR', pace: 89, craft: 84, tyre: 86, wet: 80 }] },
-  { name: 'Nordlicht GP', short: 'NRD', color: '#18c7b3', aero: 89, power: 90, rel: 89, drivers: [
-    { name: 'Jonas Weber', code: 'WEB', pace: 92, craft: 90, tyre: 88, wet: 90 },
-    { name: 'Mateo Ruiz', code: 'RUI', pace: 88, craft: 85, tyre: 85, wet: 82 }] },
-  { name: 'Ember Motorsport', short: 'EMB', color: '#ff8a1f', aero: 89, power: 88, rel: 86, drivers: [
-    { name: 'Oscar Lindqvist', code: 'LIN', pace: 93, craft: 87, tyre: 87, wet: 84 },
-    { name: 'Theo Marchetti', code: 'MAR', pace: 90, craft: 88, tyre: 82, wet: 85 }] },
-  { name: 'Bluefin Racing', short: 'BLF', color: '#2f6bff', aero: 88, power: 87, rel: 88, drivers: [
-    { name: 'Aiden Brooks', code: 'BRO', pace: 91, craft: 86, tyre: 83, wet: 88 },
-    { name: 'Yuki Tanabe', code: 'TAN', pace: 87, craft: 83, tyre: 86, wet: 81 }] },
-  { name: 'Viper GP', short: 'VPR', color: '#2fbf4a', aero: 85, power: 86, rel: 84, drivers: [
-    { name: 'Rafael Costa', code: 'COS', pace: 89, craft: 88, tyre: 80, wet: 86 },
-    { name: 'Emil Novak', code: 'NOV', pace: 86, craft: 82, tyre: 85, wet: 80 }] },
-  { name: 'Halcyon F1', short: 'HAL', color: '#d6dbe2', aero: 85, power: 86, rel: 89, drivers: [
-    { name: 'Nathan Cole', code: 'COL', pace: 88, craft: 85, tyre: 88, wet: 83 },
-    { name: 'Felix Arnaud', code: 'ARN', pace: 86, craft: 84, tyre: 84, wet: 82 }] },
-  { name: 'Kitsune Racing', short: 'KIT', color: '#ff4fa3', aero: 84, power: 84, rel: 83, drivers: [
-    { name: 'Hiro Sakamoto', code: 'SAK', pace: 88, craft: 83, tyre: 82, wet: 87 },
-    { name: 'Dev Malhotra', code: 'MAL', pace: 85, craft: 82, tyre: 84, wet: 79 }] },
-  { name: 'Monolith GP', short: 'MON', color: '#c9a227', aero: 83, power: 85, rel: 85, drivers: [
-    { name: 'Sasha Ivanov', code: 'IVA', pace: 87, craft: 86, tyre: 81, wet: 84 },
-    { name: 'Ben Okafor', code: 'OKA', pace: 85, craft: 80, tyre: 86, wet: 78 }] },
-  { name: 'Aurora Works', short: 'AUR', color: '#8b5cf6', aero: 82, power: 83, rel: 82, drivers: [
-    { name: 'Leo Fontaine', code: 'FON', pace: 86, craft: 84, tyre: 83, wet: 82 },
-    { name: 'Arjun Rao', code: 'RAO', pace: 84, craft: 81, tyre: 82, wet: 80 }] },
-  { name: 'Sabre Racing', short: 'SAB', color: '#f5d90a', aero: 81, power: 82, rel: 80, drivers: [
-    { name: 'Max Hollis', code: 'HOL', pace: 85, craft: 83, tyre: 80, wet: 83 },
-    { name: 'Tomas Vidal', code: 'VID', pace: 83, craft: 80, tyre: 83, wet: 79 }] },
+  T('McLaren', 'MCL', '#FF8000', '#FF8000', '#1a1a1a', '#47c7fc', 90, 90, 88, [D('Lando Norris', 'NOR', 95, 90, 89, 88), D('Oscar Piastri', 'PIA', 93, 89, 90, 86)]),
+  T('Mercedes', 'MER', '#27F4D2', '#2b2f33', '#27F4D2', '#c8ccd0', 90, 91, 89, [D('George Russell', 'RUS', 93, 89, 88, 90), D('Kimi Antonelli', 'ANT', 91, 86, 84, 87)]),
+  T('Red Bull Racing', 'RBR', '#3671C6', '#1b2a5c', '#e10600', '#ffc906', 88, 90, 86, [D('Max Verstappen', 'VER', 96, 96, 90, 97), D('Isack Hadjar', 'HAD', 88, 85, 84, 85)]),
+  T('Ferrari', 'FER', '#E8002D', '#dc0000', '#ffffff', '#ffd700', 90, 90, 87, [D('Charles Leclerc', 'LEC', 94, 90, 86, 88), D('Lewis Hamilton', 'HAM', 92, 94, 92, 95)]),
+  T('Williams', 'WIL', '#1868DB', '#1868db', '#ffffff', '#0b1f4d', 86, 87, 87, [D('Carlos Sainz', 'SAI', 90, 90, 90, 88), D('Alexander Albon', 'ALB', 88, 88, 88, 86)]),
+  T('Racing Bulls', 'RB', '#6692FF', '#f2f4f8', '#1634cb', '#e10600', 85, 85, 86, [D('Liam Lawson', 'LAW', 85, 84, 82, 82), D('Arvid Lindblad', 'LIN', 84, 82, 82, 82)]),
+  T('Alpine', 'ALP', '#FF87BC', '#0a62c4', '#ff87bc', '#0b1530', 85, 86, 85, [D('Pierre Gasly', 'GAS', 87, 87, 86, 87), D('Franco Colapinto', 'COL', 84, 83, 82, 82)]),
+  T('Haas', 'HAA', '#B6BABD', '#f0f0f0', '#1a1a1a', '#e10600', 84, 85, 85, [D('Esteban Ocon', 'OCO', 86, 87, 85, 88), D('Oliver Bearman', 'BEA', 86, 85, 84, 84)]),
+  T('Aston Martin', 'AMR', '#229971', '#006f62', '#cedc00', '#0b2b26', 83, 84, 84, [D('Fernando Alonso', 'ALO', 90, 95, 92, 94), D('Lance Stroll', 'STR', 83, 82, 82, 85)]),
+  T('Audi', 'AUD', '#FF2D2D', '#9aa1a8', '#1a1a1a', '#f50537', 83, 84, 84, [D('Nico Hülkenberg', 'HUL', 86, 88, 88, 89), D('Gabriel Bortoleto', 'BOR', 86, 84, 85, 85)]),
+  T('Cadillac', 'CAD', '#C9A34E', '#141414', '#ffffff', '#c9a34e', 81, 82, 83, [D('Sergio Pérez', 'PER', 86, 90, 92, 87), D('Valtteri Bottas', 'BOT', 86, 87, 88, 86)]),
 ];
 
-// base lap (s), tyre deg, overtaking difficulty 0-1, rain chance, pit loss (s), safety-car likelihood, power sensitivity
-const TRACKS = [
-  { name: 'Sakhir', place: 'Bahrain', base: 92, deg: 1.25, ot: 0.35, rain: 0.03, pitLoss: 22, sc: 0.35, pw: 0.5, seed: 11 },
-  { name: 'Albert Park', place: 'Australia', base: 80, deg: 0.95, ot: 0.5, rain: 0.2, pitLoss: 20, sc: 0.65, pw: 0.45, seed: 23 },
-  { name: 'Monte Carlo', place: 'Monaco', base: 73, deg: 0.7, ot: 0.92, rain: 0.2, pitLoss: 19, sc: 0.65, pw: 0.2, seed: 37 },
-  { name: 'Silverstone', place: 'Great Britain', base: 88, deg: 1.15, ot: 0.45, rain: 0.45, pitLoss: 21, sc: 0.35, pw: 0.4, seed: 41 },
-  { name: 'Spa', place: 'Belgium', base: 106, deg: 1.0, ot: 0.3, rain: 0.6, pitLoss: 20, sc: 0.45, pw: 0.62, seed: 53 },
-  { name: 'Monza', place: 'Italy', base: 81, deg: 0.85, ot: 0.3, rain: 0.15, pitLoss: 24, sc: 0.35, pw: 0.75, seed: 61 },
-  { name: 'Suzuka', place: 'Japan', base: 91, deg: 1.2, ot: 0.55, rain: 0.4, pitLoss: 22, sc: 0.4, pw: 0.35, seed: 71 },
-  { name: 'Interlagos', place: 'Brazil', base: 71, deg: 1.05, ot: 0.35, rain: 0.55, pitLoss: 21, sc: 0.6, pw: 0.5, seed: 83 },
-  { name: 'Marina Bay', place: 'Singapore', base: 94, deg: 1.0, ot: 0.75, rain: 0.3, pitLoss: 27, sc: 0.85, pw: 0.25, seed: 97 },
-  { name: 'Las Vegas', place: 'USA', base: 94, deg: 0.8, ot: 0.3, rain: 0.02, pitLoss: 21, sc: 0.5, pw: 0.7, seed: 101 },
-];
+// real circuits, in 2026 calendar order (outlines + characteristics in tracks.js)
+const TRACKS = typeof F1_TRACKS !== 'undefined' ? F1_TRACKS : require('./tracks.js');
 
 const TYRES = {
   S: { name: 'Soft', color: '#ff3b3b', pace: 0, wear: 0.052, slick: true },
@@ -71,7 +44,7 @@ const UPGRADES = {
   simulator: { name: 'Driver simulator', desc: '+1 pace for both drivers', base: 5, step: 3, max: 4, fx: { pace: 1 } },
 };
 const zeroLv = () => Object.fromEntries(Object.keys(UPGRADES).map((k) => [k, 0]));
-const QSEG = [{ n: 'Q1', len: 540, keep: 15 }, { n: 'Q2', len: 450, keep: 10 }, { n: 'Q3', len: 390, keep: 0 }];
+const QSEG = [{ n: 'Q1', len: 540, keep: 16 }, { n: 'Q2', len: 450, keep: 10 }, { n: 'Q3', len: 390, keep: 0 }];
 
 /* ---------------- helpers ---------------- */
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -122,28 +95,32 @@ function newGame(code) {
     phase: 'lobby', code, round: 0, calendar: [],
     settings: { races: 6, len: 'short', equal: true, mode: 'versus' },
     players: [], teams: TEAMS.map((t, i) => ({
-      i, name: t.name, short: t.short, color: t.color, aero: t.aero, power: t.power, rel: t.rel,
+      i, name: t.name, short: t.short, color: t.color, body: t.body, accent: t.accent, accent2: t.accent2, aero: t.aero, power: t.power, rel: t.rel,
       owner: null, owners: [], money: 20, lv: zeroLv(), points: 0, obj: null,
-      drivers: t.drivers.map((d) => ({ ...d, points: 0, wins: 0, podiums: 0 })),
+      drivers: t.drivers.map((d) => ({ ...d, points: 0, wins: 0, podiums: 0, trained: 0 })),
     })),
     ready: {}, feed: [], feedId: 0, results: null, history: [],
   };
 }
 
 function startSeason(G) {
-  G.calendar = shuffle(TRACKS.map((_, i) => i)).slice(0, G.settings.races);
+  // a spread of real rounds, in calendar order (the full season when races = 23)
+  const n = Math.min(G.settings.races, TRACKS.length);
+  G.calendar = shuffle(TRACKS.map((_, i) => i)).slice(0, n).sort((a, b) => a - b);
   G.round = 0;
   for (const t of G.teams) {
     const base = TEAMS[t.i];
     Object.assign(t, { aero: base.aero, power: base.power, rel: base.rel, money: 20, points: 0, lv: zeroLv(), obj: null });
-    t.drivers = base.drivers.map((d) => ({ ...d, points: 0, wins: 0, podiums: 0 }));
+    t.drivers = base.drivers.map((d) => ({ ...d, points: 0, wins: 0, podiums: 0, trained: 0 }));
     if (G.settings.equal && t.owner) {         // same car and driver level for every player team
-      Object.assign(t, { aero: 88, power: 88, rel: 88 });
-      t.drivers.forEach((d, k) => Object.assign(d, { pace: k ? 87 : 90, craft: 86, tyre: 85, wet: 84 }));
+      Object.assign(t, { aero: 90, power: 90, rel: 88 });
+      t.drivers.forEach((d, k) => Object.assign(d, { pace: k ? 90 : 92, craft: 88, tyre: 87, wet: 87 }));
     }
+    if (!t.owner) aiSpend(G, t);
   }
   G.history = [];
-  return newRace(G);
+  G.race = null; G.results = null; G.feed = [];
+  G.phase = 'hq'; G.ready = {};
 }
 
 function feed(G, txt, k = 'info') {
@@ -176,7 +153,7 @@ function newRace(G) {
     });
   }
   startQuali(G);
-  feed(G, `Round ${G.round + 1}: ${track.name} (${track.place}). Qualifying is about to start: Q1 knocks out the slowest 5.`);
+  feed(G, `Round ${G.round + 1}: ${track.gp} at ${track.name}. Qualifying is about to start: Q1 knocks out the slowest 6.`);
   return R;
 }
 
@@ -374,7 +351,7 @@ function startRace(G) {
     c.used = [c.tyre];
     if (!TYRES[c.tyre].slick) c.wetUsed = true;
   }
-  feed(G, `Lights out and away we go at ${R.track.name}!`, 'sc');
+  feed(G, `Lights out and away we go in the ${R.track.gp}!`, 'sc');
   const ord = R.cars.slice().sort((a, b) => a.grid - b.grid);
   for (const c of ord) computeLap(G, c, 1);
 }
@@ -770,13 +747,10 @@ function finishRace(G) {
   const money = {};
   for (const t of G.teams) {
     const pts = rows.filter((r) => r.ti === t.i).reduce((s, r) => s + r.pts, 0);
-    const earn = +(3 + pts * 0.5).toFixed(1);
+    const earn = +(4 + pts * 0.2).toFixed(1);
     t.money = +(t.money + earn).toFixed(1);
     money[t.i] = { pts, earn };
-    if (t.owner === null) {             // AI teams develop their cars too
-      t.aero = Math.min(99, t.aero + Math.round(rnd(0, 1.6)));
-      t.power = Math.min(99, t.power + Math.round(rnd(0, 1.6)));
-    }
+    if (t.owner === null) aiSpend(G, t);   // AI teams earn and spend under the same rules as players
   }
   for (const t of G.teams) if (t.obj) money[t.i].obj = { txt: t.obj.txt, done: t.obj.done, reward: t.obj.reward };
   G.results = { round: G.round, ti: R.ti, rows, money, fastest: R.fastest.car != null ? { code: getDriver(G, R.cars[R.fastest.car]).code, t: R.fastest.t } : null };
@@ -800,10 +774,35 @@ function buy(G, ti, k) {
   return true;
 }
 
+// AI teams buy upgrades with their prize money, mostly the big aero/power parts, now and then something else
+function aiSpend(G, t) {
+  for (let n = 0; n < 2; n++) {
+    if (Math.random() < 0.25) return;
+    const opts = Object.keys(UPGRADES).filter((k) => (UPGRADES[k].max == null || t.lv[k] < UPGRADES[k].max) && t.money >= upgradeCost(k, t.lv[k]));
+    if (!opts.length) return;
+    const main = opts.filter((k) => UPGRADES[k].fx.aero || UPGRADES[k].fx.power);
+    buy(G, t.i, main.length && Math.random() < 0.75 ? pick(main) : pick(opts));
+  }
+}
+
 function nextRound(G) {
   G.round++;
-  if (G.round >= G.calendar.length) { G.phase = 'final'; G.race = null; G.ready = {}; return; }
-  newRace(G);
+  G.race = null; G.ready = {};
+  G.phase = G.round >= G.calendar.length ? 'final' : 'hq';
+}
+
+// driver training between races: +1 to one skill, a little more expensive each time
+const TRAIN = { pace: 'Speed', craft: 'Racecraft', tyre: 'Tyre management', wet: 'Wet weather' };
+const trainCost = (d) => +(2 + 0.5 * (d.trained || 0)).toFixed(1);
+function train(G, ti, di, stat) {
+  const t = G.teams[ti], d = t && t.drivers[di];
+  if (!d || !TRAIN[stat] || d[stat] >= 99) return false;
+  const cost = trainCost(d);
+  if (t.money < cost) return false;
+  t.money = +(t.money - cost).toFixed(1);
+  d[stat] = Math.min(99, d[stat] + 1);
+  d.trained = (d.trained || 0) + 1;
+  return true;
 }
 
 function driverStandings(G) {
@@ -815,6 +814,6 @@ function teamStandings(G) { return G.teams.slice().sort((a, b) => b.points - a.p
 const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd, pick, gauss, wetLoss, wearLoss, wetClass, wetness,
   makeWeather, newGame, startSeason, newRace, startRace, advance, process, requestBox, cancelBox, raceView, progress, finishRace,
   buy, nextRound, driverStandings, teamStandings, fmtLap, feed, upgradeCost, getDriver, getTeam, engineerCall, wearRate,
-  QSEG, qualiView, qStartRun, zeroLv };
+  QSEG, qualiView, qStartRun, zeroLv, TRAIN, trainCost, train };
 if (typeof module !== 'undefined') module.exports = Sim;
 if (typeof window !== 'undefined') window.Sim = Sim;
