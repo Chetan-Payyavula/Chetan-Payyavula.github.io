@@ -3,6 +3,19 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
+const BUILD = '20261212133025';
+// Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
+// and reload onto it if this copy is older, so every friend runs the same version as the host.
+function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
+function checkVersion() {
+  return fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' }).then((r) => r.json()).then((j) => {
+    if (j && j.v && j.v !== BUILD) {
+      let tried = null; try { tried = sessionStorage.getItem('boxbox.reloadFor'); } catch (e) { /* ignore */ }
+      if (tried !== j.v) { try { sessionStorage.setItem('boxbox.reloadFor', j.v); } catch (e) { /* ignore */ } location.replace(freshUrl(j.v)); return true; }
+    }
+    return false;
+  }).catch(() => false);
+}
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const store = {
@@ -113,6 +126,7 @@ async function joinGame(code, name) {
     conn.on('open', () => { conn.send({ t: 'hello', name }); });
     conn.on('data', (msg) => {
       if (conn !== App.hostConn) return;              // a slow first attempt that opened late
+      if (msg.t === 'welcome' && msg.build && msg.build !== BUILD && !/^__/.test(BUILD)) { setBusy('Updating to the host\'s version…'); location.replace(freshUrl(msg.build)); return; }
       if (msg.t === 'welcome') { App.role = 'client'; App.online = true; App.myIds = [msg.id]; App.seat = msg.id; clearTimeout(timer); history.replaceState(null, '', `${location.pathname}?join=${code}`); }
       if (msg.t === 'state') { setBusy(null); App.S = { ...(App.S || {}), ...(msg.j ? JSON.parse(msg.j) : msg.s) }; App.recvAt = performance.now(); render(); }
       if (msg.t === 'denied') { setBusy(null); toast(msg.why); }
@@ -225,7 +239,7 @@ function handleCmd(cmd, origin) {
       Sim.feed(G, `${name} joined.`, 'chat');
     }
     App.conns.set(origin.peer, origin.conn);
-    origin.conn.send({ t: 'welcome', id: p.id });
+    origin.conn.send({ t: 'welcome', id: p.id, build: BUILD });
     changed();
     return;
   }
@@ -1497,6 +1511,7 @@ window.addEventListener('beforeunload', (e) => { if (App.role === 'host' && App.
 window.addEventListener('resize', () => { const s = S(); if (s && (s.phase === 'prerace' || s.phase === 'hq')) { App.built = null; render(); } });
 render();
 requestAnimationFrame(frame);
+if (!/^__/.test(BUILD)) checkVersion();
 window.App = App;
 window.Cam = Cam;
 })();
