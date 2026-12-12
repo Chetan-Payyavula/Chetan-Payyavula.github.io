@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261212142459';
+const BUILD = '20261212221050';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -167,7 +167,7 @@ function broadcast() {
   }
   App.lastSent = performance.now();
 }
-const STICKY = ['teams', 'feed', 'history', 'players', 'calendar', 'settings', 'results', 'seasonPrize', 'ready', 'market'];
+const STICKY = ['teams', 'feed', 'history', 'players', 'calendar', 'settings', 'results', 'seasonPrize', 'ready', 'market', 'staffMarket'];
 function changed() { save(); broadcast(); render(); }
 
 function snapshot() {
@@ -175,7 +175,7 @@ function snapshot() {
   return {
     phase: G.phase, code: G.code, online: App.online, round: G.round, calendar: G.calendar, settings: G.settings,
     players: G.players, ready: G.ready, feed: G.feed.slice(-40), results: G.results, history: G.history,
-    season: G.season, seasonPrize: G.seasonPrize, market: G.market,
+    season: G.season, seasonPrize: G.seasonPrize, market: G.market, staffMarket: G.staffMarket,
     teams: G.teams.map((t) => ({ ...t, drivers: t.drivers.map((d) => ({ ...d })) })),
     race: G.race && (G.phase === 'prerace' || G.phase === 'race') ? Sim.raceView(G) : null,
     quali: G.race && G.phase === 'quali' ? Sim.qualiView(G) : null,
@@ -322,6 +322,15 @@ function handleCmd(cmd, origin) {
       if (!team || G.phase !== 'hq' || !(cmd.di === 0 || cmd.di === 1) || (p.car != null && p.car !== cmd.di)) return;
       const r = Sim.signDriver(G, team.i, cmd.di, cmd.free != null ? { free: cmd.free } : { team: cmd.team, di: cmd.from });
       if (r) Sim.feed(G, `${team.name} sign ${r.in} for ${money(r.fee)}. ${r.out} leaves the team.`, 'chat');
+      break;
+    }
+    case 'hirestaff': { if (!team || G.phase !== 'hq') return; const c = Sim.hireCandidate(G, team.i, cmd.i); if (c) Sim.feed(G, `${team.name} hire ${c.name} as ${STAFF[c.role].name}.`, 'chat'); break; }
+    case 'order': {
+      const c = myCar();
+      if (!c || G.phase !== 'race' || ![null, 'hold', 'letby', 'attack', 'defend'].includes(cmd.o)) return;
+      c.order = cmd.o;
+      const msg = { hold: 'hold position behind your teammate', letby: 'let your teammate through', attack: 'pick up the pace, everything you have', defend: 'defend, cover the inside' }[cmd.o];
+      if (msg) Sim.feed(G, `📻 ${team.name} to ${team.drivers[c.di].code}: ${msg}.`, 'chat');
       break;
     }
     case 'invest': if (team && G.phase === 'hq' && Sim.investNext(G, team.i)) Sim.feed(G, `${team.name} put money into next season's car.`, 'chat'); break;
@@ -1008,10 +1017,17 @@ function hqMarket(t) {
   const row = (d, attrs, fee, tag) => `<div class="mrow"><div class="mn"><b>${esc(d.name)}</b><small>${tag} · OVR ${ovr(d)} · PACE ${d.pace} · ONE-LAP ${d.quali} · RACECRAFT ${d.craft} · TYRES ${d.tyre} · WET ${d.wet} · SALARY ${money(Sim.salaryOf(d))}/RACE</small></div>
     <div class="mb">${seats.map(({ d: cur, di }) => `<button class="btn red sm" ${attrs} data-di="${di}" data-seat="${t.seat}" ${t.money < fee ? 'disabled' : ''}>REPLACE ${esc(cur.code)} · ${money(fee)}</button>`).join('')}</div></div>`;
   const free = (s.market || []).map((d, i) => ({ d, i })).sort((a, b) => ovr(b.d) - ovr(a.d));
+  const tierList = (tier) => free.filter(({ d }) => (d.tier || 'F1') === tier).map(({ d, i }) => row(d, `data-signfree="${i}"`, Sim.signFee(d, false), d.pot ? `${tier} · POTENTIAL ${d.pot} · IMPROVES EVERY RACE` : 'FREE AGENT')).join('') || '<p class="hint">Nobody available.</p>';
+  const cands = (s.staffMarket || []).map((c, i) => ({ c, i })).sort((a, b) => a.c.role.localeCompare(b.c.role) || b.c.lv - a.c.lv);
   const rivals = s.teams.filter((x) => !x.owner && x.i !== t.i).flatMap((x) => x.drivers.map((d, di) => ({ d, x, di }))).sort((a, b) => ovr(b.d) - ovr(a.d));
   return `<section class="panel"><h4>YOUR DRIVERS</h4>${t.drivers.map((d) => `<div class="kv"><span><i class="sw" style="background:${t.color}"></i>${esc(d.name)}</span><b>OVR ${ovr(d)} · ${d.points} PTS · ${money(Sim.salaryOf(d))}/RACE</b></div>`).join('')}
       <p class="hint">Signing a driver replaces one of yours: they go to the free-agent list and keep their skills. Buying out another team's driver costs more; that team takes the best free agent.</p></section>
-    <section class="panel"><h4>FREE AGENTS</h4>${free.map(({ d, i }) => row(d, `data-signfree="${i}"`, Sim.signFee(d, false), 'FREE AGENT')).join('') || '<p class="hint">Nobody available.</p>'}</section>
+    <section class="panel"><h4>F1 FREE AGENTS</h4>${tierList('F1')}</section>
+    <section class="panel"><h4>FORMULA 2 <small>READY SOON · CHEAPER · GROW EVERY RACE</small></h4>${tierList('F2')}</section>
+    <section class="panel"><h4>FORMULA 3 <small>RAW TALENT · CHEAPEST · HIGHEST POTENTIAL</small></h4>${tierList('F3')}</section>
+    <section class="panel"><h4>STAFF MARKET <small>TEAM PRINCIPALS, ENGINEERS, PIT CREW BOSSES · NEW NAMES EVERY TWO RACES</small></h4>
+      ${cands.map(({ c, i }) => { const cur = t.staff[c.role] || 0; return `<div class="mrow"><div class="mn"><b>${esc(c.name)} · ${esc(STAFF[c.role].name)}</b><small>LEVEL ${c.lv} (${STAFF_LV[c.lv].toUpperCase()}) · YOURS NOW: LEVEL ${cur} · WAGE ${money(Sim.staffWage(c.lv))}/RACE · ${esc(STAFF[c.role].desc)}</small></div>
+        <div class="mb"><button class="btn ${c.lv > cur ? 'red' : 'dark'} sm" data-hire="${i}" data-seat="${t.seat}" ${t.money < c.fee ? 'disabled' : ''}>HIRE · ${money(c.fee)}</button></div></div>`; }).join('') || '<p class="hint">Nobody available.</p>'}</section>
     <section class="panel"><h4>BUY OUT A RIVAL'S DRIVER <small>AI TEAMS ONLY</small></h4>${rivals.map(({ d, x, di }) => row(d, `data-signteam="${x.i}" data-from="${di}"`, Sim.signFee(d, true), esc(x.name))).join('')}</section>`;
 }
 function lastRaceLines(t) {
@@ -1041,12 +1057,7 @@ function hqCar(t) {
   const ranked = s.teams.slice().sort((a, b) => (b.aero + b.power) - (a.aero + a.power));
   return `<div class="grid21">
     <section class="panel"><h4>CURRENT CAR</h4><p class="hint">AERO ${t.aero} (LEAGUE AVG ${avg('aero').toFixed(1)}) · POWER ${t.power} (LEAGUE AVG ${avg('power').toFixed(1)}) · RELIABILITY ${t.rel}${t.owners.length > 1 ? ` · SHARED BUDGET WITH ${esc(ownerName(t))}` : ''}</p>
-      ${Object.entries(UPGRADES).map(([k, u]) => {
-        const lv = t.lv[k] || 0, max = u.max ?? 6, maxed = u.max != null && lv >= u.max, cost = Sim.upgradeCost(k, lv, t);
-        const pend = (t.pending || []).filter((x) => x.k === k);
-        return `<div class="part"><div class="pn"><b>${u.name.toUpperCase()}</b><small>${u.desc} · BUILD TIME ${u.races || 1} RACE${(u.races || 1) > 1 ? 'S' : ''}</small></div><div class="pb">${bar(lv, 0, max)}<small>LEVEL ${lv}${u.max != null ? ` / ${u.max}` : ''}${pend.length ? ` · <span class="gold">${pend.map((x) => `${x.left} RACE${x.left > 1 ? 'S' : ''} PENDING`).join(', ')}</span>` : ''}</small></div>
-          <button class="btn red" data-buy="${k}" data-seat="${t.seat}" ${maxed || t.money < cost ? 'disabled' : ''}>${maxed ? 'MAXED' : money(cost)}</button></div>`;
-      }).join('')}
+      ${Object.entries(UPGRADES).filter(([, u]) => !u.pit).map(([k, u]) => upgradeRow(t, k, u)).join('')}
       <div class="avail">AVAILABLE BALANCE <b>${money(t.money)}</b></div>
       <p class="hint">Every part costs more at each level, and every purchase (${t.bought || 0} so far this season) makes the next one 3% dearer.${t.staff.td ? ` Your Technical Director takes ${t.staff.td * 5}% off.` : ''}</p>
       <h4 style="margin-top:18px">NEXT SEASON'S CAR</h4>
@@ -1057,13 +1068,24 @@ function hqCar(t) {
       <p class="hint">Power tracks reward the engine, twisty tracks reward aero. AI teams keep developing.</p></section>
   </div>`;
 }
+const bt = (t, u) => Math.max(1, (u.races || 1) - ((t.staff.eng || 0) >= 3 ? 1 : 0));
+function upgradeRow(t, k, u) {
+        const lv = t.lv[k] || 0, max = u.max ?? 6, maxed = u.max != null && lv >= u.max, cost = Sim.upgradeCost(k, lv, t);
+        const pend = (t.pending || []).filter((x) => x.k === k);
+        return `<div class="part"><div class="pn"><b>${u.name.toUpperCase()}</b><small>${u.desc} · BUILD TIME ${bt(t, u)} RACE${bt(t, u) > 1 ? 'S' : ''}</small></div><div class="pb">${bar(lv, 0, max)}<small>LEVEL ${lv}${u.max != null ? ` / ${u.max}` : ''}${pend.length ? ` · <span class="gold">${pend.map((x) => `${x.left} RACE${x.left > 1 ? 'S' : ''} PENDING`).join(', ')}</span>` : ''}</small></div>
+          <button class="btn red" data-buy="${k}" data-seat="${t.seat}" ${maxed || t.money < cost ? 'disabled' : ''}>${maxed ? 'MAXED' : money(cost)}</button></div>`;
+      }
 function hqStaff(t) {
   return `<div class="grid21"><section class="panel"><h4>STAFF</h4>
     ${Object.entries(STAFF).map(([k, st]) => { const lv = t.staff[k] || 0; return `<div class="part staff">
-      <div class="pn"><b>${st.name.toUpperCase()}</b><small>${st.desc}</small></div>
+      <div class="pn"><b>${st.name.toUpperCase()}</b><small>${(t.staffNames || {})[k] ? `${esc(t.staffNames[k])} · ` : ''}${st.desc}</small></div>
       <div class="pb">${bar(lv, 0, 5)}<small>${STAFF_LV[lv].toUpperCase()} · LEVEL ${lv} / 5 · WAGE ${money(Sim.staffWage(lv))}/RACE</small></div>
-      <div class="sbtn"><button class="btn red" data-staff="${k}" data-dir="1" data-seat="${t.seat}" ${lv >= 5 || t.money < Sim.staffHire(lv) ? 'disabled' : ''}>${lv >= 5 ? 'MAXED' : `HIRE ${money(Sim.staffHire(lv))}`}</button>
+      <div class="sbtn"><button class="btn red" data-staff="${k}" data-dir="1" data-seat="${t.seat}" ${lv >= 5 || t.money < Sim.staffHire(lv) ? 'disabled' : ''}>${lv >= 5 ? 'MAXED' : `TRAIN UP ${money(Sim.staffHire(lv))}`}</button>
         <button class="btn dark sm" data-staff="${k}" data-dir="-1" data-seat="${t.seat}" ${lv <= 0 ? 'disabled' : ''}>DOWNSIZE</button></div></div>`; }).join('')}
+    <p class="hint">Or sign someone better from the <b>MARKET</b> tab: new candidates every two races.</p>
+    <h4 style="margin-top:16px">PIT CREW UPGRADES</h4>
+    ${Object.entries(UPGRADES).filter(([, u]) => u.pit).map(([k, u]) => upgradeRow(t, k, u)).join('')}
+    <p class="hint">Current pit stop: about ${(2.5 - ((t.on || {}).crew || 0) * 0.25 - ((t.on || {}).pitgear || 0) * 0.15 - (t.staff.pitchief || 0) * 0.1 + 0.2).toFixed(2)} s stationary.</p>
   </section><section class="panel"><h4>WAGE BILL</h4>${(() => { const f = Sim.finance(t); return `
     <div class="kv"><span>STAFF</span><b>${money(f.staffWages)}/RACE</b></div><div class="kv"><span>DRIVERS</span><b>${money(f.driverWages)}/RACE</b></div>
     <div class="kv"><span>TOTAL</span><b class="bad">${money(f.wages)}/RACE</b></div>${healthLine(t)}`; })()}
@@ -1180,7 +1202,7 @@ function renderLive() {
         <div class="lights" id="lights" hidden></div><div class="banner" id="banner"></div>
         <div class="ticker" id="ticker"></div>
       </main>
-      <aside class="side">${quali ? '' : '<div class="sidetabs"><button data-side="controls">CONTROLS</button><button data-side="mfd">MFD</button></div>'}<div id="mine"></div>
+      <aside class="side">${quali ? '' : '<div class="sidetabs"><button data-side="controls">CONTROLS</button><button data-side="mfd">MFD</button><button data-side="radio">📻 RADIO</button></div>'}<div id="mine"></div>
         <div class="feedbox"><div class="emotes">${['🔥', '😂', '😤', '🏁', '🐢', '👑'].map((e) => `<button data-emote="${e}">${e}</button>`).join('')}<input id="chat" maxlength="100" placeholder="Talk trash…"></div><ul id="feed"></ul></div>
       </aside>
     </div>`;
@@ -1236,7 +1258,7 @@ function renderLive() {
     }).join('') + (v.fastest && v.fastest.car != null ? `<div class="flap">FASTEST LAP ${esc(v.cars.find((c) => c.id === v.fastest.car)?.code || '')} ${Sim.fmtLap(v.fastest.t)}</div>` : ''));
     const cars = myCars().sort((a, b) => a.ti - b.ti || a.di - b.di);
     document.querySelectorAll('[data-side]').forEach((b) => b.classList.toggle('on', b.dataset.side === (App.sideTab || 'controls')));
-    setHTML($('#mine'), (cars.length ? cars.map((c) => (App.sideTab === 'mfd' ? mfdHTML(c, s.teams[c.ti], v, t) : racePanel(c, s.teams[c.ti], v, t, G2.get(c.id) || {}))).join('') : `<div class="dp"><p class="hint">Spectating. Click any driver in the tower to follow them.</p></div>`) + objectivesHTML());
+    setHTML($('#mine'), (cars.length ? cars.map((c) => (App.sideTab === 'mfd' ? mfdHTML(c, s.teams[c.ti], v, t) : App.sideTab === 'radio' ? radioHTML(c, s.teams[c.ti], v, t, G2.get(c.id) || {}) : racePanel(c, s.teams[c.ti], v, t, G2.get(c.id) || {}))).join('') : `<div class="dp"><p class="hint">Spectating. Click any driver in the tower to follow them.</p></div>`) + objectivesHTML());
   }
   setHTML($('#feed'), s.feed.slice().reverse().slice(0, 12).map((f) => `<li class="k-${f.k}">${f.lap ? `<small>${esc(f.lap)}</small>` : ''}${esc(f.txt)}</li>`).join(''));
   setHTML($('#ticker'), s.feed.slice(-2).reverse().map((f) => `<div class="k-${f.k}">${esc(f.txt)}</div>`).join(''));
@@ -1327,6 +1349,26 @@ function mfdHTML(c, tm, v, t) {
     <h4 class="mh">RIVAL</h4>${rival}
     <h4 class="mh">WEATHER</h4><div class="fcl">${[1, 2, 3, 4, 5, 6, 7, 8].map((k) => { const lap = v.lap + k, rainy = W && W.pct >= 45 && lap >= W.around - 1; return `<span><small>L${lap}</small>${rainy ? (W.heavy ? '🌧️' : '🌦️') : v.w > 0.15 ? '🌦️' : '☀️'}</span>`; }).join('')}</div>
     <small class="hint">${forecastText(W)} · track ${Math.round(v.w * 100)}% wet now</small>
+  </div>`;
+}
+// team radio: orders that change how the car races the cars around it
+function radioHTML(c, tm, v, t, g) {
+  if (c.st !== 'run') return `<div class="dp" style="--c:${tm.color}"><div class="dp-h"><b>${esc(c.name)}</b></div><p class="hint">Not running.</p></div>`;
+  const mate = v.cars.find((x) => x.ti === c.ti && x.id !== c.id);
+  let mateGap = '';
+  if (mate && mate.st === 'run') { const d = (vProgress(mate, t) - vProgress(c, t)) * (c.p || 90); mateGap = `${esc(mate.code)} ${d >= 0 ? `${d.toFixed(3)}s AHEAD` : `${(-d).toFixed(3)}s BEHIND`}`; }
+  const O = [
+    ['hold', 'HOLD POSITION', "Don't attack your teammate ahead"],
+    ['letby', 'LET TEAMMATE THROUGH', 'Move over when your teammate is behind'],
+    ['attack', 'PICK UP THE PACE', '−0.25 s a lap, tyres wear 35% faster'],
+    ['defend', 'DEFEND', 'Harder to pass and holds the car behind up; costs you 0.1 s a lap'],
+  ];
+  return `<div class="dp radio2" style="--c:${tm.color}">
+    <div class="dp-h"><span class="pos">P${c.pos}</span><b>${esc(c.name)}</b><span class="dfb">📻</span></div>
+    <div class="gaps"><span>AHEAD <b>${c.pos === 1 ? 'LEADER' : esc(g.ahead || '-')}</b></span><span>BEHIND <b>${esc(g.behind || '-')}</b></span></div>
+    ${mateGap ? `<div class="gaps"><span>TEAMMATE <b>${mateGap}</b></span></div>` : ''}
+    ${O.map(([k, l, d]) => `<button class="ord ${c.order === k ? 'on' : ''}" data-order="${c.order === k ? '' : k}" data-car="${c.id}" data-seat="${c.seat}"><b>${l}</b><small>${d}</small></button>`).join('')}
+    <div class="radio">📻 ${c.order ? `Current order: ${O.find((x) => x[0] === c.order)[1].toLowerCase()}. Tap it again to cancel.` : 'No team orders. The driver races freely.'}</div>
   </div>`;
 }
 function nextTyreFor(c) {
@@ -1453,7 +1495,7 @@ function renderFinal() {
 /* ===================== input ===================== */
 // Race controls react on pointer-down: the panels redraw several times a second, and a click (down + up) can land
 // on a button that was just replaced. The change also shows immediately instead of after the host's next update.
-const FAST = '[data-side],[data-qstay],[data-mode],[data-next],[data-box],[data-cancel],[data-qrun],[data-qtyre],[data-qmode],[data-speed],[data-act="pause"],[data-cam],[data-gapmode],.tr[data-follow],.follow';
+const FAST = '[data-order],[data-side],[data-qstay],[data-mode],[data-next],[data-box],[data-cancel],[data-qrun],[data-qtyre],[data-qmode],[data-speed],[data-act="pause"],[data-cam],[data-gapmode],.tr[data-follow],.follow';
 let fastPress = { el: null, at: 0 };
 document.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
@@ -1473,6 +1515,7 @@ function optimistic(d) {
   if (d.qtyre) c.tyre = d.qtyre;
   if (d.qmode) c.qmode = d.qmode;
   if (d.qstay != null) c.stay = d.qstay === '1';
+  if (d.order != null) c.order = d.order || null;
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest('button, input[type=checkbox], .tr[data-follow], .mback');
@@ -1506,6 +1549,8 @@ function handlePress(b, e) {
   if (d.sign != null) return act({ t: 'sponsor', i: +d.sign, seat });
   if (d.drop) return act({ t: 'unsponsor', name: d.drop, seat });
   if (d.invest != null) return act({ t: 'invest', seat });
+  if (d.hire != null) return act({ t: 'hirestaff', i: +d.hire, seat });
+  if (d.order != null) return act({ t: 'order', car: +d.car, o: d.order || null, seat });
   if (d.df) return act({ t: 'setup', df: d.df, di: +d.di, seat });
   if (d.signfree != null) return act({ t: 'signdrv', free: +d.signfree, di: +d.di, seat });
   if (d.signteam != null) return act({ t: 'signdrv', team: +d.signteam, from: +d.from, di: +d.di, seat });

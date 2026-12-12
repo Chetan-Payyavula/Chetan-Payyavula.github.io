@@ -170,7 +170,7 @@ b.good { color: #2ee0a0 !important; } b.mid { color: #f0c22d; } b.bad { color: #
 td.bad { color: #ff5a5a; }
 
 /* MFD, slots, DRS */
-.sidetabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 6px; border-bottom: 1px solid #1b1b20; position: sticky; top: 0; background: #050506; z-index: 2; }
+.sidetabs { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; padding: 6px; border-bottom: 1px solid #1b1b20; position: sticky; top: 0; background: #050506; z-index: 2; }
 .sidetabs button { background: #141418; border: 1px solid #26262c; padding: 8px; font-weight: 900; font-size: .74rem; color: var(--muted); }
 .sidetabs button.on { background: var(--red); border-color: var(--red); color: #fff; }
 .mfd .kv { padding: 8px 10px; margin-bottom: 4px; font-size: .74rem; } .mfd .kv b { font-size: .76rem; }
@@ -194,6 +194,11 @@ td.bad { color: #ff5a5a; }
 .slot .btn.sm { padding: 6px 8px; font-size: .66rem; }
 .dfstats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; font-size: .64rem; font-weight: 800; color: var(--muted); }
 .dfstats > div { background: #18181c; padding: 6px; display: grid; gap: 3px; } .dfstats b { color: #fff; } .dfstats span { display: flex; gap: 4px; align-items: center; } .dfstats .mbar { min-width: 30px; height: 6px; }
+
+/* radio */
+.ord { display: grid; gap: 2px; text-align: left; background: #141418; border: 1px solid #2a2b31; padding: 10px 12px; }
+.ord b { font-weight: 900; font-size: .86rem; } .ord small { font-size: .7rem; }
+.ord.on { background: #2b2004; border-color: var(--gold); } .ord.on b { color: var(--gold); }
 
 /* setup + market */
 .setup { background: #111114; padding: 12px; margin: 12px 0 2px; display: grid; gap: 8px; }
@@ -413,8 +418,8 @@ button.pitbox:hover { background: #151518; } button.pitbox:disabled { opacity: .
 <div id="busy" hidden></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script>if (typeof Peer === 'undefined') document.write('<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"><\/script>');</script>
-<script src="tracks.js?v=20261212142459"></script>
-<script src="sim.js?v=20261212142459"></script>
-<script src="app.js?v=20261212142459"></script>
+<script src="tracks.js?v=20261212221050"></script>
+<script src="sim.js?v=20261212221050"></script>
+<script src="app.js?v=20261212221050"></script>
 </body>
 </html>
