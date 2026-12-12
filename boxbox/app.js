@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261212133025';
+const BUILD = '20261212142459';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -199,10 +199,18 @@ function hostTick() {
   if (now - App.lastSent > 350) broadcast();
 }
 
+const SLOTS = [1, 2, 3, 4];
+const slotKey = (n) => `boxbox.slot.${n}`;
+function readSlot(n) { try { const j = store.get(slotKey(n)); return j ? JSON.parse(j) : null; } catch (e) { return null; } }
+(function migrate() {                         // the single save from before slots becomes slot 1
+  const old = store.get('boxbox.save3');
+  if (old && !store.get(slotKey(1))) store.set(slotKey(1), old);
+  if (old) { try { localStorage.removeItem('boxbox.save3'); } catch (e) { /* ignore */ } }
+}());
 function save() {
   const G = App.G;
   if (!G || !['results', 'hq', 'final'].includes(G.phase) || G.phase === 'hq' && G.round === 0 && !G.history.length) return;
-  store.set('boxbox.save3', JSON.stringify({ ...G, race: null, savedAt: Date.now() }));
+  store.set(slotKey(App.slot || 1), JSON.stringify({ ...G, race: null, savedAt: Date.now() }));
 }
 
 /* ---------- team seats: up to 2 players per team, one driver each ---------- */
@@ -271,6 +279,7 @@ function handleCmd(cmd, origin) {
       if ([3, 6, 10, 16, 23].includes(cmd.races)) G.settings.races = cmd.races;
       if (typeof cmd.catchup === 'boolean') G.settings.catchup = cmd.catchup;
       if (LENGTHS[cmd.len]) G.settings.len = cmd.len;
+      if (Sim.DISTANCES.includes(cmd.dist)) G.settings.dist = cmd.dist;
       if (typeof cmd.equal === 'boolean') G.settings.equal = cmd.equal;
       if (['versus', 'coop'].includes(cmd.mode)) G.settings.mode = cmd.mode;
       break;
@@ -300,7 +309,8 @@ function handleCmd(cmd, origin) {
     case 'box': { const c = myCar(); if (c && G.phase === 'race' && TYRES[cmd.tyre] && Sim.requestBox(G, c, cmd.tyre, R.t)) c.auto = false; break; }
     case 'cancel': { const c = myCar(); if (c && G.phase === 'race') Sim.cancelBox(G, c, R.t); break; }
     case 'auto': { const c = myCar(); if (c) c.auto = !!cmd.on; break; }
-    case 'speed': if (isHost && R && SPEEDS.includes(cmd.v)) R.speed = cmd.v; break;
+    case 'speed': if (R && SPEEDS.includes(cmd.v) && R.speed !== cmd.v) { R.speed = cmd.v; Sim.feed(G, `${p.name} set the speed to ${cmd.v}x.`, 'chat'); } break;
+    case 'qstay': { const c = myCar(); if (c && G.phase === 'quali' && c.qs) { c.qs.stay = !!cmd.on; c.auto = false; } break; }
     case 'pause':                                    // anyone can pause; it pauses for the whole room
       if (R && (G.phase === 'race' || G.phase === 'quali')) { R.paused = !R.paused; Sim.feed(G, `${p.name} ${R.paused ? 'paused' : 'resumed'} the session.`, 'chat'); }
       break;
@@ -394,25 +404,25 @@ function lapFrac(c, t) {
   if (t <= s) return Math.max(-0.05, (t - s) / Math.max(1, c.p || lapT));
   const sec = c.sec && c.sec.length === 3 ? c.sec : [lapT / 3, lapT / 3, lapT / 3];
   if (c.pit && c.p) {
-    const s3n = Math.max(1, c.p - sec[0] - sec[1]);
-    const segs = [sec[0], sec[1], s3n];
-    const tEntry = s + sec[0] + sec[1] + s3n * (PIT_IN - 2 / 3) * 3;
-    if (t < tEntry) return piece(segs, s, t);
+    const tEntry = s + c.p * PIT_IN;
+    if (t < tEntry) return (t - s) / c.p;
     const box = boxFrac(c.ti), stop = c.pst || 2.5, lane = Math.max(2, (c.e != null ? c.e : s + lapT) - tEntry - stop);
     const d1 = box - PIT_IN, d2 = 1 - box, t1 = lane * d1 / (d1 + d2);
     if (t < tEntry + t1) return PIT_IN + d1 * (t - tEntry) / t1;
     if (t < tEntry + t1 + stop) return box;
-    return box + d2 * Math.min(1.6, (t - tEntry - t1 - stop) / Math.max(0.5, lane - t1));
+    const eT = c.e != null ? c.e : s + lapT, d3 = 1 + PIT_OUT - box;          // out of the box and down the exit lane by the lap's end
+    if (t <= eT) return box + d3 * (t - tEntry - t1 - stop) / Math.max(0.5, eT - tEntry - t1 - stop);
+    return 1 + PIT_OUT + Math.min(0.2, (t - eT) / c.p);                     // carry on at race pace until the next update
   }
+  if (c.po) { const f = piece(sec, s, t); return f < 1 ? PIT_OUT + (1 - PIT_OUT) * f : 1 + (f - 1); }   // lap after a stop starts at the pit exit
   return piece(sec, s, t);
 }
+// steady speed through the lap (sector times are revealed as the car reaches each sector line), and past the
+// line it keeps the same speed until the next update, so the hand-over to the next lap is seamless
 function piece(sec, s, t) {
-  let acc = s;
-  for (let k = 0; k < 3; k++) {
-    if (t < acc + sec[k]) return (k + (t - acc) / sec[k]) / 3;
-    acc += sec[k];
-  }
-  return 1 + Math.min(0.25, (t - acc) / (sec[2] * 3));   // past the line, still moving at the same pace
+  const lap = sec[0] + sec[1] + sec[2];
+  const f = (t - s) / lap;
+  return f <= 1 ? f : 1 + Math.min(0.25, f - 1);
 }
 function vProgress(c, t) {
   if (c.st === 'fin') return c.lap;
@@ -423,10 +433,11 @@ function vProgress(c, t) {
 // qualifying: out of the garage, a flying lap (sector timed), back into the garage
 function qProgressCar(c, t) {
   if (!c.leg) return null;
-  const f = Sim.clamp((t - c.s) / Math.max(1, c.e - c.s), 0, 1), box = boxFrac(c.ti);
-  if (c.leg === 'out') return (box - 1) + (2 - box) * f;
-  if (c.leg === 'fly') return c.sec ? Math.min(0.9999, piece(c.sec, c.s, t)) : f;
-  return f * box;
+  const dur = Math.max(1, c.e - c.s), over = Math.max(0, t - c.e), box = boxFrac(c.ti);
+  const f = Sim.clamp((t - c.s) / dur, 0, 1);
+  if (c.leg === 'out') return over ? 1 + Math.min(0.25, over / (dur / 1.22)) : (box - 1) + (2 - box) * f;   // rolls on into the flying lap at flying-lap speed
+  if (c.leg === 'fly') return c.sec ? piece(c.sec, c.s, t) : f + Math.min(0.25, over / dur);
+  return over ? box : f * box;
 }
 // how far into the pit lane (sideways) a car is at this point of the lap
 function pitSide(fr, inLap, outLap) {
@@ -846,9 +857,10 @@ function render() {
 function renderHome() {
   App.built = 'home';
   const q = new URLSearchParams(location.search), code = q.get('join') || '';
-  const saved = store.get('boxbox.save3');
-  let savedInfo = null;
-  try { if (saved) { const g = JSON.parse(saved); savedInfo = `Round ${Math.min(g.round + 1, g.calendar.length)} of ${g.calendar.length} · ${g.players.map((p) => p.name).join(', ')}`; } } catch (e) { /* ignore */ }
+  const slots = SLOTS.map((n) => ({ n, g: readSlot(n) }));
+  const firstEmpty = (slots.find((x) => !x.g) || slots[0]).n;
+  if (!App.newSlot) App.newSlot = firstEmpty;
+  const slotInfo = (g) => `S${g.season || 1} · ROUND ${Math.min(g.round + 1, g.calendar.length)}/${g.calendar.length} · ${g.players.filter((p) => p.team != null).map((p) => `${p.name} (${g.teams[p.team].short})`).join(', ')}`;
   const demo = { body: '#dc0000', accent: '#ffffff', accent2: '#ffd700', color: '#E8002D' };
   $('#app').innerHTML = `
   <div class="home">
@@ -858,17 +870,21 @@ function renderHome() {
       <button class="tile big" id="bHost"><b>${code ? 'HOST NEW GAME' : 'HOST ONLINE'}</b><canvas id="homecar"></canvas><small>Create a room and send your friends the code</small></button>
       <div class="tile join">${code ? `<b>JOIN ROOM</b><span class="code">${esc(code)}</span><button class="btn green" id="bJoinLink">JOIN GAME</button>` : `<b>JOIN</b><input id="jc" maxlength="4" placeholder="CODE"><button class="btn red" id="bJoin">JOIN</button>`}</div>
       <button class="tile" id="bLocal"><b>PASS &amp; PLAY</b><span class="ico">👥</span><small>Everyone on one device</small></button>
-      ${savedInfo ? `<button class="tile" id="bResume"><b>CAREER SLOT</b><small>${esc(savedInfo)}</small><span class="go">RESUME ›</span></button>` : `<div class="tile how"><b>HOW IT WORKS</b><small>Pick a team or share one with a friend · Q1-Q2-Q3 · call tyres, pace and pit stops live · upgrade the car between races</small></div>`}
+      <div class="tile slots"><b>CAREER SLOTS</b>
+        ${slots.map(({ n, g }) => `<div class="slot ${App.newSlot === n ? 'sel' : ''}"><span class="sn">${n}</span>${g ? `<div class="si"><small>${esc(slotInfo(g))}</small></div><button class="btn green sm" data-resume="${n}">RESUME</button><button class="btn dark sm" data-delslot="${n}">${App.confirmDel === n ? 'SURE?' : '✕'}</button>` : `<div class="si"><small>EMPTY</small></div><button class="btn dark sm" data-newslot="${n}">${App.newSlot === n ? 'NEW GAME SAVES HERE' : 'USE FOR NEW GAME'}</button>`}</div>`).join('')}
+        <small>A new game saves into the highlighted slot. Resume picks a save back up and hosts it.</small></div>
     </div>
     <p class="disc">Unofficial fan game. Not affiliated with Formula 1, the FIA or any team.</p>
   </div>`;
   requestAnimationFrame(() => { const c = $('#homecar'); if (!c) return; const d = window.devicePixelRatio || 1; c.width = c.clientWidth * d; c.height = c.clientHeight * d; const x = c.getContext('2d'); x.scale(d, d); drawCarShape(x, c.clientWidth / 2, c.clientHeight / 2, 0, Math.min(c.clientWidth * 0.8, 340), demo, false); });
   const name = () => { const n = $('#nm').value.trim().slice(0, 16); if (!n) { toast('Type your name first.'); $('#nm').focus(); return null; } store.set('boxbox.name', n); return n; };
-  $('#bHost').onclick = () => { const n = name(); if (n) hostOnline(n); };
-  $('#bLocal').onclick = () => { const n = name(); if (n) hostOffline(n); };
   if ($('#bJoin')) { $('#bJoin').onclick = () => { const n = name(); if (n) joinGame($('#jc').value, n); }; $('#jc').onkeydown = (e) => { if (e.key === 'Enter') $('#bJoin').click(); }; }
   if ($('#bJoinLink')) $('#bJoinLink').onclick = () => { const n = name(); if (n) joinGame(code, n); };
-  if ($('#bResume')) $('#bResume').onclick = () => { const n = name(); if (!n) return; const g = JSON.parse(saved); if (g.phase === 'results') Sim.nextRound(g); hostOnline(n, g); };
+  $('#bHost').onclick = () => { const n = name(); if (n) { App.slot = App.newSlot; hostOnline(n); } };
+  $('#bLocal').onclick = () => { const n = name(); if (n) { App.slot = App.newSlot; hostOffline(n); } };
+  document.querySelectorAll('[data-resume]').forEach((b) => { b.onclick = () => { const n = name(); if (!n) return; const k = +b.dataset.resume, g = readSlot(k); if (!g) return; App.slot = k; if (g.phase === 'results') Sim.nextRound(g); hostOnline(n, g); }; });
+  document.querySelectorAll('[data-newslot]').forEach((b) => { b.onclick = () => { App.newSlot = +b.dataset.newslot; renderHome(); }; });
+  document.querySelectorAll('[data-delslot]').forEach((b) => { b.onclick = () => { const k = +b.dataset.delslot; if (App.confirmDel === k) { try { localStorage.removeItem(slotKey(k)); } catch (e) { /* ignore */ } App.confirmDel = null; App.newSlot = k; } else App.confirmDel = k; renderHome(); }; });
 }
 
 function seatTabs(label = 'Acting as') {
@@ -895,11 +911,11 @@ function renderLobby() {
       ${isHost() ? `
         <div class="setting"><span>MODE</span>${chip('mode', 'versus', '⚔️ VERSUS', s.settings.mode === 'versus')}${chip('mode', 'coop', '🤝 CO-OP VS AI', s.settings.mode === 'coop')}</div>
         <div class="setting"><span>RACES</span>${[3, 6, 10, 16, 23].map((n) => chip('races', n, n === 23 ? 'FULL 23' : n, s.settings.races === n)).join('')}</div>
-        <div class="setting"><span>RACE LENGTH</span>${Object.entries(LENGTHS).map(([k, v]) => chip('len', k, `${v} LAPS`, s.settings.len === k)).join('')}</div>
+        <div class="setting"><span>RACE DISTANCE <small>(SHARE OF EACH TRACK'S REAL LAP COUNT: MONACO ${Sim.raceLaps(TRACKS.find((x) => x.gp === 'Monaco GP'), s.settings.dist || 45)} LAPS, SPA ${Sim.raceLaps(TRACKS.find((x) => x.gp === 'Belgian GP'), s.settings.dist || 45)})</small></span>${Sim.DISTANCES.map((d) => chip('dist', d, `${d}%`, (s.settings.dist || 45) === d)).join('')}</div>
         <div class="setting"><span>BUDGETS</span>${chip('catchup', '1', 'CATCH-UP (SLOWER TEAMS GET MORE)', s.settings.catchup !== false)}${chip('catchup', '0', 'SAME FOR EVERYONE', s.settings.catchup === false)}</div>
         <div class="setting"><span>PLAYER CARS</span>${chip('equal', '1', 'EQUAL (FAIR)', s.settings.equal)}${chip('equal', '0', 'REAL TEAM STRENGTH', !s.settings.equal)}</div>
         <button class="btn green full big" data-act="start" ${s.players.some((p) => p.team != null) ? '' : 'disabled'}>START SEASON</button>`
-      : `<p class="hint">${s.settings.mode === 'coop' ? '🤝 Co-op vs AI' : '⚔️ Versus'} · ${s.settings.races} races · ${LENGTHS[s.settings.len]} laps · ${s.settings.equal ? 'equal cars' : 'real team strength'}<br>Waiting for the host to start…</p>`}
+      : `<p class="hint">${s.settings.mode === 'coop' ? '🤝 Co-op vs AI' : '⚔️ Versus'} · ${s.settings.races} races · ${s.settings.dist || 45}% distance · ${s.settings.equal ? 'equal cars' : 'real team strength'}<br>Waiting for the host to start…</p>`}
     </section>
     <section class="panel">
       ${seatTabs('PICKING FOR')}
@@ -949,7 +965,7 @@ function hqDashboard(t) {
       <div class="stats"><div class="st"><span>AERO</span>${bar(t.aero, 70)}<b>${t.aero}</b></div><div class="st"><span>POWER</span>${bar(t.power, 70)}<b>${t.power}</b></div><div class="st"><span>RELIABILITY</span>${bar(t.rel, 70)}<b>${t.rel}</b></div></div>
       <div class="kv" style="margin-top:8px"><span>PLAYERS</span><b>${esc(ownerName(t))}</b></div></section>
     <section class="panel next"><h4>NEXT WEEKEND</h4>
-      <div class="nw"><div><div class="gp">${esc(tr.gp)}</div><div class="cn">${esc(tr.name)}</div></div><div class="meta">${Sim.LENGTHS[s.settings.len]} LAPS · ROUND ${s.round + 1} OF ${s.calendar.length}</div></div>
+      <div class="nw"><div><div class="gp">${esc(tr.gp)}</div><div class="cn">${esc(tr.name)}</div></div><div class="meta">${Sim.raceLaps(tr, s.settings.dist)} LAPS · ROUND ${s.round + 1} OF ${s.calendar.length}</div></div>
       <div class="nwrow"><canvas id="nextmap" class="nextmap"></canvas><div class="lvls">
         <div><span>OVERTAKING</span>${lvlBar(2 - lvl3(tr.ot), ['HARD', 'MEDIUM', 'EASY'], ['bad', 'mid', 'good'][2 - lvl3(tr.ot)])}</div>
         <div><span>TYRE WEAR</span>${lvlBar(tr.deg > 1.1 ? 2 : tr.deg > 0.9 ? 1 : 0, ['LOW', 'MEDIUM', 'HIGH'], ['good', 'mid', 'bad'][tr.deg > 1.1 ? 2 : tr.deg > 0.9 ? 1 : 0])}</div>
@@ -971,7 +987,7 @@ function hqDashboard(t) {
       <div class="kv"><span>DRIVER RANK</span><b>P${drvRank} / ${s.teams.length}</b></div>
       <div class="kv"><span>CAR PERFORMANCE</span><b>${((t.aero + t.power) / 2).toFixed(1)}</b></div>
       <div class="kv"><span>RELIABILITY</span><b>${t.rel}</b></div>
-      <div class="kv"><span>PIT STOP ESTIMATE</span><b>${(2.5 - (t.lv.crew || 0) * 0.25 - (t.staff.pitchief || 0) * 0.1 + 0.2).toFixed(2)}s</b></div>
+      <div class="kv"><span>PIT STOP ESTIMATE</span><b>${(2.5 - ((t.on || {}).crew || 0) * 0.25 - (t.staff.pitchief || 0) * 0.1 + 0.2).toFixed(2)}s</b></div>
       ${healthLine(t)}
       <div class="kv"><span>TYRE WEAR</span><b>${(t.lv.suspension || 0) ? `-${t.lv.suspension * 6}%` : 'STANDARD'}</b></div>
       <div class="kv"><span>TEAM GOAL NEXT RACE</span><b class="gold">SET AT THE WEEKEND</b></div>
@@ -981,7 +997,9 @@ function hqDashboard(t) {
 function setupBox(t, tr) {
   const p = S().players.find((x) => x.id === t.seat), setup = t.setup || ['med', 'med'];
   return `<div class="setup"><div class="sh"><b>CAR SETUP</b><small>Wing level for this weekend. Low = faster on straights and easier overtakes; high = faster in corners, kinder to tyres, better in the rain.</small></div>
-    ${t.drivers.map((d, di) => { const mine = p.car == null || p.car === di; return `<div class="srow2"><span>${esc(d.code)}</span>${['low', 'med', 'high'].map((k) => `<button class="${setup[di] === k ? 'on' : ''}" data-df="${k}" data-di="${di}" data-seat="${t.seat}" ${mine ? '' : 'disabled'}>${k.toUpperCase()} DF</button>`).join('')}</div>`; }).join('')}</div>`;
+    <div class="dfstats">${['low', 'med', 'high'].map((k) => `<div><b>${k.toUpperCase()}</b><span>TOP SPEED ${bar(1 - Sim.DF_STRAIGHT[k], 0, 1)}</span><span>CORNERING ${bar(1 - Sim.DF_CORNER[k], 0, 1)}</span></div>`).join('')}</div>
+    ${t.drivers.map((d, di) => { const mine = p.car == null || p.car === di; return `<div class="srow2"><span>${esc(d.code)}</span>${['low', 'med', 'high'].map((k) => `<button class="${setup[di] === k ? 'on' : ''}" data-df="${k}" data-di="${di}" data-seat="${t.seat}" ${mine ? '' : 'disabled'}>${k.toUpperCase()} DF</button>`).join('')}</div>`; }).join('')}
+    <small class="hint">This track: ${Math.round(tr.pw * 100)}% of the lap is about straight-line speed, ${Math.round((1 - tr.pw) * 100)}% about corners.</small></div>`;
 }
 function hqMarket(t) {
   const s = S(), p = s.players.find((x) => x.id === t.seat);
@@ -1025,7 +1043,8 @@ function hqCar(t) {
     <section class="panel"><h4>CURRENT CAR</h4><p class="hint">AERO ${t.aero} (LEAGUE AVG ${avg('aero').toFixed(1)}) · POWER ${t.power} (LEAGUE AVG ${avg('power').toFixed(1)}) · RELIABILITY ${t.rel}${t.owners.length > 1 ? ` · SHARED BUDGET WITH ${esc(ownerName(t))}` : ''}</p>
       ${Object.entries(UPGRADES).map(([k, u]) => {
         const lv = t.lv[k] || 0, max = u.max ?? 6, maxed = u.max != null && lv >= u.max, cost = Sim.upgradeCost(k, lv, t);
-        return `<div class="part"><div class="pn"><b>${u.name.toUpperCase()}</b><small>${u.desc}</small></div><div class="pb">${bar(lv, 0, max)}<small>LEVEL ${lv}${u.max != null ? ` / ${u.max}` : ''}</small></div>
+        const pend = (t.pending || []).filter((x) => x.k === k);
+        return `<div class="part"><div class="pn"><b>${u.name.toUpperCase()}</b><small>${u.desc} · BUILD TIME ${u.races || 1} RACE${(u.races || 1) > 1 ? 'S' : ''}</small></div><div class="pb">${bar(lv, 0, max)}<small>LEVEL ${lv}${u.max != null ? ` / ${u.max}` : ''}${pend.length ? ` · <span class="gold">${pend.map((x) => `${x.left} RACE${x.left > 1 ? 'S' : ''} PENDING`).join(', ')}</span>` : ''}</small></div>
           <button class="btn red" data-buy="${k}" data-seat="${t.seat}" ${maxed || t.money < cost ? 'disabled' : ''}>${maxed ? 'MAXED' : money(cost)}</button></div>`;
       }).join('')}
       <div class="avail">AVAILABLE BALANCE <b>${money(t.money)}</b></div>
@@ -1109,7 +1128,7 @@ function hqStandings() { return standingsTables() + `<section class="panel"><h4>
 function hqCalendar() {
   const s = S();
   return `<section class="panel"><h4>CALENDAR</h4><table class="cal"><thead><tr><th>ROUND</th><th>GRAND PRIX</th><th>CIRCUIT</th><th>EVENT</th><th>STATUS</th><th>WINNER</th></tr></thead><tbody>
-    ${s.calendar.map((ti, i) => { const tr = TRACKS[ti], h = s.history[i]; const st = h ? 'DONE' : i === s.round ? 'NEXT' : 'PENDING'; return `<tr class="${st === 'NEXT' ? 'next' : ''}"><td>${String(i + 1).padStart(2, '0')}</td><td><b>${esc(tr.gp)}</b></td><td>${esc(tr.name)}</td><td>${Sim.LENGTHS[s.settings.len]} LAPS</td><td class="${st.toLowerCase()}">${st}</td><td>${h ? `${esc(h.winner)} · ${esc(h.wteam)}` : ''}</td></tr>`; }).join('')}
+    ${s.calendar.map((ti, i) => { const tr = TRACKS[ti], h = s.history[i]; const st = h ? 'DONE' : i === s.round ? 'NEXT' : 'PENDING'; return `<tr class="${st === 'NEXT' ? 'next' : ''}"><td>${String(i + 1).padStart(2, '0')}</td><td><b>${esc(tr.gp)}</b></td><td>${esc(tr.name)}</td><td>${Sim.raceLaps(tr, s.settings.dist)} LAPS</td><td class="${st.toLowerCase()}">${st}</td><td>${h ? `${esc(h.winner)} · ${esc(h.wteam)}` : ''}</td></tr>`; }).join('')}
   </tbody></table></section>`;
 }
 
@@ -1161,7 +1180,7 @@ function renderLive() {
         <div class="lights" id="lights" hidden></div><div class="banner" id="banner"></div>
         <div class="ticker" id="ticker"></div>
       </main>
-      <aside class="side"><div id="mine"></div>
+      <aside class="side">${quali ? '' : '<div class="sidetabs"><button data-side="controls">CONTROLS</button><button data-side="mfd">MFD</button></div>'}<div id="mine"></div>
         <div class="feedbox"><div class="emotes">${['🔥', '😂', '😤', '🏁', '🐢', '👑'].map((e) => `<button data-emote="${e}">${e}</button>`).join('')}<input id="chat" maxlength="100" placeholder="Talk trash…"></div><ul id="feed"></ul></div>
       </aside>
     </div>`;
@@ -1171,7 +1190,7 @@ function renderLive() {
   document.querySelectorAll('[data-gapmode]').forEach((b) => b.classList.toggle('on', b.dataset.gapmode === App.gapMode));
   const tr = TRACKS[v.ti], t = viewT();
   const pauseBtn = `<button class="${v.paused ? 'on' : ''}" data-act="pause" title="Pause for everyone">${v.paused ? '▶' : '❚❚'}</button>`;
-  const speeds = `<div class="hbox spd">${isHost() ? SPEEDS.map((x) => `<button class="${v.speed === x ? 'on' : ''}" data-speed="${x}">${x}x</button>`).join('') : `<span>${v.speed}x</span>`}${pauseBtn}</div>`;
+  const speeds = `<div class="hbox spd">${SPEEDS.map((x) => `<button class="${v.speed === x ? 'on' : ''}" data-speed="${x}">${x}x</button>`).join('')}${pauseBtn}</div>`;
   const wx = (() => {
     const now = `<span class="now">${v.w > 0.6 ? '🌧️' : v.w > 0.15 ? '🌦️' : '☀️'}<b>${Math.round(v.w * 100)}%</b><small>WET</small></span>`;
     if (quali) return `<div class="hbox wx">${now}</div>`;
@@ -1211,12 +1230,13 @@ function renderLive() {
       const inPit = c.pit && lapFrac(c, t) > PIT_IN;
       const health = Math.round(Sim.clamp(1 - wearNow(c, t), 0, 1) * 100);
       const gtxt = c.st === 'dnf' ? 'OUT' : c.st === 'fin' ? (c.pos === 1 ? 'WINNER' : '🏁') : App.gapMode === 'behind' ? (g.behind || '') : c.pos === 1 ? (App.gapMode === 'leader' ? 'LEADER' : 'INTERVAL') : App.gapMode === 'ahead' ? (g.ahead || '') : (g.leader || '');
-      return `<div class="tr ${mineIds.has(c.id) ? 'me' : own ? 'hum' : ''} ${c.st === 'dnf' ? 'out' : ''}" data-follow="${c.id}"><span class="p">${c.pos}</span><span class="cb" style="background:${tm.color}"></span><b class="cd">${c.code}</b>
+      return `<div class="tr ${mineIds.has(c.id) ? 'me' : own ? 'hum' : ''} ${c.st === 'dnf' ? 'out' : ''} ${App.watch === c.id ? 'watch' : ''}" data-follow="${c.id}"><span class="p">${c.pos}</span><span class="cb" style="background:${tm.color}"></span><b class="cd">${c.code}</b>
         <span class="gp">${inPit ? '<em class="pitb">PIT</em>' : esc(gtxt)}</span>
-        <span class="ty"><i style="color:${TYRES[c.tyre].color}">${c.tyre}</i> ${c.st === 'dnf' ? '' : health + '%'}</span><span class="md">${c.st === 'run' ? { push: 'P', normal: 'B', save: 'C' }[c.mode] : ''}</span></div>`;
+        <span class="ty"><i style="color:${TYRES[c.tyre].color}">${c.tyre}</i> ${c.st === 'dnf' ? '' : health + '%'}</span><span class="md">${c.drs ? '<em class="drs">D</em>' : c.st === 'run' ? { push: 'P', normal: 'B', save: 'C' }[c.mode] : ''}</span></div>`;
     }).join('') + (v.fastest && v.fastest.car != null ? `<div class="flap">FASTEST LAP ${esc(v.cars.find((c) => c.id === v.fastest.car)?.code || '')} ${Sim.fmtLap(v.fastest.t)}</div>` : ''));
     const cars = myCars().sort((a, b) => a.ti - b.ti || a.di - b.di);
-    setHTML($('#mine'), (cars.length ? cars.map((c) => racePanel(c, s.teams[c.ti], v, t, G2.get(c.id) || {})).join('') : `<div class="dp"><p class="hint">Spectating. Click any driver in the tower to follow them.</p></div>`) + objectivesHTML());
+    document.querySelectorAll('[data-side]').forEach((b) => b.classList.toggle('on', b.dataset.side === (App.sideTab || 'controls')));
+    setHTML($('#mine'), (cars.length ? cars.map((c) => (App.sideTab === 'mfd' ? mfdHTML(c, s.teams[c.ti], v, t) : racePanel(c, s.teams[c.ti], v, t, G2.get(c.id) || {}))).join('') : `<div class="dp"><p class="hint">Spectating. Click any driver in the tower to follow them.</p></div>`) + objectivesHTML());
   }
   setHTML($('#feed'), s.feed.slice().reverse().slice(0, 12).map((f) => `<li class="k-${f.k}">${f.lap ? `<small>${esc(f.lap)}</small>` : ''}${esc(f.txt)}</li>`).join(''));
   setHTML($('#ticker'), s.feed.slice(-2).reverse().map((f) => `<div class="k-${f.k}">${esc(f.txt)}</div>`).join(''));
@@ -1265,6 +1285,50 @@ function sectorBoxes(sec, s, t, mineBest, allBest, done) {
   }).join('')}</div>`;
 }
 
+// MFD: the engineer's screen for one of your cars: tyres, pit window, where a stop now would drop you, and a rival
+function mfdHTML(c, tm, v, t) {
+  if (c.st !== 'run') return `<div class="dp mfd" style="--c:${tm.color}"><div class="dp-h"><span class="pos">P${c.pos}</span><b>${esc(c.name)}</b></div><p class="hint">${c.st === 'fin' ? 'Finished.' : 'Out of the race.'}</p></div>`;
+  const tr = TRACKS[v.ti], wear = wearNow(c, t), life = 1 - wear, pw = tr.pw;
+  const perLap = Math.max(0.005, (c.wear - (c.w0 ?? c.wear)) || 0.05);
+  const to50 = Math.max(0, (life - 0.5) / perLap), to30 = Math.max(0, (life - 0.3) / perLap);
+  const lapsLeft = Math.max(0, v.laps - v.lap);
+  const corner = (k) => Math.max(0, Math.round((1 - wear * k) * 100));
+  const tyres = [['FL', 1 + 0.06 * (1 - pw)], ['FR', 1 + 0.11 * (1 - pw)], ['RL', 1 + 0.05 * pw], ['RR', 1 + 0.09 * pw]];
+  const prs = new Map(v.cars.filter((x) => x.st === 'run').map((x) => [x.id, vProgress(x, t)]));
+  const myPr = prs.get(c.id), dur = c.p || (c.e - c.s) || 90;
+  const team = S().teams[c.ti], loss = tr.pitLoss + 2.5 - ((team.on || {}).crew || 0) * 0.25 - ((team.staff || {}).pitchief || 0) * 0.1;
+  const rejoinPr = myPr - loss / dur;
+  const others = [...prs.entries()].filter(([id]) => id !== c.id);
+  const rejoinPos = 1 + others.filter(([, p]) => p > rejoinPr).length;
+  const behindAfter = others.filter(([, p]) => p < rejoinPr).sort((a, b) => b[1] - a[1])[0];
+  const aheadAfter = others.filter(([, p]) => p > rejoinPr).sort((a, b) => a[1] - b[1])[0];
+  const code = (id) => (v.cars.find((x) => x.id === id) || {}).code || '';
+  const w = v.cars.find((x) => x.id === App.watch && x.id !== c.id);
+  let rival = '<p class="hint">Tap a driver in the timing tower to track the gap to them here (for undercuts and covering their stop).</p>';
+  if (w) {
+    const d = (prs.get(w.id) ?? vProgress(w, t)) - myPr, sec = d * dur, wl = Math.round((1 - wearNow(w, t)) * 100);
+    rival = `<div class="kv"><span>GAP TO ${esc(w.code)}</span><b>${d >= 1 || d <= -1 ? `${Math.trunc(d)} LAP` : `${sec >= 0 ? '+' : '−'}${Math.abs(sec).toFixed(3)}`}</b></div>
+      <div class="kv"><span>${esc(w.code)} TYRES</span><b><span style="color:${TYRES[w.tyre].color}">${w.tyre}</span> · ${wl}% · ${w.age} LAPS · ${w.stops} STOP${w.stops === 1 ? '' : 'S'}${w.pit ? ' · <span class="gold">PITTING</span>' : ''}</b></div>
+      <div class="kv"><span>UNDERCUT</span><b class="${Math.abs(sec) < 3 && sec > 0 ? 'good' : ''}">${sec > 0 && sec < 3 ? 'IN RANGE: box first on fresher tyres' : sec < 0 && -sec < loss ? `COVER: if ${esc(w.code)} boxes, box next lap` : 'OUT OF RANGE'}</b></div>`;
+  }
+  const W = v.forecast;
+  return `<div class="dp mfd" style="--c:${tm.color}">
+    <div class="dp-h"><span class="pos">P${c.pos}</span><b>${esc(c.name)}</b><span class="dfb">MFD</span></div>
+    <div class="mfdgrid">
+      <div class="tyre4">${tyres.map(([n, k]) => { const x = corner(k); return `<div class="t4 ${x < 40 ? 'bad' : x < 55 ? 'mid' : 'good'}"><small>${n}</small><b>${x}%</b></div>`; }).join('')}<div class="t4c" style="--tc:${TYRES[c.tyre].color}">${c.tyre}<small>${c.age}L</small></div></div>
+      <div class="kv"><span>WEAR PER LAP</span><b>${(perLap * 100).toFixed(1)}%</b></div>
+      <div class="kv"><span>LAPS TO 50% (DROP-OFF)</span><b class="${to50 < 1 ? 'bad' : ''}">${to50.toFixed(1)}</b></div>
+      <div class="kv"><span>LAPS TO 30%</span><b>${to30.toFixed(1)}</b></div>
+      <div class="kv"><span>PIT WINDOW</span><b class="gold">${to50 < 1 ? 'OPEN NOW' : `LAP ${v.lap + Math.floor(to50)}–${v.lap + Math.ceil(to30)}`} · ${lapsLeft} LAPS LEFT</b></div>
+      <div class="kv"><span>PIT LOSS HERE</span><b>${loss.toFixed(1)}s</b></div>
+      <div class="kv"><span>BOX NOW → REJOIN</span><b>P${rejoinPos}${aheadAfter ? ` · behind ${esc(code(aheadAfter[0]))} ${((aheadAfter[1] - rejoinPr) * dur).toFixed(1)}s` : ''}${behindAfter ? ` · ahead of ${esc(code(behindAfter[0]))} ${((rejoinPr - behindAfter[1]) * dur).toFixed(1)}s` : ''}</b></div>
+      <div class="kv"><span>${c.drs ? 'DRS' : 'DRS'}</span><b class="${c.drs ? 'good' : ''}">${c.drs ? 'OPEN (WITHIN 1s)' : 'CLOSED'}</b></div>
+    </div>
+    <h4 class="mh">RIVAL</h4>${rival}
+    <h4 class="mh">WEATHER</h4><div class="fcl">${[1, 2, 3, 4, 5, 6, 7, 8].map((k) => { const lap = v.lap + k, rainy = W && W.pct >= 45 && lap >= W.around - 1; return `<span><small>L${lap}</small>${rainy ? (W.heavy ? '🌧️' : '🌦️') : v.w > 0.15 ? '🌦️' : '☀️'}</span>`; }).join('')}</div>
+    <small class="hint">${forecastText(W)} · track ${Math.round(v.w * 100)}% wet now</small>
+  </div>`;
+}
 function nextTyreFor(c) {
   if (App.next[c.id] && TYRES[App.next[c.id]]) return App.next[c.id];
   const v = liveView();
@@ -1277,7 +1341,7 @@ function racePanel(c, tm, v, t, g) {
   const curLap = c.st === 'run' && c.s != null && t >= c.s ? t - c.s : null;
   const needStop = !c.wetUsed && (c.stops < 1 || new Set((c.used || []).filter((x) => TYRES[x].slick)).size < 2);
   return `<div class="dp" style="--c:${tm.color}">
-    <div class="dp-h"><span class="pos">P${c.pos}</span><b>${esc(c.name)}</b><span class="dfb">${(c.df || 'med').toUpperCase()} DF</span><button class="follow" data-follow="${c.id}" title="Follow on track">🎥</button></div>
+    <div class="dp-h"><span class="pos">P${c.pos}</span><b>${esc(c.name)}</b><span class="dfb">${(c.df || 'med').toUpperCase()} DF</span>${c.drs ? '<span class="drsb">DRS</span>' : ''}<button class="follow" data-follow="${c.id}" title="Follow on track">🎥</button></div>
     <div class="laps"><div><small>BEST</small><b class="${v.fastest && v.fastest.car === c.id ? 'purple' : ''}">${Sim.fmtLap(c.best)}</b></div><div><small>LAST</small><b>${Sim.fmtLap(c.last)}</b></div><div><small>THIS LAP</small><b>${curLap != null ? lapClock(curLap) : '-'}</b></div></div>
     ${sectorBoxes(c.sec, c.s, t, c.bsec || [], v.bsec || [], false)}
     <div class="gaps"><span>AHEAD <b>${c.pos === 1 ? 'LEADER' : esc(g.ahead || '-')}</b></span><span>BEHIND <b>${esc(g.behind || '-')}</b></span></div>
@@ -1303,11 +1367,12 @@ function qualiPanel(c, v, t) {
     <div class="dp-h"><span class="pos">P${c.pos}</span><b>${esc(c.name)}</b><span class="dfb">${(c.df || 'med').toUpperCase()} DF</span><button class="follow" data-follow="${c.id}" title="Follow on track">🎥</button></div>
     <div class="laps"><div><small>${flying ? 'LAP TIME' : 'BEST'}</small><b class="${flying ? 'run' : ''}">${flying ? lapClock(t - c.s) : Sim.fmtLap(c.best)}</b></div><div><small>LAST</small><b class="${c.del ? 'bad' : ''}">${c.last != null ? Sim.fmtLap(c.last) + (c.del ? ' ✕' : '') : '-'}</b></div><div><small>RUNS</small><b>${c.runs}</b></div></div>
     ${sectorBoxes(flying ? c.sec : c.lsec, flying ? c.s : -1e9, t, c.bsec || [], v.qbsec || [], !flying)}
-    <div class="tyreinfo ${c.drop ? 'danger' : ''}">${status}${c.drop && c.active ? ' · DROP ZONE!' : ''}</div>
+    <div class="tyreinfo ${c.drop ? 'danger' : ''}">${status}${c.drop && c.active ? ' · DROP ZONE!' : ''} · TYRE <b style="color:${TYRES[c.tyre].color}">${c.tyre}</b> ${Math.round((1 - (c.wear || 0)) * 100)}%</div>
     ${c.active ? `
     <div class="tyrebig">${['S', 'M', 'H', 'I', 'W'].map((k) => `<button class="tb-${k} ${c.tyre === k ? 'on' : ''}" data-qtyre="${k}" data-car="${c.id}" data-seat="${c.seat}" ${c.leg ? 'disabled' : ''}>${k}</button>`).join('')}</div>
     <div class="pace two">${[['banker', '🛡️ BANKER'], ['send', '🔥 SEND IT']].map(([m, l]) => `<button class="${c.qmode === m ? 'on' : ''}" data-qmode="${m}" data-car="${c.id}" data-seat="${c.seat}">${l}</button>`).join('')}</div>
     <button class="pitbox go" data-qrun="${c.id}" data-seat="${c.seat}" ${canRun ? '' : 'disabled'}><small>${c.leg ? 'ON TRACK' : left <= 0 ? 'SESSION OVER' : 'OUT LAP MUST FINISH BEFORE THE FLAG'}</small><b>SEND OUT · RUN ${c.runs + 1}</b></button>
+    <button class="stay ${c.stay ? 'on' : ''}" data-qstay="${c.stay ? 0 : 1}" data-car="${c.id}" data-seat="${c.seat}">${c.stay ? '🔁 STAYING OUT: ANOTHER FLYING LAP NEXT · TAP TO BOX AFTER THIS LAP' : '↩ BOX AFTER THIS LAP · TAP TO STAY OUT FOR ANOTHER LAP'}</button>
     <label class="eng"><input type="checkbox" data-auto="${c.id}" data-seat="${c.seat}" ${c.auto ? 'checked' : ''}> ENGINEER RUNS QUALIFYING</label>` : ''}
   </div>`;
 }
@@ -1388,7 +1453,7 @@ function renderFinal() {
 /* ===================== input ===================== */
 // Race controls react on pointer-down: the panels redraw several times a second, and a click (down + up) can land
 // on a button that was just replaced. The change also shows immediately instead of after the host's next update.
-const FAST = '[data-mode],[data-next],[data-box],[data-cancel],[data-qrun],[data-qtyre],[data-qmode],[data-speed],[data-act="pause"],[data-cam],[data-gapmode],.tr[data-follow],.follow';
+const FAST = '[data-side],[data-qstay],[data-mode],[data-next],[data-box],[data-cancel],[data-qrun],[data-qtyre],[data-qmode],[data-speed],[data-act="pause"],[data-cam],[data-gapmode],.tr[data-follow],.follow';
 let fastPress = { el: null, at: 0 };
 document.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
@@ -1407,6 +1472,7 @@ function optimistic(d) {
   if (d.cancel) c.box = null;
   if (d.qtyre) c.tyre = d.qtyre;
   if (d.qmode) c.qmode = d.qmode;
+  if (d.qstay != null) c.stay = d.qstay === '1';
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest('button, input[type=checkbox], .tr[data-follow], .mback');
@@ -1425,7 +1491,8 @@ function handlePress(b, e) {
     else camMode(d.cam);
     return;
   }
-  if (d.follow != null) { camMode('car', +d.follow); return; }
+  if (d.follow != null) { camMode('car', +d.follow); if (b.classList.contains('tr')) { App.watch = +d.follow; renderLive(); } return; }
+  if (d.side) { App.sideTab = d.side; renderLive(); return; }
   if (d.stab) { App.standTab = d.stab; renderModal(); return; }
   if (d.next) {                                  // choose the next tyre; if a stop is already called, change it
     App.next[d.car] = d.next;
@@ -1434,7 +1501,7 @@ function handlePress(b, e) {
     return;
   }
   if (d.pick != null) return act({ t: 'pick', team: +d.pick, car: d.car != null ? +d.car : undefined, seat });
-  if (d.set) { const v = d.set === 'equal' || d.set === 'catchup' ? d.v === '1' : d.set === 'races' ? +d.v : d.v; return act({ t: 'settings', [d.set]: v }); }
+  if (d.set) { const v = d.set === 'equal' || d.set === 'catchup' ? d.v === '1' : d.set === 'races' || d.set === 'dist' ? +d.v : d.v; return act({ t: 'settings', [d.set]: v }); }
   if (d.staff) return act({ t: 'staff', k: d.staff, dir: +d.dir, seat });
   if (d.sign != null) return act({ t: 'sponsor', i: +d.sign, seat });
   if (d.drop) return act({ t: 'unsponsor', name: d.drop, seat });
@@ -1445,6 +1512,7 @@ function handlePress(b, e) {
   if (d.qrun) return act({ t: 'qrun', car: +d.qrun, seat });
   if (d.qtyre) return act({ t: 'qtyre', car: +d.car, tyre: d.qtyre, seat });
   if (d.qmode) return act({ t: 'qmode', car: +d.car, mode: d.qmode, seat });
+  if (d.qstay != null) return act({ t: 'qstay', car: +d.car, on: d.qstay === '1', seat });
   if (d.tyre) return act({ t: 'tyre', car: +d.car, tyre: d.tyre, seat });
   if (d.mode) return act({ t: 'mode', car: +d.car, mode: d.mode, seat });
   if (d.box) return act({ t: 'box', car: +d.car, tyre: d.box, seat });
@@ -1513,5 +1581,6 @@ render();
 requestAnimationFrame(frame);
 if (!/^__/.test(BUILD)) checkVersion();
 window.App = App;
+window.__dbg = { vProgress, lapFrac, viewT, qProgressCar };
 window.Cam = Cam;
 })();
