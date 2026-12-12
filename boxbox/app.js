@@ -17,17 +17,31 @@ const App = {
 };
 
 /* ===================== networking ===================== */
+// Direct connections fail on some networks (campus/work wifi, strict home routers, phone carriers).
+// TURN servers relay the game data when that happens; STUN helps everyone else connect directly.
+const TURN_KEY = '';   // optional Metered / Open Relay API key: fetches fresh relay credentials at startup
+const ICE = [
+  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+  { urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turn:openrelay.metered.ca:443?transport=tcp'], username: 'openrelayproject', credential: 'openrelayproject' },
+];
+let iceReady = Promise.resolve();
+if (TURN_KEY) {
+  iceReady = fetch(`https://openrelayproject.metered.live/api/v1/turn/credentials?apiKey=${TURN_KEY}`).then((r) => r.json())
+    .then((list) => { if (Array.isArray(list) && list.length) ICE.push(...list); }).catch(() => {});
+}
 function peerOpts() {
-  const q = new URLSearchParams(location.search), o = { debug: 1 };
+  const q = new URLSearchParams(location.search), o = { debug: 1, config: { iceServers: ICE } };
   if (q.get('peerhost')) Object.assign(o, { host: q.get('peerhost'), port: +(q.get('peerport') || 9000), path: '/', secure: false });
   return o;
 }
 function genCode() { const a = 'ABCDEFGHJKMNPQRSTUVWXYZ'; return Array.from({ length: 4 }, () => a[Math.floor(Math.random() * a.length)]).join(''); }
 
-function hostOnline(name, saved) {
+async function hostOnline(name, saved) {
   if (typeof Peer === 'undefined') return toast('Could not load the online library. Check your connection, or use "Play on one device".');
   const code = genCode();
   setBusy('Creating room…');
+  await iceReady;
   const peer = new Peer(PREFIX + code, peerOpts());
   App.peer = peer;
   peer.on('open', () => { App.role = 'host'; App.online = true; startHosting(saved, code, name); });
@@ -67,24 +81,41 @@ function startHosting(saved, code, name) {
   changed();
 }
 
-function joinGame(code, name) {
+async function joinGame(code, name) {
   if (typeof Peer === 'undefined') return toast('Could not load the online library. Check your connection.');
   code = code.toUpperCase().replace(/[^A-Z]/g, '');
   if (code.length !== 4) return toast('Room codes have 4 letters.');
   setBusy('Joining room ' + code + '…');
+  await iceReady;
   const peer = new Peer(peerOpts());
   App.peer = peer;
   peer.on('open', () => {
-    const conn = peer.connect(PREFIX + code, { reliable: true });
-    App.hostConn = conn;
-    const timer = setTimeout(() => { if (!App.S) { setBusy(null); toast("Couldn't reach that room. Check the code and that the host still has the game open."); } }, 12000);
+    let tries = 0, timer = null;
+    const attempt = () => {
+      tries++;
+      setBusy(tries > 1 ? `Still connecting to ${code}… (trying the relay)` : `Joining room ${code}…`);
+      const conn = peer.connect(PREFIX + code, { reliable: true });
+      App.hostConn = conn;
+      timer = setTimeout(() => {
+        if (App.S) return;
+        try { conn.close(); } catch (e) { /* ignore */ }
+        if (tries < 2) return attempt();
+        setBusy(null);
+        toast("Couldn't connect to that room. Check the code and that the host has the game open. If it still fails, this network is blocking it: try a phone hotspot, or have someone else host.");
+      }, 20000);
+      wire(conn);
+    };
+    const wire = (conn) => {
     conn.on('open', () => { conn.send({ t: 'hello', name }); });
     conn.on('data', (msg) => {
+      if (conn !== App.hostConn) return;              // a slow first attempt that opened late
       if (msg.t === 'welcome') { App.role = 'client'; App.online = true; App.myIds = [msg.id]; App.seat = msg.id; clearTimeout(timer); history.replaceState(null, '', `${location.pathname}?join=${code}`); }
       if (msg.t === 'state') { setBusy(null); App.S = msg.j ? JSON.parse(msg.j) : msg.s; App.recvAt = performance.now(); render(); }
       if (msg.t === 'denied') { setBusy(null); toast(msg.why); }
     });
-    conn.on('close', () => { App.err = 'The host left the game.'; render(); });
+    conn.on('close', () => { if (App.hostConn === conn && App.S) { App.err = 'The host left the game.'; render(); } });
+    };
+    attempt();
   });
   peer.on('error', (e) => {
     setBusy(null);
