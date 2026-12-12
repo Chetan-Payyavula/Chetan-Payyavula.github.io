@@ -1,13 +1,23 @@
 /* Box Box Manager: race and season simulation (runs on the host; also loads in Node for tests). */
 'use strict';
 
-const SIM_RATE = 10;              // race seconds per real second at 1x
+const SIM_RATE = 3;               // race seconds per real second at 1x (a 90 s lap takes 30 s)
+const SPEEDS = [1, 3, 5];
 const PTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 const LENGTHS = { sprint: 12, short: 20, medium: 30, long: 44 };
 
 // 2026 grid. color = timing-tower colour, body/accent/accent2 = car livery
 const T = (name, short, color, body, accent, accent2, aero, power, rel, drivers) => ({ name, short, color, body, accent, accent2, aero, power, rel, drivers });
 const D = (name, code, pace, craft, tyre, wet) => ({ name, code, pace, craft, tyre, wet });
+const hash = (str) => { let h = 7; for (const ch of str) h = (h * 31 + ch.charCodeAt(0)) % 9973; return h; };
+// the skills beyond the original four, filled in from the driver's profile (with a small personal spread)
+function withSkills(d) {
+  const j = (k) => ((hash(d.name + k) % 5) - 2);
+  return { quali: d.pace + j('q'), cons: Math.round((d.craft + d.tyre) / 2) + j('c'), starts: d.craft - 2 + j('s'), fit: 88 + j('f') * 2,
+    brake: Math.round((d.pace + d.craft) / 2) + j('b'), ...d };
+}
+const SKILL_KEYS = ['pace', 'quali', 'craft', 'brake', 'tyre', 'cons', 'wet', 'starts', 'fit'];
+const salaryOf = (d) => +(0.15 + Math.max(0, (SKILL_KEYS.reduce((a, k) => a + d[k], 0) / SKILL_KEYS.length) - 80) * 0.03).toFixed(2);
 const TEAMS = [
   T('McLaren', 'MCL', '#FF8000', '#FF8000', '#1a1a1a', '#47c7fc', 90, 90, 88, [D('Lando Norris', 'NOR', 95, 90, 89, 88), D('Oscar Piastri', 'PIA', 93, 89, 90, 86)]),
   T('Mercedes', 'MER', '#27F4D2', '#2b2f33', '#27F4D2', '#c8ccd0', 90, 91, 89, [D('George Russell', 'RUS', 93, 89, 88, 90), D('Kimi Antonelli', 'ANT', 91, 86, 84, 87)]),
@@ -44,7 +54,7 @@ const UPGRADES = {
   simulator: { name: 'Driver simulator', desc: '+1 pace for both drivers', base: 5, step: 3, max: 4, fx: { pace: 1 } },
 };
 const zeroLv = () => Object.fromEntries(Object.keys(UPGRADES).map((k) => [k, 0]));
-const QSEG = [{ n: 'Q1', len: 540, keep: 16 }, { n: 'Q2', len: 450, keep: 10 }, { n: 'Q3', len: 390, keep: 0 }];
+const QSEG = [{ n: 'Q1', len: 900, keep: 16 }, { n: 'Q2', len: 720, keep: 10 }, { n: 'Q3', len: 600, keep: 0 }];   // long enough for three runs
 
 /* ---------------- helpers ---------------- */
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -52,7 +62,12 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 function gauss() { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
 function shuffle(a) { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
-const upgradeCost = (k, lv) => +(UPGRADES[k].base + UPGRADES[k].step * lv).toFixed(1);
+// every part gets dearer each level, and every purchase makes the next one a little dearer (a good technical director cuts it)
+function upgradeCost(k, lv, t) {
+  const bought = t ? t.bought || 0 : 0, td = t && t.staff ? t.staff.td || 0 : 0;
+  return +(UPGRADES[k].base * Math.pow(1.22, lv) * (1 + 0.03 * bought) * (1 - 0.05 * td)).toFixed(1);
+}
+const nextCarCost = (t) => +(5 * Math.pow(1.3, t.nextCar || 0) * (1 - 0.05 * ((t.staff && t.staff.td) || 0))).toFixed(1);
 
 function wetLoss(c, w) {
   if (TYRES[c].slick) return 14 * w + (w > 0.45 ? 10 * (w - 0.45) : 0);
@@ -93,31 +108,47 @@ function wetness(W, L) {
 function newGame(code) {
   return {
     phase: 'lobby', code, round: 0, calendar: [],
-    settings: { races: 6, len: 'short', equal: true, mode: 'versus' },
+    settings: { races: 6, len: 'short', equal: true, mode: 'versus', catchup: true }, season: 1, seasonPrize: null,
     players: [], teams: TEAMS.map((t, i) => ({
       i, name: t.name, short: t.short, color: t.color, body: t.body, accent: t.accent, accent2: t.accent2, aero: t.aero, power: t.power, rel: t.rel,
       owner: null, owners: [], money: 20, lv: zeroLv(), points: 0, obj: null,
-      drivers: t.drivers.map((d) => ({ ...d, points: 0, wins: 0, podiums: 0, trained: 0 })),
+      drivers: t.drivers.map((d) => ({ ...withSkills(d), points: 0, wins: 0, podiums: 0, trained: 0 })),
+      staff: baseStaff(i), sponsors: [], offers: [], ledger: [], nextCar: 0, bought: 0,
     })),
     ready: {}, feed: [], feedId: 0, results: null, history: [],
   };
 }
 
-function startSeason(G) {
+function startSeason(G, carry) {
   // a spread of real rounds, in calendar order (the full season when races = 23)
   const n = Math.min(G.settings.races, TRACKS.length);
   G.calendar = shuffle(TRACKS.map((_, i) => i)).slice(0, n).sort((a, b) => a - b);
   G.round = 0;
+  if (carry) G.season = (G.season || 1) + 1; else { G.season = 1; G.seasonPrize = null; }
   for (const t of G.teams) {
-    const base = TEAMS[t.i];
-    Object.assign(t, { aero: base.aero, power: base.power, rel: base.rel, money: 20, points: 0, lv: zeroLv(), obj: null });
-    t.drivers = base.drivers.map((d) => ({ ...d, points: 0, wins: 0, podiums: 0, trained: 0 }));
-    if (G.settings.equal && t.owner) {         // same car and driver level for every player team
-      Object.assign(t, { aero: 90, power: 90, rel: 88 });
-      t.drivers.forEach((d, k) => Object.assign(d, { pace: k ? 90 : 92, craft: 88, tyre: 87, wet: 87 }));
+    const base = TEAMS[t.i], eq = G.settings.equal && t.owner;
+    const b0 = eq ? { aero: 90, power: 90, rel: 88 } : base;
+    if (carry) {
+      // new regulations: most of this year's gains wash out, the money put into next year's car comes through
+      const keep = (cur, b) => Math.min(99, Math.round(b + 0.35 * (cur - b) + 1.5 * (t.nextCar || 0)));
+      Object.assign(t, { aero: keep(t.aero, b0.aero), power: keep(t.power, b0.power), rel: Math.min(99, Math.round(b0.rel + 0.5 * (t.rel - b0.rel) + 0.5 * (t.nextCar || 0))) });
+      t.drivers.forEach((d) => Object.assign(d, { points: 0, wins: 0, podiums: 0 }));
+    } else {
+      Object.assign(t, { aero: b0.aero, power: b0.power, rel: b0.rel, money: 20, staff: baseStaff(t.i), sponsors: [], ledger: [] });
+      t.drivers = base.drivers.map((d) => ({ ...withSkills(d), points: 0, wins: 0, podiums: 0, trained: 0 }));
+      if (eq) t.staff = Object.fromEntries(Object.keys(t.staff).map((k) => [k, 2]));
+      if (eq) t.drivers.forEach((d, k) => Object.assign(d, { pace: k ? 90 : 92, quali: k ? 90 : 92, craft: 88, brake: 88, tyre: 87, cons: 87, wet: 87, starts: 86, fit: 88 }));
     }
-    if (!t.owner) aiSpend(G, t);
+    Object.assign(t, { points: 0, lv: zeroLv(), obj: null, nextCar: 0, bought: 0, offers: [] });
   }
+  // catch-up budgets: the slower the car, the bigger the starting budget (and the bigger the payment after every race)
+  for (const t of G.teams) {
+    const r = perfRank(G, t.i);
+    t.tier = G.settings.catchup ? r : 5;
+    if (!carry) t.money = G.settings.catchup ? +(14 + r * 1.8).toFixed(1) : 20;
+    else if (G.settings.catchup) t.money = +(t.money + r * 1.2).toFixed(1);
+  }
+  for (const t of G.teams) { if (!t.owner) { aiSpend(G, t); aiSponsors(G, t); } else refreshOffers(G, t); }
   G.history = [];
   G.race = null; G.results = null; G.feed = [];
   G.phase = 'hq'; G.ready = {};
@@ -170,26 +201,27 @@ function resetQ(G, c, first) {
   c.qs = {
     st: 'garage', runs: 0, best: null, bestAt: null, last: null, del: false, mis: false, leg: null, s: 0, e: 0,
     tyre: old && !first ? old.tyre : cls === 'D' ? 'S' : cls, mode: old && !first ? old.mode : 'banker',
-    plan: [Q.segStart + rnd(0.04, 0.32) * latest, Q.segStart + rnd(0.74, 1.0) * latest],
+    plan: Math.random() < 0.4 ? [Q.segStart + rnd(0.02, 0.15) * latest, Q.segStart + rnd(0.45, 0.6) * latest, Q.segStart + rnd(0.88, 1.0) * latest]
+      : [Q.segStart + rnd(0.04, 0.32) * latest, Q.segStart + rnd(0.74, 1.0) * latest],
   };
 }
 function qProgress(Q) { return (Q.seg + clamp((Q.t - Q.segStart) / QSEG[Q.seg].len, 0, 1)) / 3; }
 function qStartRun(G, c) {
   const R = G.race, Q = R.Q, q = c.qs;
-  if (q.st !== 'garage' || q.runs >= 2 || Q.t >= Q.flag || !Q.active.includes(c.id)) return false;
+  if (q.st !== 'garage' || Q.t >= Q.flag || !Q.active.includes(c.id)) return false;
   q.runs++; q.st = 'out'; q.leg = 'out'; q.s = Q.t; q.e = Q.t + R.track.base * 1.2 + rnd(0, 4);
   if (c.auto && q.runs === 2) q.mode = Math.random() < 0.35 ? 'send' : 'banker';
   return true;
 }
 function qLap(G, c) {
   const R = G.race, Q = R.Q, q = c.qs, d = getDriver(G, c), w = Q.w;
-  let t = R.track.base - 2.8 + carPerf(G, c) + driverPace(G, c) + TYRES[q.tyre].pace + wetLoss(q.tyre, w) * (1.25 - d.wet / 200) + w * 3;
+  let t = R.track.base - 2.8 + carPerf(G, c) + (96 - (d.pace + d.quali) / 2) * 0.045 + (90 - d.brake) * R.track.pw * 0.02 + TYRES[q.tyre].pace + wetLoss(q.tyre, w) * (1.25 - d.wet / 200) + w * 3;
   t += 0.9 * (1 - qProgress(Q));                               // the track gets faster as rubber goes down
   t += gauss() * 0.16;
   for (const o of R.cars) if (o !== c && o.qs && o.qs.st === 'fly' && Math.abs(o.qs.s - q.e) < 10) t += rnd(0, 0.22);   // traffic
   t += q.mode === 'send' ? -0.2 : 0.15;
   let del = false, mis = false;
-  if (Math.random() < (q.mode === 'send' ? 0.13 : 0.04) + w * 0.08) {
+  if (Math.random() < ((q.mode === 'send' ? 0.13 : 0.04) + w * 0.08) * (1 + (88 - d.cons) * 0.04)) {
     if (q.mode === 'send' && Math.random() < 0.5) del = true;
     else { mis = true; t += rnd(0.6, 2.4); }
   }
@@ -209,7 +241,7 @@ function processQuali(G) {
   const act = Q.active.map((id) => R.cars[id]);
   for (const c of act) {
     const q = c.qs;
-    if (q.st === 'garage' && c.auto && q.runs < 2 && Q.t >= q.plan[q.runs]) {
+    if (q.st === 'garage' && c.auto && q.runs < q.plan.length && Q.t >= q.plan[q.runs]) {
       const cls = wetClass(Q.w);
       q.tyre = cls === 'D' ? 'S' : cls;
       qStartRun(G, c);
@@ -321,7 +353,7 @@ function checkObjective(G, t, rows) {
   if (o.k === 'gain') ok = fin.some((r) => r.grid - r.pos >= 4);
   if (o.k === 'beat') { const theirs = rows.filter((r) => r.ti === o.rival && !r.dnf); ok = best < (theirs.length ? Math.min(...theirs.map((r) => r.pos)) : 99); }
   o.done = ok;
-  if (ok) t.money = +(t.money + o.reward).toFixed(1);
+  if (ok) { t.money = +(t.money + o.reward).toFixed(1); t.objPaid = o.reward; } else t.objPaid = 0;
 }
 
 const getTeam = (G, car) => G.teams[car.ti];
@@ -338,7 +370,7 @@ function wearRate(G, car, c, mode) {
   if (c === 'I') r *= 1 + 2 * Math.max(0, 0.3 - w) / 0.3;
   if (c === 'W') r *= 1 + 2.5 * Math.max(0, 0.55 - w) / 0.55;
   if (TYRES[c].slick && w > 0.2) r *= 0.8;
-  r *= 1 - 0.06 * (getTeam(G, car).lv.suspension || 0);
+  r *= 1 - 0.06 * (getTeam(G, car).lv.suspension || 0) - 0.04 * ((getTeam(G, car).staff || {}).engineer || 0);
   return r * ({ push: 1.35, normal: 1, save: 0.7 }[mode || car.mode]);
 }
 
@@ -367,8 +399,10 @@ function lapTime(G, car, L, w) {
   t += wetLoss(car.tyre, w) * (1.25 - d.wet / 200) + w * 3;
   t += 1.6 * (1 - (L - 1) / R.laps);                         // fuel burn
   t += { push: -0.35, normal: 0, save: 0.5 }[car.mode];
-  t += gauss() * (0.16 + (100 - d.craft) * 0.004);
-  if (L === 1) t += 3.5 + gauss() * 0.45 - (d.craft - 85) * 0.02;
+  t += (90 - d.brake) * R.track.pw * 0.02;                     // late braking pays on stop-start tracks
+  t += gauss() * (0.12 + (100 - d.cons) * 0.005);
+  t += Math.max(0, (L - 1) / R.laps - 0.5) * (95 - d.fit) * 0.04;   // tired drivers fade late on
+  if (L === 1) t += 3.5 + gauss() * 0.45 - (d.starts - 85) * 0.035;
   return t;
 }
 
@@ -427,7 +461,7 @@ function aiDecide(G, car, L) {
 
 function pitTime(G, car) {
   const R = G.race, t = getTeam(G, car);
-  let stat = 2.5 - t.lv.crew * 0.25 + Math.abs(gauss()) * 0.25;
+  let stat = 2.5 - t.lv.crew * 0.25 - ((t.staff || {}).pitchief || 0) * 0.1 + Math.abs(gauss()) * 0.25;
   let slow = false;
   if (Math.random() < 0.06) { stat += rnd(2, 6); slow = true; }
   return { loss: R.track.pitLoss * (scActive(R) ? 0.55 : 1) + stat, stat, slow };
@@ -477,8 +511,8 @@ function computeLap(G, car, L) {
     }
   }
   // incidents
-  const pFail = ((100 - team.rel) / 100) * 0.006 * (car.mode === 'push' ? 1.3 : 1);
-  const pCrash = sc ? 0 : 0.0006 + w * 0.006 * (1.2 - d.wet / 100) + (car.mode === 'push' ? 0.0008 : 0) + (L === 1 ? 0.006 : 0)
+  const pFail = ((100 - team.rel) / 100) * 0.006 * (car.mode === 'push' ? 1.3 : 1) * (1 - 0.12 * ((team.staff || {}).reliability || 0));
+  const pCrash = sc ? 0 : 0.0006 + Math.max(0, 90 - d.cons) * 0.00008 + w * 0.006 * (1.2 - d.wet / 100) + (car.mode === 'push' ? 0.0008 : 0) + (L === 1 ? 0.006 : 0)
     + (TYRES[car.tyre].slick && w > 0.35 ? 0.02 : 0);
   const roll = Math.random();
   if (roll < pFail + pCrash) {
@@ -743,13 +777,17 @@ function finishRace(G) {
     return { pos: i + 1, id: c.id, ti: c.ti, di: c.di, code: d.code, name: d.name, team: t.name, color: t.color, grid: c.grid,
       gap, pts, fl, stops: c.stops, pen: c.pen, best: c.best, dnf: c.status === 'dnf' };
   });
-  for (const t of G.teams) if (t.owner !== null) checkObjective(G, t, rows);
+  for (const t of G.teams) { t.objPaid = 0; if (t.owner !== null) checkObjective(G, t, rows); }
   const money = {};
   for (const t of G.teams) {
     const pts = rows.filter((r) => r.ti === t.i).reduce((s, r) => s + r.pts, 0);
-    const earn = +(4 + pts * 0.2).toFixed(1);
-    t.money = +(t.money + earn).toFixed(1);
-    money[t.i] = { pts, earn };
+    const earn = +(3 + (t.tier ?? 5) * 0.35 + pts * 0.2).toFixed(1);
+    const sp = sponsorPay(G, t, rows), sal = salaries(t);
+    t.money = +(t.money + earn + sp.total - sal.total).toFixed(1);
+    money[t.i] = { pts, earn, sponsor: sp.total, sponsorLines: sp.lines, costs: sal.total };
+    t.ledger.push({ r: G.round + 1, prize: earn, sponsors: sp.base, bonus: sp.bonus, obj: t.objPaid || 0, staff: sal.staff, drivers: sal.drivers, spent: t.spentRound || 0 });
+    if (t.ledger.length > 30) t.ledger.shift();
+    t.spentRound = 0;
     if (t.owner === null) aiSpend(G, t);   // AI teams earn and spend under the same rules as players
   }
   for (const t of G.teams) if (t.obj) money[t.i].obj = { txt: t.obj.txt, done: t.obj.done, reward: t.obj.reward };
@@ -763,14 +801,24 @@ function buy(G, ti, k) {
   const t = G.teams[ti], u = UPGRADES[k];
   if (!u) return false;
   if (u.max != null && t.lv[k] >= u.max) return false;
-  const cost = upgradeCost(k, t.lv[k]);
+  const cost = upgradeCost(k, t.lv[k], t);
   if (t.money < cost) return false;
   t.money = +(t.money - cost).toFixed(1);
-  t.lv[k]++;
+  t.spentRound = +((t.spentRound || 0) + cost).toFixed(1);
+  t.lv[k]++; t.bought = (t.bought || 0) + 1;
   if (u.fx.aero) t.aero = Math.min(99, t.aero + u.fx.aero);
   if (u.fx.power) t.power = Math.min(99, t.power + u.fx.power);
   if (u.fx.rel) t.rel = Math.min(99, t.rel + u.fx.rel);
-  if (u.fx.pace) t.drivers.forEach((d) => { d.pace = Math.min(99, d.pace + u.fx.pace); });
+  if (u.fx.pace) t.drivers.forEach((d) => { d.pace = Math.min(99, d.pace + u.fx.pace); d.quali = Math.min(99, d.quali + u.fx.pace); });
+  return true;
+}
+// money put into next season's car: no help this year, +1.5 aero and power at the start of next season per step
+function investNext(G, ti) {
+  const t = G.teams[ti], cost = nextCarCost(t);
+  if (t.money < cost || (t.nextCar || 0) >= 6) return false;
+  t.money = +(t.money - cost).toFixed(1);
+  t.spentRound = +((t.spentRound || 0) + cost).toFixed(1);
+  t.nextCar = (t.nextCar || 0) + 1;
   return true;
 }
 
@@ -778,7 +826,8 @@ function buy(G, ti, k) {
 function aiSpend(G, t) {
   for (let n = 0; n < 2; n++) {
     if (Math.random() < 0.25) return;
-    const opts = Object.keys(UPGRADES).filter((k) => (UPGRADES[k].max == null || t.lv[k] < UPGRADES[k].max) && t.money >= upgradeCost(k, t.lv[k]));
+    if (G.calendar.length && G.round >= G.calendar.length * 0.6 && Math.random() < 0.35 && investNext(G, t.i)) continue;
+    const opts = Object.keys(UPGRADES).filter((k) => (UPGRADES[k].max == null || t.lv[k] < UPGRADES[k].max) && t.money >= upgradeCost(k, t.lv[k], t));
     if (!opts.length) return;
     const main = opts.filter((k) => UPGRADES[k].fx.aero || UPGRADES[k].fx.power);
     buy(G, t.i, main.length && Math.random() < 0.75 ? pick(main) : pick(opts));
@@ -789,20 +838,142 @@ function nextRound(G) {
   G.round++;
   G.race = null; G.ready = {};
   G.phase = G.round >= G.calendar.length ? 'final' : 'hq';
+  if (G.phase === 'final') seasonPrizes(G);
+  else for (const t of G.teams) if (t.owner) refreshOffers(G, t);
 }
 
 // driver training between races: +1 to one skill, a little more expensive each time
-const TRAIN = { pace: 'Speed', craft: 'Racecraft', tyre: 'Tyre management', wet: 'Wet weather' };
-const trainCost = (d) => +(2 + 0.5 * (d.trained || 0)).toFixed(1);
+const TRAIN = { pace: 'Race pace', quali: 'One-lap pace', craft: 'Racecraft', brake: 'Braking', tyre: 'Tyre management', cons: 'Consistency', wet: 'Wet weather', starts: 'Starts', fit: 'Fitness' };
+const TRAIN_DESC = { pace: 'Lap time in the race', quali: 'Lap time in qualifying', craft: 'Overtaking and defending', brake: 'Time on stop-start tracks',
+  tyre: 'Slower tyre wear', cons: 'Fewer mistakes, steadier laps', wet: 'Speed in the rain', starts: 'Places gained off the line', fit: 'Less fade late in races' };
+const trainCost = (d, t) => +((2 + 0.5 * (d.trained || 0)) * (1 - 0.1 * ((t && t.staff && t.staff.coach) || 0))).toFixed(1);
 function train(G, ti, di, stat) {
   const t = G.teams[ti], d = t && t.drivers[di];
   if (!d || !TRAIN[stat] || d[stat] >= 99) return false;
-  const cost = trainCost(d);
+  const cost = trainCost(d, t);
   if (t.money < cost) return false;
   t.money = +(t.money - cost).toFixed(1);
+  t.spentRound = +((t.spentRound || 0) + cost).toFixed(1);
   d[stat] = Math.min(99, d[stat] + 1);
   d.trained = (d.trained || 0) + 1;
   return true;
+}
+
+/* ---------------- staff, sponsors, finances ---------------- */
+const STAFF = {
+  td: { name: 'Technical Director', desc: '-5% on every upgrade per level' },
+  engineer: { name: 'Race Engineer', desc: '-4% tyre wear per level' },
+  pitchief: { name: 'Pit Crew Chief', desc: '-0.1 s every pit stop per level' },
+  reliability: { name: 'Reliability Chief', desc: '-12% mechanical failures per level' },
+  coach: { name: 'Driver Coach', desc: '-10% driver training cost per level' },
+  commercial: { name: 'Commercial Director', desc: '+10% sponsor money per level' },
+};
+const STAFF_LV = ['Vacant', 'Junior', 'Solid', 'Experienced', 'Top', 'Elite'];
+const staffHire = (lv) => +(2 + 2.5 * lv).toFixed(1);          // one-off fee to go from lv to lv + 1
+const staffWage = (lv) => +(0.15 * lv).toFixed(2);             // per race
+function baseStaff(i) {
+  const top = TEAMS[i] ? TEAMS[i].aero + TEAMS[i].power : 170, lv = top >= 178 ? 3 : top >= 170 ? 2 : 1;
+  return Object.fromEntries(Object.keys(STAFF).map((k) => [k, lv]));
+}
+function hireStaff(G, ti, k, dir) {
+  const t = G.teams[ti];
+  if (!STAFF[k]) return false;
+  const lv = t.staff[k] || 0;
+  if (dir > 0) {
+    if (lv >= 5 || t.money < staffHire(lv)) return false;
+    t.money = +(t.money - staffHire(lv)).toFixed(1);
+    t.spentRound = +((t.spentRound || 0) + staffHire(lv)).toFixed(1);
+    t.staff[k] = lv + 1;
+  } else {
+    if (lv <= 0) return false;
+    t.staff[k] = lv - 1;                                         // cheaper wages, weaker department
+  }
+  return true;
+}
+function salaries(t) {
+  const staff = +Object.values(t.staff || {}).reduce((a, lv) => a + staffWage(lv), 0).toFixed(2);
+  const drivers = +t.drivers.reduce((a, d) => a + salaryOf(d), 0).toFixed(2);
+  return { staff, drivers, total: +(staff + drivers).toFixed(1) };
+}
+
+const BRANDS = ['Volta Energy', 'Nimbus Cloud', 'Kestrel Watches', 'Orbit Telecom', 'Halcyon Bank', 'Ridgeline Tyres', 'Aurora Drinks', 'Pixelforge', 'Northwind Air',
+  'Quanta Chips', 'Solace Hotels', 'Ember Coffee', 'Vertex Logistics', 'Lumen Optics', 'Bluefin Shipping', 'Cobalt Savings', 'Atlas Insurance', 'Mistral Mobility'];
+const SP_GOALS = [
+  { k: 'finish', txt: 'Both cars finish', f: 0.8 }, { k: 'points', txt: 'A car in the points', f: 1 }, { k: 'points2', txt: 'Both cars in the points', f: 1.6 },
+  { k: 'top5', txt: 'A car in the top 5', f: 1.8 }, { k: 'podium', txt: 'A podium', f: 2.6 }, { k: 'gain', txt: 'Gain 3+ places with one car', f: 1.1 },
+];
+function refreshOffers(G, t) {
+  const rank = G.teams.slice().sort((a, b) => b.points - a.points || perfRank(G, a.i) - perfRank(G, b.i)).findIndex((x) => x.i === t.i);
+  const rep = 1.25 - rank * 0.06;                               // better teams get bigger offers
+  const taken = new Set(G.teams.flatMap((x) => x.sponsors.map((s) => s.name)));
+  const names = shuffle(BRANDS.filter((n) => !taken.has(n)));
+  t.offers = Array.from({ length: 3 }, (_, k) => {
+    const kind = k === 0 && !t.sponsors.some((s) => s.kind === 'title') ? 'title' : 'partner';
+    const goals = SP_GOALS.filter((g) => !(g.k === 'podium' && rank > 6) && !(g.k === 'top5' && rank > 8));
+    const g = pick(goals), size = kind === 'title' ? 2 : 1;
+    return { name: names[k] || `Partner ${k + 1}`, kind, perRace: +(rnd(0.6, 1.1) * size * rep).toFixed(1), bonus: { k: g.k, txt: g.txt, amt: +(g.f * size * rnd(0.8, 1.2)).toFixed(1) },
+      races: 2 + Math.floor(Math.random() * 6), sign: +(rnd(0.5, 1.5) * size * rep).toFixed(1) };
+  });
+}
+function signSponsor(G, ti, idx) {
+  const t = G.teams[ti], o = t.offers[idx];
+  if (!o) return false;
+  const titles = t.sponsors.filter((s) => s.kind === 'title').length, partners = t.sponsors.filter((s) => s.kind === 'partner').length;
+  if (o.kind === 'title' ? titles >= 1 : partners >= 3) return false;
+  t.sponsors.push({ name: o.name, kind: o.kind, perRace: o.perRace, bonus: o.bonus, left: o.races });
+  t.money = +(t.money + o.sign).toFixed(1);
+  t.offers.splice(idx, 1);
+  return true;
+}
+function dropSponsor(G, ti, name) {
+  const t = G.teams[ti], i = t.sponsors.findIndex((s) => s.name === name);
+  if (i < 0) return false;
+  t.sponsors.splice(i, 1);
+  return true;
+}
+function aiSponsors(G, t) {                                     // AI teams: a standing deal sized to the team
+  t.sponsors = [{ name: 'Team partners', kind: 'title', perRace: +(1.2 + (10 - perfRank(G, t.i)) * 0.12).toFixed(1), bonus: { k: 'points', txt: 'A car in the points', amt: 1 }, left: 999 }];
+}
+function sponsorGoal(k, mine) {
+  const fin = mine.filter((r) => !r.dnf), best = fin.length ? Math.min(...fin.map((r) => r.pos)) : 99;
+  return { finish: fin.length === 2, points: best <= 10, points2: fin.length === 2 && fin.every((r) => r.pos <= 10), top5: best <= 5, podium: best <= 3, gain: fin.some((r) => r.grid - r.pos >= 3) }[k];
+}
+function sponsorPay(G, t, rows) {
+  const mine = rows.filter((r) => r.ti === t.i), mult = 1 + 0.1 * ((t.staff && t.staff.commercial) || 0);
+  let base = 0, bonus = 0;
+  const lines = [];
+  for (const s of t.sponsors) {
+    const ok = sponsorGoal(s.bonus.k, mine);
+    const b = +(s.perRace * mult).toFixed(1), x = ok ? +(s.bonus.amt * mult).toFixed(1) : 0;
+    base += b; bonus += x;
+    lines.push({ name: s.name, base: b, bonus: x, goal: s.bonus.txt, ok });
+    s.left--;
+  }
+  const gone = t.sponsors.filter((s) => s.left <= 0);
+  t.sponsors = t.sponsors.filter((s) => s.left > 0);
+  if (t.owner && gone.length) feed(G, `${t.name}: ${gone.map((s) => s.name).join(', ')} contract ended.`, 'chat');
+  return { base: +base.toFixed(1), bonus: +bonus.toFixed(1), total: +(base + bonus).toFixed(1), lines };
+}
+// financial health: how many races the money lasts at the current wage bill, and whether the last few races made money
+function finance(t) {
+  const sal = salaries(t), last = (t.ledger || []).slice(-3);
+  const net = last.length ? last.reduce((a, l) => a + l.prize + l.sponsors + l.bonus + (l.obj || 0) - l.staff - l.drivers, 0) / last.length : 0;
+  const runway = sal.total > 0 ? t.money / sal.total : 99;
+  const income = (t.sponsors || []).reduce((a, s) => a + s.perRace, 0);
+  let score = Math.round(Math.max(0, Math.min(100, 35 + runway * 4 + net * 6 + (t.money < 0 ? -60 : 0))));
+  const label = t.money < 0 ? 'CRITICAL' : score >= 80 ? 'EXCELLENT' : score >= 60 ? 'HEALTHY' : score >= 40 ? 'STABLE' : score >= 20 ? 'AT RISK' : 'CRITICAL';
+  return { score, label, runway: +runway.toFixed(1), net: +net.toFixed(1), wages: sal.total, staffWages: sal.staff, driverWages: sal.drivers, sponsorBase: +income.toFixed(1) };
+}
+// end of season: prize money by constructors' position like the real thing, plus a bonus for the top three drivers' teams
+const CONSTRUCTOR_PRIZE = [45, 40, 36, 32, 29, 26, 23, 20, 18, 16, 14];
+const DRIVER_PRIZE = [10, 6, 4];
+function seasonPrizes(G) {
+  const teams = G.teams.slice().sort((a, b) => b.points - a.points);
+  const drivers = G.teams.flatMap((t) => t.drivers.map((d) => ({ d, t }))).sort((a, b) => b.d.points - a.d.points || b.d.wins - a.d.wins);
+  const out = teams.map((t, i) => ({ ti: t.i, pos: i + 1, prize: CONSTRUCTOR_PRIZE[i] || 12, drv: 0, drvNames: [] }));
+  drivers.slice(0, 3).forEach((x, i) => { const o = out.find((y) => y.ti === x.t.i); o.drv += DRIVER_PRIZE[i]; o.drvNames.push(`P${i + 1} ${x.d.name}`); });
+  for (const o of out) G.teams[o.ti].money = +(G.teams[o.ti].money + o.prize + o.drv).toFixed(1);
+  G.seasonPrize = out;
 }
 
 function driverStandings(G) {
@@ -814,6 +985,7 @@ function teamStandings(G) { return G.teams.slice().sort((a, b) => b.points - a.p
 const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd, pick, gauss, wetLoss, wearLoss, wetClass, wetness,
   makeWeather, newGame, startSeason, newRace, startRace, advance, process, requestBox, cancelBox, raceView, progress, finishRace,
   buy, nextRound, driverStandings, teamStandings, fmtLap, feed, upgradeCost, getDriver, getTeam, engineerCall, wearRate,
-  QSEG, qualiView, qStartRun, zeroLv, TRAIN, trainCost, train };
+  QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
+  refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, salaryOf, withSkills };
 if (typeof module !== 'undefined') module.exports = Sim;
 if (typeof window !== 'undefined') window.Sim = Sim;

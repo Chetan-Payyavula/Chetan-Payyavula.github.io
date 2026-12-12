@@ -78,7 +78,7 @@ button.tile:hover { background: #0e0e10; }
 .bal small { display: block; font-size: .62rem; font-weight: 800; color: #fff; letter-spacing: .06em; }
 .bal b { color: var(--green); font-size: 1.15rem; }
 .season { text-align: right; } .season b { display: block; font-weight: 900; } .season small { font-weight: 700; color: #fff; }
-.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; background: #0a0a0b; display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid #1d1e23; }
+.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; background: #0a0a0b; display: grid; grid-template-columns: repeat(8, minmax(96px, 1fr)); gap: 6px; padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); overflow-x: auto; border-top: 1px solid #1d1e23; }
 .tabbar button { background: #121215; border: 1px solid #222; padding: 13px 4px; font-weight: 800; letter-spacing: .04em; font-size: .85rem; }
 .tabbar button.on { background: var(--red); border-color: var(--red); }
 .page { max-width: 1500px; margin: 0 auto; padding: 18px 18px 110px; display: grid; gap: 18px; }
@@ -150,6 +150,23 @@ b.good { color: #2ee0a0 !important; } b.mid { color: #f0c22d; } b.bad { color: #
 .cal th { background: #fff; color: #111; text-align: left; padding: 10px 12px; font-weight: 900; }
 .cal td { padding: 14px 12px; border-bottom: 1px solid #1b1c21; }
 .cal tr.next td { color: var(--gold); } .cal td.done { color: var(--green); } .cal td.pending { color: #d3d6dc; }
+
+.st.sk { grid-template-columns: 190px 1fr 34px 48px; gap: 10px; }
+.st.sk span small { display: block; font-size: .68rem; font-weight: 600; }
+.st.sk .btn { padding: 6px 0; }
+.drvcard .stats { gap: 10px; }
+.part.staff { grid-template-columns: 1.3fr 1fr 170px; }
+.sbtn { display: grid; gap: 6px; }
+.spgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.spon { background: #121215; border-top: 4px solid #3b8cff; padding: 12px; display: grid; gap: 4px; align-content: start; }
+.spon.title { border-top-color: var(--gold); }
+.spon > div:first-child small { font-weight: 800; font-size: .66rem; letter-spacing: .08em; } .spon > div:first-child b { display: block; font-size: 1.2rem; font-weight: 900; margin-bottom: 6px; }
+.spon .kv { background: #0c0c0e; padding: 8px 10px; margin: 0; font-size: .76rem; }
+.health { display: flex; justify-content: space-between; align-items: baseline; font-weight: 900; font-size: 1.8rem; margin-bottom: 6px; }
+.health.good { color: var(--green); } .health.mid { color: var(--gold); } .health.bad { color: #ff4f5e; } .health span { font-size: 1rem; color: #fff; }
+.hbar { display: block; height: 12px; margin-bottom: 14px; }
+.finbtns { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 10px; }
+td.bad { color: #ff5a5a; }
 
 /* pre-race */
 .pre { grid-template-columns: 1.1fr .9fr 1.1fr; align-items: start; }
@@ -314,7 +331,10 @@ button.pitbox:hover { background: #151518; } button.pitbox:disabled { opacity: .
   .ib { width: 38px; height: 38px; }
   .lobby, .grid2, .grid21, .grid3, .pre { grid-template-columns: 1fr; }
   .tabbar { gap: 4px; padding-left: 6px; padding-right: 6px; }
-  .tabbar button { font-size: .62rem; padding: 12px 1px; letter-spacing: 0; }
+  .tabbar { grid-template-columns: repeat(8, 84px); }
+  .tabbar button { font-size: .64rem; padding: 12px 1px; letter-spacing: 0; }
+  .st.sk { grid-template-columns: 1fr 60px 30px 44px; } .part.staff { grid-template-columns: 1fr 130px; } .spgrid { grid-template-columns: 1fr; }
+  .cal { font-size: .72rem; } .cal td, .cal th { padding: 8px 5px; }
   .nwrow { grid-template-columns: 1fr; } .nextmap { width: 100%; }
   .part { grid-template-columns: 1fr 110px; } .part .pb { grid-column: 1 / -1; grid-row: 2; }
   .st { grid-template-columns: 110px 1fr 32px; }
