@@ -19,11 +19,14 @@ const App = {
 /* ===================== networking ===================== */
 // Direct connections fail on some networks (campus/work wifi, strict home routers, phone carriers).
 // TURN servers relay the game data when that happens; STUN helps everyone else connect directly.
-const TURN_KEY = '';   // optional Metered / Open Relay API key: fetches fresh relay credentials at startup
+const TURN_KEY = '';   // optional: Metered API key to fetch fresh relay credentials instead of the fixed ones below
+const RELAY = { username: 'e58558462270b4e4059c1dca', credential: 'dqRje2IYRlQXwIsl' };   // Metered TURN (team relay), 500 MB free
 const ICE = [
-  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
-  { urls: 'stun:stun.cloudflare.com:3478' },
-  { urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turn:openrelay.metered.ca:443?transport=tcp'], username: 'openrelayproject', credential: 'openrelayproject' },
+  { urls: ['stun:stun.l.google.com:19302', 'stun:stun.relay.metered.ca:80'] },
+  { urls: 'turn:global.relay.metered.ca:80', ...RELAY },
+  { urls: 'turn:global.relay.metered.ca:80?transport=tcp', ...RELAY },
+  { urls: 'turn:global.relay.metered.ca:443', ...RELAY },
+  { urls: 'turns:global.relay.metered.ca:443?transport=tcp', ...RELAY },
 ];
 let iceReady = Promise.resolve();
 if (TURN_KEY) {
@@ -32,6 +35,7 @@ if (TURN_KEY) {
 }
 function peerOpts() {
   const q = new URLSearchParams(location.search), o = { debug: 1, config: { iceServers: ICE } };
+  if (q.get('relayonly')) o.config.iceTransportPolicy = 'relay';   // testing: force every connection through the relay
   if (q.get('peerhost')) Object.assign(o, { host: q.get('peerhost'), port: +(q.get('peerport') || 9000), path: '/', secure: false });
   return o;
 }
@@ -93,7 +97,7 @@ async function joinGame(code, name) {
     let tries = 0, timer = null;
     const attempt = () => {
       tries++;
-      setBusy(tries > 1 ? `Still connecting to ${code}… (trying the relay)` : `Joining room ${code}…`);
+      setBusy(tries > 1 ? `Still connecting to ${code}… trying again` : `Joining room ${code}…`);
       const conn = peer.connect(PREFIX + code, { reliable: true });
       App.hostConn = conn;
       timer = setTimeout(() => {
@@ -110,7 +114,7 @@ async function joinGame(code, name) {
     conn.on('data', (msg) => {
       if (conn !== App.hostConn) return;              // a slow first attempt that opened late
       if (msg.t === 'welcome') { App.role = 'client'; App.online = true; App.myIds = [msg.id]; App.seat = msg.id; clearTimeout(timer); history.replaceState(null, '', `${location.pathname}?join=${code}`); }
-      if (msg.t === 'state') { setBusy(null); App.S = msg.j ? JSON.parse(msg.j) : msg.s; App.recvAt = performance.now(); render(); }
+      if (msg.t === 'state') { setBusy(null); App.S = { ...(App.S || {}), ...(msg.j ? JSON.parse(msg.j) : msg.s) }; App.recvAt = performance.now(); render(); }
       if (msg.t === 'denied') { setBusy(null); toast(msg.why); }
     });
     conn.on('close', () => { if (App.hostConn === conn && App.S) { App.err = 'The host left the game.'; render(); } });
@@ -133,11 +137,23 @@ function broadcast() {
   const s = snapshot();
   App.S = s; App.recvAt = performance.now();
   if (App.conns.size) {
-    const j = JSON.stringify(s);                 // JSON turns Infinity into null, which the binary packer can't send
-    for (const c of App.conns.values()) if (c.open) c.send({ t: 'state', j });
+    // Keep updates small (friends on a relay use data): parts that rarely change are only sent when they do,
+    // and live timing numbers are rounded. JSON also turns Infinity into null, which the binary packer can't send.
+    const round = (k, v) => (typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 1000) / 1000 : v);
+    const parts = {};
+    for (const k of STICKY) parts[k] = JSON.stringify(s[k] ?? null);
+    const live = JSON.stringify({ ...Object.fromEntries(Object.entries(s).filter(([k]) => !STICKY.includes(k))) }, round);
+    for (const c of App.conns.values()) {
+      if (!c.open) continue;
+      c.__last = c.__last || {};
+      const extra = STICKY.filter((k) => c.__last[k] !== parts[k]).map((k) => `"${k}":${parts[k]}`);
+      STICKY.forEach((k) => { c.__last[k] = parts[k]; });
+      c.send({ t: 'state', j: extra.length ? `${live.slice(0, -1)}${live.length > 2 ? ',' : ''}${extra.join(',')}}` : live });
+    }
   }
   App.lastSent = performance.now();
 }
+const STICKY = ['teams', 'feed', 'history', 'players', 'calendar', 'settings', 'results', 'seasonPrize', 'ready'];
 function changed() { save(); broadcast(); render(); }
 
 function snapshot() {
@@ -166,7 +182,7 @@ function hostTick() {
     R.overReal = (R.overReal || 0) + dt;
     if (R.overReal > 3) { Sim.finishRace(G); changed(); return; }
   }
-  if (now - App.lastSent > 200) broadcast();
+  if (now - App.lastSent > 350) broadcast();
 }
 
 function save() {
