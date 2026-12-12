@@ -236,6 +236,75 @@ small { color: var(--muted); }
 #busy { position: fixed; inset: 0; display: grid; place-items: center; background: #0b0d12cc; z-index: 19; font-weight: 700; }
 #toast[hidden], #busy[hidden] { display: none; }
 
+
+/* v2: qualifying, camera, standings, co-op */
+.camctl { position: absolute; top: 10px; right: 10px; display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; max-width: calc(100% - 20px); z-index: 2; }
+.camctl button { background: rgba(11,13,18,.82); border: 1px solid var(--line); color: #dfe4ee; border-radius: 8px; padding: 5px 9px; font-size: .8rem; font-weight: 600; }
+.camctl button:hover { border-color: #4a5368; }
+.camctl button.on { background: #fff; color: #111; border-color: #fff; }
+.camctl button[data-cam="in"], .camctl button[data-cam="out"] { width: 30px; font-size: 1rem; padding: 3px 0; }
+.camlabel { position: absolute; left: 10px; top: 10px; background: rgba(11,13,18,.85); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font-family: var(--mono); font-size: .8rem; z-index: 2; }
+.camlabel[hidden] { display: none; }
+.rmap canvas { touch-action: none; cursor: grab; }
+.rmap canvas:active { cursor: grabbing; }
+.qseg { display: inline-flex; gap: 3px; }
+.qseg i { font-style: normal; font-weight: 800; font-size: .78rem; padding: 3px 8px; border-radius: 5px; background: var(--panel2); color: var(--muted); }
+.qseg i.on { background: #6b2fa3; color: #fff; } .qseg i.done { text-decoration: line-through; }
+.qclock { font-family: var(--mono); font-weight: 800; font-size: 1.15rem; }
+.tr { cursor: pointer; }
+.tr:hover { background: #ffffff10; }
+.tr.drop { background: #3a10164d; }
+.tr.drop.me { background: #5a1520; }
+.cut { text-align: center; color: #ff6b6b; font-size: .7rem; letter-spacing: .1em; text-transform: uppercase; border-top: 1px dashed #ff6b6b66; margin: 3px 0; padding-top: 2px; }
+.tr .ko { color: #ff8080; font-weight: 700; }
+.tr .fly { color: var(--ok); font-style: normal; }
+.th .r { text-align: right; }
+.qstat { font-weight: 700; font-size: .88rem; }
+.qstat.danger { color: #ff6b6b; }
+.bad { color: #ff6b6b; }
+.ok { color: var(--ok); }
+.seg.two { grid-template-columns: 1fr 1fr; }
+.sendout { margin-top: 0; }
+.follow { background: none; border: 0; padding: 0 2px; font-size: .95rem; opacity: .7; }
+.follow:hover { opacity: 1; }
+.obj { border-left: 4px solid var(--c); background: #1a1630; border-radius: 8px; padding: 9px 11px; margin-top: 10px; display: grid; gap: 2px; }
+.obj span { font-size: .75rem; color: #c9b8ff; text-transform: uppercase; letter-spacing: .06em; }
+.objcard { padding: 4px 10px 10px; }
+.drivepick { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; color: #c3c9d6; font-size: .9rem; }
+.team .join { font-size: .75rem; color: var(--ok); font-weight: 700; }
+.grid .qt { font-family: var(--mono); font-size: .72rem; color: var(--muted); }
+.drv { border-left: 3px solid var(--c, transparent); padding-left: 8px; }
+.carsum { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.carsum span { background: var(--panel2); border-radius: 6px; padding: 4px 8px; font-size: .78rem; color: var(--muted); }
+.carsum b { color: #fff; font-family: var(--mono); }
+.earn .ok, .earn .bad { font-size: .85rem; }
+#modal { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 16px; }
+.mback { position: absolute; inset: 0; background: #05060acc; }
+.mbox { position: relative; width: min(980px, 100%); max-height: calc(100vh - 32px); display: flex; flex-direction: column; gap: 10px; }
+.mhead { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.mhead h2 { margin: 0; }
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.mscroll { overflow: auto; }
+.stt { width: 100%; border-collapse: collapse; font-size: .84rem; }
+.stt th { color: var(--muted); font-weight: 600; font-size: .72rem; padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: left; position: sticky; top: 0; background: var(--panel); }
+.stt td { padding: 5px 4px; border-bottom: 1px solid #1f2431; white-space: nowrap; }
+.stt tr.human td { background: #ffffff0a; font-weight: 600; }
+.stt .rc { text-align: center; font-family: var(--mono); font-size: .78rem; color: var(--muted); }
+.stt .rc.g { background: #c9a22755; color: #fff; } .stt .rc.s { background: #9aa4b555; color: #fff; } .stt .rc.b { background: #b0683355; color: #fff; }
+.stt .rc.pt { color: #fff; } .stt .rc.dnf { color: #ff8080; font-size: .68rem; }
+.vs { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; margin: 6px 0; }
+.vs .side { background: var(--panel2); border-radius: 12px; padding: 12px; display: grid; gap: 2px; text-align: center; border-top: 4px solid var(--c, var(--ok)); }
+.vs .side b { font-size: 2rem; font-family: var(--mono); }
+.vs .side span { font-size: .8rem; color: var(--muted); }
+.vsx { font-weight: 900; font-style: italic; color: var(--accent); }
+.plist { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.plist li { display: grid; grid-template-columns: 30px 1fr auto; align-items: center; column-gap: 8px; background: var(--panel2); border-left: 4px solid var(--c); border-radius: 8px; padding: 8px 10px; }
+.plist .pp { grid-row: span 2; font-weight: 900; font-size: 1.3rem; font-style: italic; }
+.plist small { grid-column: 2; }
+.plist .pts { grid-row: 1 / span 2; grid-column: 3; font-family: var(--mono); font-weight: 800; }
+.champ h1.small { font-size: 1.8rem; }
+.bragging { min-width: min(420px, 100%); }
+
 @media (max-width: 1100px) {
   .race { grid-template-columns: minmax(0, 1fr) minmax(250px, 300px); grid-template-rows: auto minmax(300px, auto) auto auto; grid-template-areas: "top top" "map tower" "mine tower" "feed feed"; }
   .mine { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
@@ -254,6 +323,9 @@ small { color: var(--muted); }
   .podium .pd { width: 32%; padding: 8px; font-size: .85rem; }
   .logo h1 { font-size: 2.4rem; }
   .facts { grid-template-columns: repeat(2, 1fr); }
+  .camctl button { padding: 4px 7px; font-size: .74rem; }
+  .camlabel { top: auto; bottom: 10px; }
+  .vs .side b { font-size: 1.5rem; }
 }
 </style>
 </head>
