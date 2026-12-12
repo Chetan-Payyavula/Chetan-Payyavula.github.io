@@ -2,7 +2,9 @@
 'use strict';
 
 const SIM_RATE = 3;               // race seconds per real second at 1x (a 90 s lap takes 30 s)
-const SPEEDS = [1, 3, 5];
+const SPEEDS = [1, 2, 3, 5];
+const SPEED_MULT = { 1: 1, 2: 1.6, 3: 2.3, 5: 5 };     // 3x runs a bit slower than its label
+const speedOf = (v) => SPEED_MULT[v] || v || 1;
 const PTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 const LENGTHS = { sprint: 12, short: 20, medium: 30, long: 44 };
 
@@ -36,11 +38,11 @@ const TEAMS = [
 const TRACKS = typeof F1_TRACKS !== 'undefined' ? F1_TRACKS : require('./tracks.js');
 
 const TYRES = {
-  S: { name: 'Soft', color: '#ff3b3b', pace: 0, wear: 0.052, slick: true },
-  M: { name: 'Medium', color: '#ffd21f', pace: 0.55, wear: 0.036, slick: true },
-  H: { name: 'Hard', color: '#eeeeee', pace: 1.0, wear: 0.025, slick: true },
-  I: { name: 'Intermediate', color: '#30c15b', pace: 0, wear: 0.03, slick: false },
-  W: { name: 'Wet', color: '#2f8fff', pace: 0, wear: 0.024, slick: false },
+  S: { name: 'Soft', color: '#ff3b3b', pace: 0, wear: 1.35, slick: true },
+  M: { name: 'Medium', color: '#ffd21f', pace: 0.4, wear: 1, slick: true },
+  H: { name: 'Hard', color: '#eeeeee', pace: 0.8, wear: 0.72, slick: true },
+  I: { name: 'Intermediate', color: '#30c15b', pace: 0, wear: 0.9, slick: false },
+  W: { name: 'Wet', color: '#2f8fff', pace: 0, wear: 0.8, slick: false },
 };
 
 const UPGRADES = {
@@ -74,7 +76,19 @@ function wetLoss(c, w) {
   if (c === 'I') return 1.8 + 9 * Math.max(0, 0.3 - w) + 9 * Math.max(0, w - 0.7);
   return 3.2 + 9 * Math.max(0, 0.65 - w);
 }
-function wearLoss(x) { return 2 * x * x + (x > 0.75 ? 40 * (x - 0.75) ** 2 : 0) + (x > 1 ? 4 : 0); }
+function wearLoss(x) {
+  const h = 1 - x;                                   // tyre life left
+  return 0.5 * x + (h < 0.5 ? 12 * (0.5 - h) ** 2 + 3 * (0.5 - h) : 0) + (h < 0 ? 4 : 0);
+}
+// low / medium / high degradation tracks: 6% / 8% / 10% a lap on mediums at balanced pace
+const degClass = (track) => (track.deg >= 1.12 ? 'high' : track.deg >= 0.92 ? 'med' : 'low');
+const DEG_BASE = { low: 0.06, med: 0.08, high: 0.10 };
+const MODES = { push: { pace: 0, wear: 1.25 }, normal: { pace: 0.15, wear: 1 }, save: { pace: 0.35, wear: 0.75 } };
+// downforce setups: each track has a sweet spot; low wings win on straights, high wings in corners and the rain
+const DF = { low: -1, med: 0, high: 1 };
+const dfIdeal = (track) => clamp((0.5 - track.pw) * 4, -1, 1);
+const dfLoss = (track, df) => 0.28 * ((DF[df] ?? 0) - dfIdeal(track)) ** 2;
+const SECTOR_SHARE = (track) => { const h = hash(track.name); const a = 0.3 + (h % 7) / 100, b = 0.33 + ((h >> 3) % 7) / 100; return [a, b, 1 - a - b]; };
 function wetClass(w) {                    // which tyre family is fastest at wetness w: 'D' (slicks), 'I' or 'W'
   const c = { D: wetLoss('M', w), I: wetLoss('I', w), W: wetLoss('W', w) };
   return Object.keys(c).reduce((a, b) => (c[b] < c[a] ? b : a));
@@ -115,7 +129,7 @@ function newGame(code) {
       drivers: t.drivers.map((d) => ({ ...withSkills(d), points: 0, wins: 0, podiums: 0, trained: 0 })),
       staff: baseStaff(i), sponsors: [], offers: [], ledger: [], nextCar: 0, bought: 0,
     })),
-    ready: {}, feed: [], feedId: 0, results: null, history: [],
+    ready: {}, feed: [], feedId: 0, results: null, history: [], market: null,
   };
 }
 
@@ -150,6 +164,7 @@ function startSeason(G, carry) {
   }
   for (const t of G.teams) { if (!t.owner) { aiSpend(G, t); aiSponsors(G, t); } else refreshOffers(G, t); }
   G.history = [];
+  if (!carry || !G.market) initMarket(G);
   G.race = null; G.results = null; G.feed = [];
   G.phase = 'hq'; G.ready = {};
 }
@@ -175,10 +190,14 @@ function newRace(G) {
   G.feed = [];
   for (const t of G.teams) {
     t.obj = t.owner !== null ? makeObjective(G, t) : null;
+    if (!t.owner) {                                          // AI engineers pick a wing level close to the track's sweet spot
+      const id = dfIdeal(track), pickDf = () => { const v = id + gauss() * 0.45; return v < -0.5 ? 'low' : v > 0.5 ? 'high' : 'med'; };
+      t.setup = [pickDf(), pickDf()];
+    } else t.setup = t.setup || ['med', 'med'];
     t.drivers.forEach((d, di) => {
       R.cars.push({
         id: t.i * 2 + di, ti: t.i, di, tyre: 'M', wear: 0, age: 0, mode: 'normal', auto: !t.owner, lap: 0,
-        cross: [0], pure: [0], pitArr: [false], scArr: [false], box: null, pitAt: null, nextTyre: null, stops: 0,
+        cross: [0], pure: [0], pitArr: [false], scArr: [false], sec: [], bsec: [null, null, null], df: (t.setup && t.setup[di]) || 'med', box: null, pitAt: null, nextTyre: null, stops: 0,
         used: [], wetUsed: false, status: 'run', dnf: null, best: null, last: null, pen: 0, grid: 0, q: null, qs: null, qElim: 0,
       });
     });
@@ -215,7 +234,7 @@ function qStartRun(G, c) {
 }
 function qLap(G, c) {
   const R = G.race, Q = R.Q, q = c.qs, d = getDriver(G, c), w = Q.w;
-  let t = R.track.base - 2.8 + carPerf(G, c) + (96 - (d.pace + d.quali) / 2) * 0.045 + (90 - d.brake) * R.track.pw * 0.02 + TYRES[q.tyre].pace + wetLoss(q.tyre, w) * (1.25 - d.wet / 200) + w * 3;
+  let t = R.track.base - 2.8 + carPerf(G, c) + dfLoss(R.track, c.df) + (96 - (d.pace + d.quali) / 2) * 0.045 + (90 - d.brake) * R.track.pw * 0.02 + TYRES[q.tyre].pace + wetLoss(q.tyre, w) * (1.25 - d.wet / 200) + w * 3;
   t += 0.9 * (1 - qProgress(Q));                               // the track gets faster as rubber goes down
   t += gauss() * 0.16;
   for (const o of R.cars) if (o !== c && o.qs && o.qs.st === 'fly' && Math.abs(o.qs.s - q.e) < 10) t += rnd(0, 0.22);   // traffic
@@ -233,7 +252,7 @@ function advanceQuali(G, dt) {
   if (!Q || Q.done) return;
   if (Q.brk > 0) { Q.brk -= dt; return; }
   if (R.paused) return;
-  Q.t += dt * SIM_RATE * R.speed;
+  Q.t += dt * SIM_RATE * speedOf(R.speed);
   processQuali(G);
 }
 function processQuali(G) {
@@ -252,8 +271,9 @@ function processQuali(G) {
           q.st = 'in'; q.leg = 'in'; q.s = q.e; q.e = q.s + base * 1.1;
           if (getTeam(G, c).owner !== null) feed(G, `${qName(G, c)} reached the line after the chequered flag. No lap!`, 'dnf');
         } else {
-          const lt = qLap(G, c);
-          q.st = 'fly'; q.leg = 'fly'; q.s = q.e; q.e = q.s + lt.t; q.pend = lt;
+          const lt = qLap(G, c), sh = SECTOR_SHARE(R.track);
+          const s1 = +(lt.t * sh[0] + gauss() * 0.03).toFixed(3), s2 = +(lt.t * sh[1] + gauss() * 0.03).toFixed(3);
+          q.st = 'fly'; q.leg = 'fly'; q.s = q.e; q.e = q.s + lt.t; q.pend = lt; q.sec = [s1, s2, +(lt.t - s1 - s2).toFixed(3)];
         }
       } else if (q.st === 'fly' && Q.t >= q.e) {
         recordQLap(G, c);
@@ -270,6 +290,8 @@ function qOrder(R) {
 function recordQLap(G, c) {
   const R = G.race, Q = R.Q, q = c.qs, lt = q.pend, human = getTeam(G, c).owner !== null;
   q.last = lt.t; q.del = lt.del; q.mis = lt.mis;
+  if (q.sec && !lt.del) { Q.bsec = Q.bsec || [null, null, null]; q.bsec = q.bsec || [null, null, null];
+    q.sec.forEach((x, k) => { if (q.bsec[k] == null || x < q.bsec[k]) q.bsec[k] = x; if (Q.bsec[k] == null || x < Q.bsec[k]) Q.bsec[k] = x; }); }
   if (lt.del) { if (human) feed(G, `${qName(G, c)}: lap DELETED for track limits! Sent it too hard.`, 'dnf'); return; }
   const prev = qOrder(R)[0];
   if (q.best == null || lt.t < q.best) { q.best = lt.t; q.bestAt = Q.t; }
@@ -312,13 +334,13 @@ function qualiView(G) {
     const d = getDriver(G, c), q = c.qs, on = act.has(c.id);
     return {
       id: c.id, ti: c.ti, di: c.di, code: d.code, name: d.name, pos: on ? i + 1 : c.grid, active: on, elim: c.qElim, st: q.st, leg: q.leg,
-      s: q.s, e: q.e, best: q.best, last: q.last, del: q.del, mis: q.mis, runs: q.runs, tyre: q.tyre, qmode: q.mode, auto: c.auto,
+      s: q.s, e: q.e, sec: q.leg === 'fly' ? q.sec : null, lsec: q.sec, bsec: q.bsec || [null, null, null], df: c.df, best: q.best, last: q.last, del: q.del, mis: q.mis, runs: q.runs, tyre: q.tyre, qmode: q.mode, auto: c.auto,
       gap: on && q.best != null && p1 != null && i > 0 ? `+${(q.best - p1).toFixed(3)}` : '', drop: on && seg.keep && i >= seg.keep,
     };
   });
   return {
     kind: 'quali', ti: R.ti, laps: R.laps, seg: Q.seg, segName: seg.n, keep: seg.keep, t: Q.t, flag: Q.flag, segStart: Q.segStart, len: seg.len,
-    brk: Q.brk, speed: R.speed, paused: R.paused, w: +Q.w.toFixed(2), forecast: R.W.forecast, cars,
+    brk: Q.brk, speed: R.speed, paused: R.paused, qbsec: Q.bsec || [null, null, null], w: +Q.w.toFixed(2), forecast: R.W.forecast, cars,
   };
 }
 
@@ -366,12 +388,12 @@ const driverPace = (G, car) => (96 - getDriver(G, car).pace) * 0.045;
 function wearRate(G, car, c, mode) {
   const R = G.race, d = getDriver(G, car);
   const w = wetness(R.W, Math.max(1, car.lap + 1));
-  let r = TYRES[c].wear * R.track.deg * (25 / R.laps) * (1.14 - d.tyre * 0.003);
+  let r = DEG_BASE[degClass(R.track)] * TYRES[c].wear * (1.12 - d.tyre * 0.0014) * ({ low: 1.06, med: 1, high: 0.94 }[car.df || 'med']);
   if (c === 'I') r *= 1 + 2 * Math.max(0, 0.3 - w) / 0.3;
   if (c === 'W') r *= 1 + 2.5 * Math.max(0, 0.55 - w) / 0.55;
   if (TYRES[c].slick && w > 0.2) r *= 0.8;
   r *= 1 - 0.06 * (getTeam(G, car).lv.suspension || 0) - 0.04 * ((getTeam(G, car).staff || {}).engineer || 0);
-  return r * ({ push: 1.35, normal: 1, save: 0.7 }[mode || car.mode]);
+  return r * MODES[mode || car.mode].wear;
 }
 
 function startRace(G) {
@@ -396,9 +418,9 @@ function lapTime(G, car, L, w) {
   const R = G.race, d = getDriver(G, car);
   let t = R.track.base + carPerf(G, car) + driverPace(G, car);
   t += TYRES[car.tyre].pace + wearLoss(car.wear);
-  t += wetLoss(car.tyre, w) * (1.25 - d.wet / 200) + w * 3;
+  t += wetLoss(car.tyre, w) * (1.25 - d.wet / 200) * (car.df === 'high' ? 0.9 : car.df === 'low' ? 1.08 : 1) + w * 3;
   t += 1.6 * (1 - (L - 1) / R.laps);                         // fuel burn
-  t += { push: -0.35, normal: 0, save: 0.5 }[car.mode];
+  t += MODES[car.mode].pace + dfLoss(R.track, car.df);
   t += (90 - d.brake) * R.track.pw * 0.02;                     // late braking pays on stop-start tracks
   t += gauss() * (0.12 + (100 - d.cons) * 0.005);
   t += Math.max(0, (L - 1) / R.laps - 0.5) * (95 - d.fit) * 0.04;   // tired drivers fade late on
@@ -416,8 +438,11 @@ function aheadOf(R, car, L, before) {
   return best;
 }
 
+// F1 rule: in a dry race every car must stop at least once and use two different dry compounds
+// (lifted if the car ran inters or wets). Break it and you're disqualified.
+const needsStop = (car) => !car.wetUsed && (car.stops < 1 || new Set(car.used.filter((c) => TYRES[c].slick)).size < 2);
 function dryChoice(G, car, left) {
-  const opts = ['S', 'M', 'H'].map((c) => ({ c, life: 0.74 / wearRate(G, car, c, 'normal') })).filter((o) => o.life >= left);
+  const opts = ['S', 'M', 'H'].map((c) => ({ c, life: 0.6 / wearRate(G, car, c, 'normal') })).filter((o) => o.life >= left);
   const wetUsed = car.wetUsed, needNew = !wetUsed && new Set(car.used.filter((c) => TYRES[c].slick)).size < 2;
   let pool = opts;
   if (needNew) { const p2 = opts.filter((o) => !car.used.includes(o.c)); if (p2.length) pool = p2; }
@@ -439,12 +464,12 @@ function engineerCall(G, car, L) {
     if (gain > 1.2) return { box: cls === 'D' ? dryChoice(G, car, left) : cls, why: 'weather' };
   }
   const sc = scActive(R);
-  car.thr = car.thr || rnd(0.62, 0.74);
+  car.thr = car.thr || rnd(0.5, 0.6);
   const endWear = car.wear + wearRate(G, car, car.tyre, 'normal') * left;
   if (mine === 'D') {
-    if ((car.wear > car.thr && left > 2) || (sc && car.wear > 0.33 && left > 4) || (endWear > 0.95 && car.wear > 0.5 && left > 3))
+    if ((car.wear > car.thr && left > 2) || (sc && car.wear > 0.3 && left > 4) || (endWear > 0.75 && car.wear > 0.4 && left > 3))
       return { box: dryChoice(G, car, left), why: sc ? 'sc' : 'tyres' };
-    if (!car.wetUsed && new Set(car.used).size < 2 && left <= 4 && left > 1) return { box: dryChoice(G, car, left), why: 'rule' };
+    if (needsStop(car) && left <= 4 && left > 1) return { box: dryChoice(G, car, left), why: 'rule' };
   } else if (car.wear > 0.8 && left > 3) return { box: car.tyre, why: 'tyres' };
   return null;
 }
@@ -456,7 +481,7 @@ function aiDecide(G, car, L) {
   const R = G.race, left = R.laps - L + 1;
   const ahead = aheadOf(R, car, L, car.cross[L - 1]);
   const gap = ahead ? car.cross[L - 1] - ahead.cross[L - 1] : 99;
-  car.mode = car.wear > 0.58 && left > 4 ? 'save' : (gap < 1.2 && car.wear < 0.55) || left <= 3 ? 'push' : 'normal';
+  car.mode = car.wear > 0.45 && left > 4 ? 'save' : (gap < 1.2 && car.wear < 0.55) || left <= 3 ? 'push' : 'normal';
 }
 
 function pitTime(G, car) {
@@ -477,7 +502,7 @@ function computeLap(G, car, L) {
   // tyre wear this lap
   car.wear += wearRate(G, car, car.tyre, sc ? 'save' : car.mode) * (sc ? 0.5 : 1);
   car.age += 1;
-  if (car.wear > 1.02 && Math.random() < 0.12 && !car.box) {   // puncture: limp in and pit
+  if (car.wear > 0.95 && Math.random() < 0.25 && !car.box) {   // puncture: limp in and pit
     raw += 18;
     car.box = TYRES[car.tyre].slick ? dryChoice(G, car, R.laps - L) : car.tyre;
     feed(G, `PUNCTURE for ${d.name} (${team.short})! The tyres were completely gone.`, 'dnf');
@@ -497,7 +522,7 @@ function computeLap(G, car, L) {
       if (arr > aEnd + 0.35 || gap0 > 2.2) break;
       const margin = aEnd - arr;
       if (margin > 0) {
-        const p = clamp(0.2 + 0.45 * margin - R.track.ot * 0.55 + (d.craft - getDriver(G, A).craft) * 0.012 + (L === 1 ? 0.15 : 0) + (gap0 < 1 ? 0.1 : 0), 0.04, 0.9);
+        const p = clamp(0.2 + 0.45 * margin + ({ low: 0.08, med: 0, high: -0.05 }[car.df || 'med']) - R.track.ot * 0.55 + (d.craft - getDriver(G, A).craft) * 0.012 + (L === 1 ? 0.15 : 0) + (gap0 < 1 ? 0.1 : 0), 0.04, 0.9);
         if (Math.random() < p) {
           arr = Math.min(arr, aEnd - 0.12);
           passEvent(G, car, A);
@@ -522,6 +547,13 @@ function computeLap(G, car, L) {
   }
   car.cross[L] = arr;
   car.pure[L] = raw;
+  car.w0 = car.wear - wearRate(G, car, car.tyre, sc ? 'save' : car.mode) * (sc ? 0.5 : 1);   // wear when the lap began
+  if (isFinite(arr)) {
+    const sh = SECTOR_SHARE(R.track), lap = arr - start, base = pit ? raw : lap;
+    const j = [gauss() * 0.04, gauss() * 0.04];
+    const s1 = base * sh[0] + j[0], s2 = base * sh[1] + j[1];
+    car.sec[L] = [s1, s2, lap - s1 - s2].map((x) => +x.toFixed(3));
+  }
   car.pitArr[L] = !!pit;
   car.scArr[L] = sc;
   if (L === R.laps && isFinite(arr)) R.finishT = Math.min(R.finishT, arr);
@@ -553,6 +585,7 @@ function requestBox(G, car, tyre, nowT) {
   if (frac < 0.8 && !car.pitArr[L] && isFinite(e)) {
     const p = pitTime(G, car);
     car.cross[L] = e + p.loss;
+    if (car.sec[L]) car.sec[L][2] = +(car.sec[L][2] + p.loss).toFixed(3);
     car.pitArr[L] = true;
     car.pitAt = L;
     car.nextTyre = tyre;
@@ -571,6 +604,7 @@ function cancelBox(G, car, nowT) {
     const frac = (nowT - car.cross[L - 1]) / Math.max(1, car.pure[L]);
     if (frac >= 0.8) return false;
     car.cross[L] -= car.pitInfo.loss;
+    if (car.sec[L]) car.sec[L][2] = +(car.sec[L][2] - car.pitInfo.loss).toFixed(3);
     car.pitArr[L] = false;
     car.pitAt = null;
     car.nextTyre = null;
@@ -587,7 +621,7 @@ function advance(G, dtReal) {
   if (R.countdown > -1) R.countdown -= dtReal;          // keeps going below 0 for a moment so the GO! light can show
   if (R.countdown > 0) return;
   if (R.paused) return;
-  R.t += dtReal * SIM_RATE * R.speed;
+  R.t += dtReal * SIM_RATE * speedOf(R.speed);
   process(G);
 }
 
@@ -625,6 +659,14 @@ function completeLap(G, car) {
   car.lap = L;
   const lt = car.cross[L] - car.cross[L - 1];
   car.last = lt;
+  if (!car.scArr[L] && car.sec[L]) {
+    R.bsec = R.bsec || [null, null, null];
+    car.sec[L].forEach((x, k) => {
+      if (k === 2 && car.pitArr[L]) return;
+      if (car.bsec[k] == null || x < car.bsec[k]) car.bsec[k] = x;
+      if (R.bsec[k] == null || x < R.bsec[k]) R.bsec[k] = x;
+    });
+  }
   if (!car.pitArr[L] && !car.scArr[L] && L > 1 && !(car.pitAt === L - 1)) {
     if (!car.best || lt < car.best) car.best = lt;
     if (lt < R.fastest.t) {
@@ -646,6 +688,10 @@ function completeLap(G, car) {
   const lead = leaderLap(R);
   if (lead > R.leaderLap) {
     R.leaderLap = lead;
+    if (!R.sc && lead >= 2 && lead < R.laps - 3 && Math.random() < 0.006 + R.track.sc * 0.012) {
+      R.sc = { until: lead + 3 };
+      feed(G, `SAFETY CAR! ${pick(['Debris on the track', 'A stranded car in a dangerous spot', 'Barrier repairs needed'])}. Cheap pit stops are on the table.`, 'sc');
+    }
     const w = wetness(R.W, lead + 1), wPrev = wetness(R.W, lead);
     if (w > 0.15 && wPrev <= 0.15) feed(G, 'RAIN is falling! The track is getting wet.', 'rain');
     if (w <= 0.15 && wPrev > 0.15) feed(G, 'The rain has stopped and a dry line is appearing.', 'rain');
@@ -714,7 +760,8 @@ function raceView(G) {
       id: c.id, ti: c.ti, di: c.di, code: d.code, name: d.name, pos: i + 1, grid: c.grid, lap: c.lap, st: c.status,
       s: c.cross[L - 1], e: isFinite(c.cross[L]) ? c.cross[L] : null, p: c.pure[L] || null, pit: !!c.pitArr[L],
       dnfT: c.dnf ? c.dnf.t : null, dnfF: c.dnf ? c.dnf.f : null, dnfCause: c.dnf ? c.dnf.cause : null,
-      tyre: c.tyre, wear: +c.wear.toFixed(3), age: c.age, stops: c.stops, mode: c.mode, auto: c.auto,
+      tyre: c.tyre, wear: +c.wear.toFixed(3), w0: +(c.w0 ?? 0).toFixed(3), age: c.age, stops: c.stops, mode: c.mode, auto: c.auto, df: c.df,
+      sec: c.sec[L] || null, lsec: c.sec[L - 1] || null, bsec: c.bsec, pst: c.pitArr[L] && c.pitInfo ? +c.pitInfo.stat.toFixed(2) : null, po: !!c.pitArr[L - 1],
       box: c.pitAt === L ? c.nextTyre : c.box, boxLap: c.pitAt === L ? L : c.box ? L + 1 : null,
       last: c.last, best: c.best, used: c.used, wetUsed: c.wetUsed,
       gap: i === 0 ? (c.status === 'fin' ? 'WINNER' : 'LEADER') : c.status === 'dnf' ? 'DNF' : gapText(c, leader, pr.get(c.id), pr.get(leader.id)),
@@ -725,7 +772,7 @@ function raceView(G) {
   const lead = Math.min(R.laps, R.leaderLap + (R.finishOrder.length ? 0 : 1));
   return {
     ti: R.ti, laps: R.laps, lap: lead, t, speed: R.speed, paused: R.paused, countdown: R.countdown, over: R.over,
-    sc: !!R.sc, w: +wetness(R.W, Math.max(1, lead)).toFixed(2), forecast: R.W.forecast, fastest: R.fastest, cars,
+    sc: !!R.sc, w: +wetness(R.W, Math.max(1, lead)).toFixed(2), forecast: R.W.forecast, fastest: R.fastest, bsec: R.bsec || [null, null, null], cars,
   };
 }
 
@@ -753,29 +800,32 @@ function adviceFor(G, c) {
 function finishRace(G) {
   const R = G.race;
   const fin = R.finishOrder.map((id) => R.cars[id]);
+  const dsq = [];
   for (const c of fin) {
     c.total = c.cross[c.lap];
-    if (!c.wetUsed && new Set(c.used).size < 2) {
-      c.pen = 20;
-      feed(G, `${getDriver(G, c).name} gets a +20 s penalty for using only one dry tyre compound.`, 'dnf');
+    if (needsStop(c)) {
+      c.dsq = true; dsq.push(c);
+      feed(G, `${getDriver(G, c).name} is DISQUALIFIED: no mandatory pit stop with a second dry compound.`, 'dnf');
     }
   }
-  fin.sort((a, b) => b.lap - a.lap || a.total + a.pen - (b.total + b.pen));
+  const ok = fin.filter((c) => !c.dsq);
+  ok.sort((a, b) => b.lap - a.lap || a.total + a.pen - (b.total + b.pen));
   const dnf = R.cars.filter((c) => c.status === 'dnf').sort((a, b) => b.lap - a.lap);
-  const cls = [...fin, ...dnf];
-  const winner = fin[0];
+  const cls = [...ok, ...dnf, ...dsq];
+  const fin2 = ok;
+  const winner = fin2[0] || fin[0];
   const rows = cls.map((c, i) => {
-    const d = getDriver(G, c), t = getTeam(G, c);
-    let pts = c.status === 'fin' && i < 10 ? PTS[i] : 0;
-    const fl = R.fastest.car === c.id && i < 10 && c.status === 'fin';
+    const d = getDriver(G, c), t = getTeam(G, c), classified = c.status === 'fin' && !c.dsq;
+    let pts = classified && i < 10 ? PTS[i] : 0;
+    const fl = R.fastest.car === c.id && i < 10 && classified;
     if (fl) pts += 1;
     d.points += pts; t.points += pts;
     if (i === 0) d.wins++;
-    if (i < 3 && c.status === 'fin') d.podiums++;
-    const gap = i === 0 ? fmtLap(c.total) : c.status === 'dnf' ? `DNF (${c.dnf.cause})`
+    if (i < 3 && classified) d.podiums++;
+    const gap = c.dsq ? 'DSQ (no pit stop)' : i === 0 ? fmtLap(c.total) : c.status === 'dnf' ? `DNF (${c.dnf.cause})`
       : c.lap < winner.lap ? `+${winner.lap - c.lap} lap${winner.lap - c.lap > 1 ? 's' : ''}` : `+${(c.total + c.pen - winner.total - winner.pen).toFixed(3)}`;
     return { pos: i + 1, id: c.id, ti: c.ti, di: c.di, code: d.code, name: d.name, team: t.name, color: t.color, grid: c.grid,
-      gap, pts, fl, stops: c.stops, pen: c.pen, best: c.best, dnf: c.status === 'dnf' };
+      gap, pts, fl, stops: c.stops, pen: c.pen, best: c.best, dnf: c.status === 'dnf' || !!c.dsq, dsq: !!c.dsq };
   });
   for (const t of G.teams) { t.objPaid = 0; if (t.owner !== null) checkObjective(G, t, rows); }
   const money = {};
@@ -792,7 +842,7 @@ function finishRace(G) {
   }
   for (const t of G.teams) if (t.obj) money[t.i].obj = { txt: t.obj.txt, done: t.obj.done, reward: t.obj.reward };
   G.results = { round: G.round, ti: R.ti, rows, money, fastest: R.fastest.car != null ? { code: getDriver(G, R.cars[R.fastest.car]).code, t: R.fastest.t } : null };
-  G.history.push({ ti: R.ti, winner: rows[0].code, wteam: rows[0].team, rows: rows.map((r) => [r.id, r.pos, r.pts, r.dnf ? 1 : 0]) });
+  G.history.push({ ti: R.ti, winner: rows[0].code, wteam: rows[0].team, rows: rows.map((r) => [r.id, r.pos, r.pts, r.dsq ? 2 : r.dnf ? 1 : 0]) });
   G.phase = 'results';
   G.ready = {};
 }
@@ -976,6 +1026,37 @@ function seasonPrizes(G) {
   G.seasonPrize = out;
 }
 
+/* ---------------- driver market ---------------- */
+const FREE_AGENTS = [
+  D('Zhou Guanyu', 'ZHO', 85, 85, 86, 84), D('Mick Schumacher', 'MSC', 84, 84, 85, 85), D('Jack Doohan', 'DOO', 84, 82, 82, 82),
+  D('Felipe Drugovich', 'DRU', 84, 83, 85, 84), D('Pato O\'Ward', 'OWA', 84, 85, 83, 82), D('Paul Aron', 'ARO', 84, 82, 83, 82),
+  D('Frederik Vesti', 'VTI', 83, 83, 84, 82), D('Leonardo Fornaroli', 'FOR', 83, 84, 84, 83), D('Richard Verschoor', 'VSR', 83, 84, 83, 82),
+  D('Luke Browning', 'BRO', 83, 82, 83, 83), D('Ryo Hirakawa', 'HIR', 82, 83, 84, 84), D('Dino Beganovic', 'BEG', 82, 82, 82, 81),
+];
+const ovrOf = (d) => Math.round(SKILL_KEYS.reduce((a, k) => a + d[k], 0) / SKILL_KEYS.length);
+const signFee = (d, fromTeam) => +((fromTeam ? 6 : 1.5) + Math.max(0, ovrOf(d) - 80) * (fromTeam ? 1.5 : 0.6)).toFixed(1);
+function initMarket(G) { G.market = FREE_AGENTS.map((d) => ({ ...withSkills(d), points: 0, wins: 0, podiums: 0, trained: 0 })); }
+// sign a free agent (market index) or another team's driver (team + seat); your driver in that seat is released
+function signDriver(G, ti, di, from) {
+  const t = G.teams[ti];
+  if (!G.market) initMarket(G);
+  let incoming, fee, src = null;
+  if (from.free != null) { incoming = G.market[from.free]; if (!incoming) return false; fee = signFee(incoming, false); }
+  else { src = G.teams[from.team]; if (!src || src.i === ti || src.owner) return false; incoming = src.drivers[from.di]; if (!incoming) return false; fee = signFee(incoming, true); }
+  if (t.money < fee) return false;
+  t.money = +(t.money - fee).toFixed(1);
+  t.spentRound = +((t.spentRound || 0) + fee).toFixed(1);
+  const out = t.drivers[di];
+  if (from.free != null) G.market.splice(from.free, 1);
+  else {                                                    // the AI team fills the seat with the best free agent
+    G.market.sort((a, b) => ovrOf(b) - ovrOf(a));
+    src.drivers[from.di] = G.market.shift() || { ...out };
+  }
+  t.drivers[di] = { ...incoming, points: incoming.points || 0, trained: incoming.trained || 0 };
+  G.market.push({ ...out });
+  return { in: incoming.name, out: out.name, fee };
+}
+
 function driverStandings(G) {
   return G.teams.flatMap((t) => t.drivers.map((d, di) => ({ ...d, ti: t.i, di, team: t.name, color: t.color, owner: t.owner })))
     .sort((a, b) => b.points - a.points || b.wins - a.wins);
@@ -985,7 +1066,7 @@ function teamStandings(G) { return G.teams.slice().sort((a, b) => b.points - a.p
 const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd, pick, gauss, wetLoss, wearLoss, wetClass, wetness,
   makeWeather, newGame, startSeason, newRace, startRace, advance, process, requestBox, cancelBox, raceView, progress, finishRace,
   buy, nextRound, driverStandings, teamStandings, fmtLap, feed, upgradeCost, getDriver, getTeam, engineerCall, wearRate,
-  QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
+  needsStop, DF, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
   refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, salaryOf, withSkills };
 if (typeof module !== 'undefined') module.exports = Sim;
 if (typeof window !== 'undefined') window.Sim = Sim;
