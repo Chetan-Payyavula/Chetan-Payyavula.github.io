@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261213213859';
+const BUILD = '20261213221624';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -309,6 +309,16 @@ function handleCmd(cmd, origin) {
       break;
     case 'qrun': { const c = myCar(); if (c && G.phase === 'quali' && Sim.qStartRun(G, c)) c.auto = false; break; }
     case 'qtyre': { const c = myCar(); if (c && G.phase === 'quali' && TYRES[cmd.tyre] && c.qs.st === 'garage') c.qs.tyre = cmd.tyre; break; }
+    case 'qtow': {                                                  // teammate tow order for qualifying
+      if (!team || G.phase !== 'quali' || !G.race.Q) return;
+      const Q = G.race.Q; Q.tow = Q.tow || {};
+      if (cmd.giver == null) { delete Q.tow[team.i]; break; }
+      const g = G.race.cars[+cmd.giver], tk = G.race.cars.find((x) => x.ti === team.i && x.id !== +cmd.giver);
+      if (!g || g.ti !== team.i || !tk) return;
+      Q.tow[team.i] = { giver: g.id, taker: tk.id };
+      Sim.feed(G, `📻 ${team.name}: ${Sim.getDriver(G, g).code} will tow ${Sim.getDriver(G, tk).code} on the next run.`, 'chat');
+      break;
+    }
     case 'qmode': { const c = myCar(); if (c && G.phase === 'quali' && ['banker', 'send'].includes(cmd.mode)) c.qs.mode = cmd.mode; break; }
     case 'tyre': { const c = myCar(); if (c && G.phase === 'prerace' && TYRES[cmd.tyre]) c.tyre = cmd.tyre; break; }
     case 'ready':
@@ -1615,7 +1625,7 @@ function renderLive() {
         <div class="lights" id="lights" hidden></div><div class="banner" id="banner"></div>
         <div class="ticker" id="ticker"></div>
       </main>
-      <aside class="side">${quali ? '' : '<div class="sidetabs"><button data-side="controls">CONTROLS</button><button data-side="mfd">MFD</button><button data-side="radio">📻 RADIO</button></div>'}<div id="mine"></div>
+      <aside class="side">${quali ? '<div class="sidetabs two"><button data-side="controls">CONTROLS</button><button data-side="radio">📻 RADIO</button></div>' : '<div class="sidetabs"><button data-side="controls">CONTROLS</button><button data-side="mfd">MFD</button><button data-side="radio">📻 RADIO</button></div>'}<div id="mine"></div>
         <div class="feedbox"><div class="emotes">${['🔥', '😂', '😤', '🏁', '🐢', '👑'].map((e) => `<button data-emote="${e}">${e}</button>`).join('')}<input id="chat" maxlength="100" placeholder="Talk trash…"></div><ul id="feed"></ul></div>
       </aside>
     </div>`;
@@ -1655,11 +1665,12 @@ function renderLive() {
       const st = !c.active ? `<em class="ko">Q${c.elim}</em>` : c.leg === 'fly' ? '<em class="fly">⏱</em>' : c.leg === 'out' ? '<em>OUT</em>' : c.leg === 'in' ? '<em>IN</em>' : '<em class="pitb">PIT</em>';
       const run = c.leg === 'fly' ? `<span class="run">${lapClock(t - c.s)}</span>` : c.best != null ? (c.pos === 1 && c.active ? Sim.fmtLap(c.best) : c.gap || Sim.fmtLap(c.best)) : '';
       rows += `<div class="tr ${mineIds.has(c.id) ? 'me' : own ? 'hum' : ''} ${c.drop ? 'drop' : ''} ${!c.active ? 'out' : ''}" data-follow="${c.id}"><span class="p">${c.pos}</span><span class="cb" style="background:${tm.color}"></span><b class="cd">${c.code}</b>
-        <span class="gp">${run}</span><span class="ty">${c.active ? `<i style="color:${TYRES[c.tyre].color}">${c.tyre}</i>` : ''}</span><span class="md">${st}</span></div>`;
+        <span class="gp">${run}${c.imp ? '<em class="penb" title="Under investigation for impeding">INV</em>' : ''}${c.towing ? '<em class="towb" title="Following a teammate for a tow">TOW</em>' : ''}</span><span class="ty">${c.active ? `<i style="color:${TYRES[c.tyre].color}">${c.tyre}</i>` : ''}</span><span class="md">${st}</span></div>`;
     });
     setHTML($('#tower'), rows);
     const cars = myCars().sort((a, b) => a.ti - b.ti || a.di - b.di);
-    setHTML($('#mine'), cars.length ? cars.map((c) => qualiPanel(c, v, t)).join('') : `<div class="dp"><p class="hint">Spectating qualifying. Click any driver in the tower to follow them.</p></div>`);
+    document.querySelectorAll('[data-side]').forEach((b) => b.classList.toggle('on', b.dataset.side === (App.sideTab === 'radio' ? 'radio' : 'controls')));
+    setHTML($('#mine'), cars.length ? (App.sideTab === 'radio' ? qRadioHTML(cars, v) : cars.map((c) => qualiPanel(c, v, t)).join('')) : `<div class="dp"><p class="hint">Spectating qualifying. Click any driver in the tower to follow them.</p></div>`);
   } else {
     const G2 = liveGaps(v, t);
     setHTML($('#tower'), v.cars.map((c) => {
@@ -1822,6 +1833,23 @@ function racePanel(c, tm, v, t, g) {
     <div class="radio">📻 ${esc(c.advice || '')}</div>${c.radioMsg ? `<div class="radio drv">🎙️ ${esc(c.code)}: ${esc(c.radioMsg)}</div>` : ''}`}
   </div>`;
 }
+function qRadioHTML(cars, v) {
+  const byTeam = {};
+  for (const c of cars) (byTeam[c.ti] = byTeam[c.ti] || []).push(c);
+  return Object.entries(byTeam).map(([ti, cs]) => {
+    const tm = S().teams[+ti], all = v.cars.filter((x) => x.ti === +ti).sort((a, b) => a.di - b.di), tow = (v.tow || {})[ti];
+    const bothIn = all.length === 2 && all.every((x) => x.active);
+    const opt = (giver, label, sub) => { const on = giver == null ? !tow : tow && tow.giver === giver; return `<button class="ord ${on ? 'on' : ''}" data-qtow="${giver == null ? '' : giver}" data-seat="${cs[0].seat}" ${bothIn ? '' : 'disabled'}><b>${label}</b><small>${sub}</small></button>`; };
+    return `<div class="dp radio2" style="--c:${tm.color}"><div class="dp-h"><b>${esc(tm.name)}</b><span class="dfb">📻 QUALIFYING</span></div>
+      <div class="gaps"><span>A TOW IS WORTH UP TO <b>−${(v.towMax || 0).toFixed(2)} s</b> HERE</span></div>
+      ${all.length === 2 ? `${opt(all[0].id, `${esc(all[0].code)} TOWS ${esc(all[1].code)}`, `${esc(all[0].code)} goes out first, ${esc(all[1].code)} follows ~2 s behind to use the slipstream`)}
+      ${opt(all[1].id, `${esc(all[1].code)} TOWS ${esc(all[0].code)}`, `${esc(all[1].code)} goes out first, ${esc(all[0].code)} follows ~2 s behind`)}
+      ${opt(null, 'NO TOW', 'Each driver finds his own clear lap (4.5 s+ to the car ahead)')}` : ''}
+      ${bothIn ? '' : '<p class="hint">Tows need both cars still in the session.</p>'}
+      ${all.map((c) => `<div class="radio ${/IMPEDED|dirty/.test(c.tnote || '') ? 'bad' : /tow/.test(c.tnote || '') ? 'good' : ''}">📻 ${esc(c.code)}: ${esc(c.tnote || (c.leg === 'out' ? 'Out lap, finding a gap.' : 'In the garage.'))}</div>${c.imp ? `<div class="radio bad">⚠ ${esc(c.code)} under investigation for impeding: ${c.imp}-place grid penalty likely</div>` : ''}`).join('')}
+      <p class="hint">Under 1 s behind another flying car = dirty air (slower). 1–3 s = tow. 4.5 s+ = clear. Catch a car on its cool-down lap and it must get out of the way, or the stewards give it 3 grid places.</p></div>`;
+  }).join('');
+}
 function qualiPanel(c, v, t) {
   const tm = S().teams[c.ti];
   const status = !c.active ? `KNOCKED OUT IN Q${c.elim} · STARTS P${c.pos}` : c.leg === 'out' ? 'OUT LAP' : c.leg === 'fly' ? '⏱ FLYING LAP' : c.leg === 'in' ? 'IN LAP' : 'IN THE GARAGE';
@@ -1832,6 +1860,7 @@ function qualiPanel(c, v, t) {
     <div class="dp-h"><span class="pos">P${c.pos}</span><b>${esc(c.name)}</b><span class="dfb">${(c.df || 'med').toUpperCase()} DF</span><button class="follow" data-follow="${c.id}" title="Follow on track">🎥</button></div>
     <div class="laps"><div><small>${flying ? 'LAP TIME' : 'BEST'}</small><b class="${flying ? 'run' : ''}">${flying ? lapClock(t - c.s) : Sim.fmtLap(c.best)}</b></div><div><small>LAST</small><b class="${c.del ? 'bad' : ''}">${c.last != null ? Sim.fmtLap(c.last) + (c.del ? ' ✕' : '') : '-'}</b></div><div><small>RUNS</small><b>${c.runs}</b></div></div>
     ${sectorBoxes(flying ? c.sec : c.lsec, flying ? c.s : -1e9, t, c.bsec || [], v.qbsec || [], !flying)}
+    ${c.tnote && c.leg === 'fly' ? `<div class="radio ${/IMPEDED|dirty/.test(c.tnote) ? 'bad' : /tow/.test(c.tnote) ? 'good' : ''}">📻 ${esc(c.tnote)}</div>` : ''}${c.imp ? '<div class="radio bad">⚠ UNDER INVESTIGATION FOR IMPEDING</div>' : ''}
     <div class="tyreinfo ${c.drop ? 'danger' : ''}">${status}${c.drop && c.active ? ' · DROP ZONE!' : ''} · TYRE <b style="color:${TYRES[c.tyre].color}">${c.tyre}</b> ${Math.round((1 - (c.wear || 0)) * 100)}%</div>
     ${c.active ? `
     <div class="tyrebig">${['S', 'M', 'H', 'I', 'W'].map((k) => `<button class="tb-${k} ${c.tyre === k ? 'on' : ''}" data-qtyre="${k}" data-car="${c.id}" data-seat="${c.seat}" ${c.leg ? 'disabled' : ''}>${k}</button>`).join('')}</div>
@@ -1921,7 +1950,7 @@ function renderFinal() {
 /* ===================== input ===================== */
 // Race controls react on pointer-down: the panels redraw several times a second, and a click (down + up) can land
 // on a button that was just replaced. The change also shows immediately instead of after the host's next update.
-const FAST = '[data-order],[data-side],[data-qstay],[data-mode],[data-next],[data-box],[data-cancel],[data-qrun],[data-qtyre],[data-qmode],[data-speed],[data-act="pause"],[data-cam],[data-gapmode],.tr[data-follow],.follow';
+const FAST = '[data-qtow],[data-order],[data-side],[data-qstay],[data-mode],[data-next],[data-box],[data-cancel],[data-qrun],[data-qtyre],[data-qmode],[data-speed],[data-act="pause"],[data-cam],[data-gapmode],.tr[data-follow],.follow';
 let fastPress = { el: null, at: 0 };
 document.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
@@ -2006,6 +2035,7 @@ function handlePress(b, e) {
   if (d.signfree != null) return act({ t: 'signdrv', free: +d.signfree, di: +d.di, seat });
   if (d.signteam != null) return act({ t: 'signdrv', team: +d.signteam, from: +d.from, di: +d.di, seat });
   if (d.qrun) return act({ t: 'qrun', car: +d.qrun, seat });
+  if (d.qtow != null) return act({ t: 'qtow', giver: d.qtow === '' ? null : +d.qtow, seat });
   if (d.qtyre) return act({ t: 'qtyre', car: +d.car, tyre: d.qtyre, seat });
   if (d.qmode) return act({ t: 'qmode', car: +d.car, mode: d.qmode, seat });
   if (d.qstay != null) return act({ t: 'qstay', car: +d.car, on: d.qstay === '1', seat });

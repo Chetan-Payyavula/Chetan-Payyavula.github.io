@@ -455,16 +455,43 @@ function startQuali(G) {
   R.Q = { seg: 0, t: 0, segStart: 0, flag: R.qseg[0].len, brk: 5, active: R.cars.map((c) => c.id), done: false, results: [], w: R.W.w0 };
   for (const c of R.cars) resetQ(G, c, true);
 }
+// each team picks its own run plan for a session: when it sends its cars out (early, standard or late), whether it does
+// three runs, and the order and spacing of its two cars. Stronger teams like to go last on the final run (best track).
+const towMax = (track) => 0.02 + Math.max(0, track.pw - 0.15) * 0.4;   // what a tow is worth here: ~0.27 s at Monza, ~0.02 at Monaco
+function teamQPlan(G, ti) {
+  const R = G.race, Q = R.Q;
+  Q.tplan = Q.tplan || {};
+  const key = `${Q.seg}.${ti}`;
+  if (Q.tplan[key]) return Q.tplan[key];
+  const len = R.qseg[Q.seg].len, latest = len - R.track.base * 1.4, short = len < 800;
+  const strength = G.teams.slice().sort((a, b) => (b.aero + b.power) - (a.aero + a.power)).findIndex((t) => t.i === ti);
+  const style = Math.random() < 0.22 ? 'early' : Math.random() < 0.75 ? 'standard' : 'late';
+  const first = { early: rnd(0.01, 0.1), standard: rnd(0.12, 0.33), late: rnd(0.33, 0.5) }[style];
+  const three = !short && Q.seg === 0 && Math.random() < 0.3;
+  const last = clamp(0.8 + (10 - strength) * 0.012 + rnd(-0.04, 0.04), 0.76, 0.99);   // the quick teams queue up last
+  const lead = Math.random() < 0.5 ? 0 : 1;
+  const plan = { style, runs: three ? [first, rnd(0.5, 0.64), last] : [first, last], lead, gap: rnd(4, 9) };
+  plan.at = plan.runs.map((f) => Q.segStart + f * latest);
+  return (Q.tplan[key] = plan);
+}
 function resetQ(G, c, first) {
-  const R = G.race, Q = R.Q, len = R.qseg[Q.seg].len, latest = len - R.track.base * 1.4;
+  const R = G.race, Q = R.Q;
   const old = c.qs;
-  const cls = wetClass(Q.w);
+  const cls = wetClass(Q.w), tp = teamQPlan(G, c.ti);
   c.qs = {
     st: 'garage', runs: 0, best: null, bestAt: null, last: null, del: false, mis: false, leg: null, s: 0, e: 0,
     tyre: old && !first ? old.tyre : cls === 'D' ? 'S' : cls, mode: old && !first ? old.mode : 'banker',
-    plan: Math.random() < 0.4 ? [Q.segStart + rnd(0.02, 0.15) * latest, Q.segStart + rnd(0.45, 0.6) * latest, Q.segStart + rnd(0.88, 1.0) * latest]
-      : [Q.segStart + rnd(0.04, 0.32) * latest, Q.segStart + rnd(0.74, 1.0) * latest],
+    plan: tp.at.map((t) => t + (c.di === tp.lead ? 0 : tp.gap) + rnd(0, 1.5)),   // teammates leave a few seconds apart
+    tnote: null,
   };
+  if (Q.seg === 0 && first) { c.qImp = 0; c.qImpBy = []; }
+  // AI teams set up a tow at power tracks, mostly in Q2/Q3: the slower driver tows the faster one
+  const t = getTeam(G, c), mate = R.cars.find((x) => x.ti === c.ti && x.id !== c.id);
+  if (!t.owner && c.di === 1 && Q.tow) delete Q.tow[c.ti];
+  if (!t.owner && c.di === 1 && mate && Q.active.includes(mate.id) && Q.active.includes(c.id) && R.track.pw >= 0.55 && Math.random() < (Q.seg ? 0.45 : 0.25)) {
+    const dq = (x) => getDriver(G, x).quali, giver = dq(c) < dq(mate) ? c : mate, taker = giver === c ? mate : c;
+    (Q.tow = Q.tow || {})[c.ti] = { giver: giver.id, taker: taker.id };
+  }
 }
 function qProgress(Q, R) { const segs = (R && R.qseg) || QSEG; return (Q.seg + clamp((Q.t - Q.segStart) / segs[Q.seg].len, 0, 1)) / segs.length; }
 function qStartRun(G, c) {
@@ -472,7 +499,79 @@ function qStartRun(G, c) {
   if (q.st !== 'garage' || Q.t >= Q.flag || !Q.active.includes(c.id)) return false;
   q.runs++; q.st = 'out'; q.leg = 'out'; q.wear = 0.01; q.s = Q.t; q.e = Q.t + R.track.base * 1.2 + rnd(0, 4);
   if (c.auto && q.runs === 2) q.mode = Math.random() < 0.35 ? 'send' : 'banker';
+  const tow = Q.tow && Q.tow[c.ti], partner = tow ? (tow.taker === c.id ? tow.giver : tow.giver === c.id ? tow.taker : null) : null;
+  if (tow && tow.taker === c.id) {                                // follow the teammate out: ~2 s behind at the line
+    const g = R.cars[tow.giver];
+    if (g.qs.st === 'garage' && Q.active.includes(g.id) && Q.t < Q.flag) qStartRun(G, g);
+    if (g.qs.st === 'out') { q.e = g.qs.e + rnd(1.6, 2.4); q.towing = true; return true; }
+  }
+  // gap finding: back off on the out lap (up to ~15 s) so nobody is within 4.5 s at the start of the flying lap
+  const starts = R.cars.filter((o) => o !== c && o.id !== partner && o.qs && (o.qs.st === 'out' || o.qs.st === 'fly')).map((o) => (o.qs.st === 'out' ? o.qs.e : o.qs.s));
+  const t0 = q.e;
+  for (let k = 0; k < 16; k++) {
+    const near = starts.filter((x) => Math.abs(x - q.e) < 4.5);     // don't sit in anyone's dirty air, and don't ruin theirs
+    if (!near.length) break;
+    const nq = Math.max(...near) + 4.5 + rnd(0, 0.8);
+    if (nq - t0 > 15 || nq > Q.flag - 0.5) break;                  // no more room: take what you get
+    q.e = nq;
+  }
+  if (tow && tow.giver === c.id) {                                // the tow car takes its teammate with it
+    const tk = R.cars[tow.taker];
+    if (tk.qs.st === 'garage' && Q.active.includes(tk.id) && Q.t < Q.flag) { tk.qs.runs++; tk.qs.st = 'out'; tk.qs.leg = 'out'; tk.qs.wear = 0.01; tk.qs.s = Q.t; }
+    if (tk.qs.st === 'out') { tk.qs.e = q.e + rnd(1.6, 2.4); tk.qs.towing = true; }
+  }
+  q.towing = false;
   return true;
+}
+// what other cars do to a flying lap that starts at t0: tow, dirty air, traffic, impeding
+function qTraffic(G, c, t0, lapT) {
+  const R = G.race, Q = R.Q, w = Q.w;
+  let gain = 0, loss = 0; const notes = [];
+  for (const o of R.cars) {
+    if (o === c || !o.qs || !o.qs.leg || !Q.active.includes(o.id) && o.qs.leg !== 'in') continue;
+    const L = o.qs.leg, os = o.qs.s, oe = o.qs.e, dur = Math.max(1, oe - os);
+    let g = Infinity, prev = null, caught = false;
+    for (let k = 0; k <= 20; k++) {                                // sample the lap: how far ahead is the other car, in seconds?
+      const t = t0 + (lapT * k) / 20;
+      if (t < os || t > oe) continue;
+      const po = (t - os) / dur, pc = (t - t0) / lapT;
+      let d = (((po - pc) % 1) + 1) % 1;
+      if (d > 0.5) { prev = null; continue; }                       // it's behind us
+      const gs = d * lapT;
+      if (prev != null && gs > prev + 0.5 * lapT) caught = true;
+      g = Math.min(g, gs); prev = gs;
+    }
+    if (!isFinite(g)) continue;
+    const who = getDriver(G, o).code;
+    if (L === 'fly') {
+      if (g < 1) { const x = rnd(0.08, 0.25) * (1 - w * 0.5); loss += x; notes.push(`dirty air behind ${who} (${g.toFixed(1)} s): +${x.toFixed(2)} s`); }
+      else if (g <= 3) { const x = towMax(R.track) * rnd(0.7, 1) * (1 - w); if (x > gain) gain = x; notes.push(`tow from ${who} (${g.toFixed(1)} s): −${x.toFixed(2)} s`); }
+      else if (g <= 4.5) { const x = towMax(R.track) * rnd(0.15, 0.35) * (1 - w); if (x > gain) gain = x; }
+    } else if (g <= 3 || caught) {
+      if (L === 'in') {                                              // a car on its cool-down lap: it has to get out of the way
+        const p = g <= 1.5 || caught ? 0.008 : 0.003;                // almost always it moves off line in time
+        if (Math.random() < p) {
+          const x = rnd(0.3, 0.8); loss += x;
+          o.qImp = (o.qImp || 0) + 3; (o.qImpBy = o.qImpBy || []).push(getDriver(G, c).code);
+          notes.push(`IMPEDED by ${who} on his cool-down lap: +${x.toFixed(2)} s`);
+          feed(G, `UNDER INVESTIGATION: ${qName(G, o)} for impeding ${qName(G, c)} on a flying lap.`, 'dnf');
+          R.events.push({ k: 'impede', who: getDriver(G, o).name, team: getTeam(G, o).name, vs: getDriver(G, c).name });
+        } else if (Math.random() < 0.18) { const x = rnd(0.02, 0.08); loss += x; notes.push(`traffic: ${who} on a cool-down lap moved over late (+${x.toFixed(2)} s)`); }
+      } else if (Math.random() < 0.5) { const x = rnd(0.03, 0.12); loss += x; notes.push(`traffic: ${who} on his out lap (+${x.toFixed(2)} s)`); }
+    }
+  }
+  return { dt: Math.min(1.2, loss) - gain, notes };
+}
+// stewards: 3 places for every impeding offence, applied to the final grid
+function applyImpeding(G) {
+  const R = G.race;
+  const ord = R.cars.slice().sort((a, b) => a.grid - b.grid), key = new Map();
+  for (const c of ord) {
+    key.set(c.id, c.grid + (c.qImp || 0) + (c.qImp ? 0.5 : 0));
+    if (c.qImp) feed(G, `STEWARDS: ${qName(G, c)} gets a ${c.qImp}-place grid penalty for impeding ${[...new Set(c.qImpBy || [])].join(' and ')}.`, 'dnf');
+  }
+  ord.sort((a, b) => key.get(a.id) - key.get(b.id)).forEach((c, i) => { c.grid = i + 1; });
+  for (const c of R.cars) { c.impPen = c.qImp || 0; c.qImp = 0; c.qImpBy = []; }
 }
 function qLap(G, c) {
   const R = G.race, Q = R.Q, q = c.qs, d = getDriver(G, c), w = Q.w;
@@ -480,8 +579,10 @@ function qLap(G, c) {
   t += compLoss(G, c);                                            // worn engine or gearbox, engine mode
   t += 0.9 * (1 - qProgress(Q, R));                               // the track gets faster as rubber goes down
   t += gauss() * 0.16;
-  for (const o of R.cars) if (o !== c && o.qs && o.qs.st === 'fly' && Math.abs(o.qs.s - q.e) < 10) t += rnd(0, 0.22);   // traffic
   t += q.mode === 'send' ? -0.2 : 0.15;
+  const tr = qTraffic(G, c, q.e, t);                            // tow, dirty air, traffic, impeding
+  t += tr.dt; q.tnote = tr.notes.length ? tr.notes.join(' · ') : 'Clear lap, nobody around.';
+  if (tr.notes.length && getTeam(G, c).owner !== null && Math.abs(tr.dt) > 0.05) feed(G, `${qName(G, c)}: ${tr.notes[0]}.`, 'pit');
   t += wearLoss(q.wear || 0);                                   // a used tyre is slower
   let del = false, mis = false;
   if (Math.random() < ((q.mode === 'send' ? 0.13 : 0.04) + w * 0.08) * (1 + (88 - d.cons) * 0.04)) {
@@ -573,6 +674,7 @@ function endQSeg(G) {
       const p1 = R.cars.find((c) => c.grid === 1);
       feed(G, `REVERSE GRID! ${getDriver(G, p1).name} starts the sprint from pole, the fastest qualifier from 10th.`, 'sc');
     }
+    applyImpeding(G);
     if (R.kind === 'gp') applyGridPenalties(G);
     const start = wetClass(R.W.w0);
     for (const c of R.cars) {
@@ -595,11 +697,13 @@ function qualiView(G) {
       id: c.id, ti: c.ti, di: c.di, code: d.code, name: d.name, pos: on ? i + 1 : c.grid, active: on, elim: c.qElim, st: q.st, leg: q.leg,
       wear: +(q.wear || 0).toFixed(3), stay: !!q.stay, s: q.s, e: q.e, sec: q.leg === 'fly' ? q.sec : null, lsec: q.sec, bsec: q.bsec || [null, null, null], df: c.df, best: q.best, last: q.last, del: q.del, mis: q.mis, runs: q.runs, tyre: q.tyre, qmode: q.mode, auto: c.auto,
       gap: on && q.best != null && p1 != null && i > 0 ? `+${(q.best - p1).toFixed(3)}` : '', drop: on && seg.keep && i >= seg.keep,
+      tnote: q.tnote || null, imp: c.qImp || 0, towing: !!q.towing,
     };
   });
   return {
     kind: 'quali', ti: R.ti, laps: R.laps, seg: Q.seg, segName: seg.n, keep: seg.keep, t: Q.t, flag: Q.flag, segStart: Q.segStart, len: seg.len,
     brk: Q.brk, speed: R.speed, paused: R.paused, qbsec: Q.bsec || [null, null, null], w: +Q.w.toFixed(2), forecast: R.W.forecast, cars,
+    tow: Q.tow || {}, towMax: +towMax(R.track).toFixed(2),
   };
 }
 
@@ -1965,7 +2069,7 @@ const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd
   buy, nextRound, driverStandings, teamStandings, fmtLap, feed, upgradeCost, getDriver, getTeam, engineerCall, wearRate,
   COMP_MODES, PARTS, PART_KEYS, PART_LIFE, compPower, okComps, compAlloc, compPerRace, initComps, fitComp, newComp, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
   answerPress, resolvePress, voteDotd, dotdShares, resolveDotd, ageAndRetire, proposeDeal, answerDeal, makeAwards, AGES, ownerOf,
-  rateDrivers, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
+  rateDrivers, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
   refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, salaryOf, withSkills };
 if (typeof module !== 'undefined') module.exports = Sim;
 if (typeof window !== 'undefined') window.Sim = Sim;
