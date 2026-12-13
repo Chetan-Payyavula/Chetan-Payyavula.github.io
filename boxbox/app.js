@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261213143852';
+const BUILD = '20261213144820';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -385,7 +385,7 @@ function handleCmd(cmd, origin) {
       if (r.ok) Sim.feed(G, `🤝 ${r.msg}`, 'chat');
       break;
     }
-    case 'livery': if (team && G.phase === 'hq' && Sim.setLivery(G, team.i, cmd.livery)) Sim.feed(G, `${team.name} unveil a new livery!`, 'chat'); break;
+    case 'livery': if (team && G.phase === 'hq' && Sim.setLivery(G, team.i, cmd.livery)) Sim.feed(G, cmd.livery && cmd.livery.reset ? `${team.name} go back to their original livery.` : `${team.name} unveil a new livery!`, 'chat'); break;
     case 'invest': if (team && G.phase === 'hq' && Sim.investNext(G, team.i)) Sim.feed(G, `${team.name} put money into next season's car.`, 'chat'); break;
     case 'nextseason': if (isHost && G.phase === 'final') Sim.startSeason(G, true); break;
     case 'buy': if (team && G.phase === 'hq' && Sim.buy(G, team.i, cmd.k)) Sim.feed(G, `${p.name} bought ${UPGRADES[cmd.k].name} for ${team.name}.`, 'chat'); break;
@@ -1411,8 +1411,8 @@ function hqStats(t) {
       ${tile('AVG GRID', avg(rows.map((r) => r.q || r.g))?.toFixed(1) ?? '-')}${tile('AVG FINISH', avg(fin.map((r) => r.pos))?.toFixed(1) ?? '-')}${tile('PLACES GAINED', fin.reduce((a, r) => a + ((r.g || 0) - r.pos), 0))}${tile('PIT STOPS', pits.length)}${tile('AVG STOP', avg(pits)?.toFixed(2) ?? '-')}
       ${tile('FASTEST STOP', pits.length ? Math.min(...pits).toFixed(2) : '-')}${tile('SLOW STOPS', pits.filter((x) => x > 4.5).length)}${tile('TIME PENALTIES', `${rows.reduce((a, r) => a + (r.pen || 0), 0)} s`)}${tile('GRID PENALTIES', st.gridPens || 0)}${tile('DRIVER OF THE DAY', st.dotd || 0)}</div></section>
   <div class="grid2">
-    <section class="panel"><h4>DRIVERS</h4><table class="cal"><thead><tr><th>DRIVER</th><th>RACES</th><th>PTS</th><th>WINS</th><th>PODS</th><th>POLES</th><th>BEST</th><th>AVG Q</th><th>AVG FIN</th><th>DNF</th><th>PASSES</th></tr></thead><tbody>
-      ${per.map((x) => `<tr><td><b>${esc(x.c)}</b></td><td>${x.n}</td><td>${x.pts}</td><td>${x.w}</td><td>${x.pod}</td><td>${x.poles}</td><td>${x.best ? 'P' + x.best : '-'}</td><td>${x.ag?.toFixed(1) ?? '-'}</td><td>${x.af?.toFixed(1) ?? '-'}</td><td>${x.dnf}</td><td>${x.pa}</td></tr>`).join('') || '<tr><td colspan="11">No races yet.</td></tr>'}</tbody></table>
+    <section class="panel"><h4>DRIVERS</h4><div class="tscroll"><table class="stt"><thead><tr><th>DRIVER</th><th>RACES</th><th>PTS</th><th>WINS</th><th>PODS</th><th>POLES</th><th>BEST</th><th>AVG QUALI</th><th>AVG FINISH</th><th>DNF</th><th>PASSES</th></tr></thead><tbody>
+      ${per.map((x) => `<tr><td><b>${esc(x.c)}</b></td><td>${x.n}</td><td>${x.pts}</td><td>${x.w}</td><td>${x.pod}</td><td>${x.poles}</td><td>${x.best ? 'P' + x.best : '-'}</td><td>${x.ag?.toFixed(1) ?? '-'}</td><td>${x.af?.toFixed(1) ?? '-'}</td><td>${x.dnf}</td><td>${x.pa}</td></tr>`).join('') || '<tr><td colspan="11">No races yet.</td></tr>'}</tbody></table></div>
       <div class="kv"><span>TEAMMATE HEAD-TO-HEAD · QUALIFYING</span><b>${esc(t.drivers[0].code)} ${h2hQ[0]} – ${h2hQ[1]} ${esc(t.drivers[1].code)}</b></div>
       <div class="kv"><span>TEAMMATE HEAD-TO-HEAD · RACE</span><b>${esc(t.drivers[0].code)} ${h2hR[0]} – ${h2hR[1]} ${esc(t.drivers[1].code)}</b></div></section>
     <section class="panel"><h4>CAR &amp; MONEY</h4>
@@ -1470,6 +1470,7 @@ function hqLivery(t) {
       <div class="setting"><span>PATTERN</span>${Sim.LIVERY_PATTERNS.map((k) => `<button class="chip ${L.pattern === k ? 'on' : ''}" data-livpat="${k}">${k.toUpperCase()}</button>`).join('')}</div>
       <div class="setting"><span>COLOURS</span>${[['body', 'MAIN'], ['accent', 'SECOND'], ['accent2', 'DETAIL']].map(([k, l]) => `<label class="col">${l}<input type="color" data-livcol="${k}" value="${L[k]}"></label>`).join('')}</div>
       <button class="btn green big full" data-livsave="1" data-seat="${t.seat}">SAVE LIVERY</button>
+      <button class="btn dark full" data-livreset="1" data-seat="${t.seat}" style="margin-top:8px" ${!t.livery && !App.liv ? 'disabled' : ''}>RESET TO ORIGINAL LIVERY</button>
       <p class="hint">Your livery shows on track, in the lobby and on the podium for everyone in the room.</p></section>
     <section class="panel"><h4>SPECIAL LIVERIES</h4>${LIVERY_PRESETS.map((p, i) => `<button class="preset" data-livpre="${i}"><img src="${carImg(t.i, p)}" alt=""><b>${esc(p.name)}</b></button>`).join('')}</section></div>`;
 }
@@ -1986,6 +1987,7 @@ function handlePress(b, e) {
   if (d.livpat) { App.liv = { ...curLivery(), pattern: d.livpat }; App.built = null; render(); return; }
   if (d.livpre != null) { App.liv = { ...curLivery(), ...LIVERY_PRESETS[+d.livpre] }; App.built = null; render(); return; }
   if (d.livsave != null) { act({ t: 'livery', livery: curLivery(), seat }); return; }
+  if (d.livreset != null) { App.liv = null; act({ t: 'livery', livery: { reset: true }, seat }); App.built = null; render(); return; }
   if (d.hire != null) return act({ t: 'hirestaff', i: +d.hire, seat });
   if (d.order != null) return act({ t: 'order', car: +d.car, o: d.order || null, seat });
   if (d.df) return act({ t: 'setup', df: d.df, di: +d.di, seat });

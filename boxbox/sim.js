@@ -1164,6 +1164,7 @@ function makeNews(G, R, rows) {
 const LIVERY_PATTERNS = ['classic', 'stripes', 'split', 'chevron', 'fade', 'band'];
 function setLivery(G, ti, L) {
   const t = G.teams[ti], hex = (x) => /^#[0-9a-f]{6}$/i.test(x);
+  if (L && L.reset) { delete t.livery; return true; }                // back to the team's original colours
   if (!L || !LIVERY_PATTERNS.includes(L.pattern) || ![L.body, L.accent, L.accent2].every(hex)) return false;
   t.livery = { pattern: L.pattern, body: L.body, accent: L.accent, accent2: L.accent2 };
   return true;
