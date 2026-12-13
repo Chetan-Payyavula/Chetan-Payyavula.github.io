@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261213223203';
+const BUILD = '20261213225950';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -158,14 +158,26 @@ function broadcast() {
     for (const k of STICKY) parts[k] = JSON.stringify(s[k] ?? null);
     const feedFor = new Map();                                   // team radio only goes to that team
     const feedPart = (ti) => { if (!feedFor.has(ti)) feedFor.set(ti, JSON.stringify((s.feed || []).filter((f) => f.to == null || f.to === ti))); return feedFor.get(ti); };
-    const live = JSON.stringify({ ...Object.fromEntries(Object.entries(s).filter(([k]) => !STICKY.includes(k))) }, round);
+    const liveObj = Object.fromEntries(Object.entries(s).filter(([k]) => !STICKY.includes(k)));
+    const live = JSON.stringify(liveObj, round);
+    // tows are a team secret: each friend only gets their own team's tow plan
+    const liveFor = new Map();
+    const livePart = (ti) => {
+      if (!s.quali) return live;
+      if (!liveFor.has(ti)) {
+        const q = s.quali, tow = q.tow && q.tow[ti] ? { [ti]: q.tow[ti] } : {};
+        liveFor.set(ti, JSON.stringify({ ...liveObj, quali: { ...q, tow, cars: q.cars.map((c) => (c.ti === ti || !c.towing ? c : { ...c, towing: false })) } }, round));
+      }
+      return liveFor.get(ti);
+    };
     for (const c of App.conns.values()) {
       if (!c.open) continue;
       c.__last = c.__last || {};
-      const me = App.G.players.find((p) => App.conns.get(p.id) === c), mine = { ...parts, feed: feedPart(me && me.team != null ? me.team : -1) };
+      const me = App.G.players.find((p) => App.conns.get(p.id) === c), myTi = me && me.team != null ? me.team : -1, mine = { ...parts, feed: feedPart(myTi) };
       const extra = STICKY.filter((k) => c.__last[k] !== mine[k]).map((k) => `"${k}":${mine[k]}`);
       STICKY.forEach((k) => { c.__last[k] = mine[k]; });
-      c.send({ t: 'state', j: extra.length ? `${live.slice(0, -1)}${live.length > 2 ? ',' : ''}${extra.join(',')}}` : live });
+      const lv = livePart(myTi);
+      c.send({ t: 'state', j: extra.length ? `${lv.slice(0, -1)}${lv.length > 2 ? ',' : ''}${extra.join(',')}}` : lv });
     }
   }
   App.lastSent = performance.now();
@@ -355,7 +367,7 @@ function handleCmd(cmd, origin) {
       if (!c || G.phase !== 'race' || ![null, 'hold', 'letby', 'attack', 'defend', 'insist'].includes(cmd.o)) return;
       c.order = cmd.o;
       const msg = { hold: 'hold position behind your teammate', letby: 'let your teammate through', attack: 'pick up the pace, everything you have', defend: 'defend, cover the inside', insist: 'this is not a request. Let him through. NOW.' }[cmd.o];
-      if (msg) Sim.feed(G, `📻 ${team.name} to ${team.drivers[c.di].code}: ${msg}.`, 'chat', null, team.i);
+      if (msg) Sim.feed(G, `📻 ${team.name} to ${team.drivers[c.di].code}: ${msg}.`, 'chat');
       break;
     }
     case 'fuel': { const c = myCar(); if (c && G.phase === 'prerace' && isFinite(cmd.kg)) { const need = R.laps * 1.5; c.fuel = +Sim.clamp(cmd.kg, need - 6, need + 4).toFixed(1); } break; }
@@ -1628,7 +1640,7 @@ function renderLive() {
         <div class="lights" id="lights" hidden></div><div class="banner" id="banner"></div>
         <div class="ticker" id="ticker"></div>
       </main>
-      <aside class="side">${quali ? '<div class="sidetabs two"><button data-side="controls">CONTROLS</button><button data-side="radio">📻 RADIO</button></div>' : '<div class="sidetabs"><button data-side="controls">CONTROLS</button><button data-side="mfd">MFD</button><button data-side="radio">📻 RADIO</button></div>'}<div id="mine"></div>
+      <aside class="side">${quali ? '<div class="sidetabs"><button data-side="controls">CONTROLS</button><button data-side="radio">📻 RADIO</button><button data-side="times">⏱ TIMES</button></div>' : '<div class="sidetabs"><button data-side="controls">CONTROLS</button><button data-side="mfd">MFD</button><button data-side="radio">📻 RADIO</button></div>'}<div id="mine"></div>
         <div class="feedbox"><div class="emotes">${['🔥', '😂', '😤', '🏁', '🐢', '👑'].map((e) => `<button data-emote="${e}">${e}</button>`).join('')}<input id="chat" maxlength="100" placeholder="Talk trash…"></div><ul id="feed"></ul></div>
       </aside>
     </div>`;
@@ -1667,13 +1679,15 @@ function renderLive() {
       if (v.keep && i === v.keep && c.active) rows += `<div class="cut">DROP ZONE</div>`;
       const st = !c.active ? `<em class="ko">Q${c.elim}</em>` : c.leg === 'fly' ? '<em class="fly">⏱</em>' : c.leg === 'out' ? '<em>OUT</em>' : c.leg === 'in' ? '<em>IN</em>' : '<em class="pitb">PIT</em>';
       const run = c.leg === 'fly' ? `<span class="run">${lapClock(t - c.s)}</span>` : c.best != null ? (c.pos === 1 && c.active ? Sim.fmtLap(c.best) : c.gap || Sim.fmtLap(c.best)) : '';
-      rows += `<div class="tr ${mineIds.has(c.id) ? 'me' : own ? 'hum' : ''} ${c.drop ? 'drop' : ''} ${!c.active ? 'out' : ''}" data-follow="${c.id}"><span class="p">${c.pos}</span><span class="cb" style="background:${tm.color}"></span><b class="cd">${c.code}</b>
-        <span class="gp">${run}${c.imp ? '<em class="penb" title="Under investigation for impeding">INV</em>' : ''}${c.towing ? '<em class="towb" title="Following a teammate for a tow">TOW</em>' : ''}</span><span class="ty">${c.active ? `<i style="color:${TYRES[c.tyre].color}">${c.tyre}</i>` : ''}</span><span class="md">${st}</span></div>`;
+      const picked = App.sideTab === 'times' && (App.cmp || []).includes(c.id);
+      rows += `<div class="tr ${mineIds.has(c.id) ? 'me' : own ? 'hum' : ''} ${c.drop ? 'drop' : ''} ${!c.active ? 'out' : ''} ${picked ? 'cmp' : ''}" data-follow="${c.id}"><span class="p">${c.pos}</span><span class="cb" style="background:${tm.color}"></span><b class="cd">${c.code}</b>
+        <span class="gp">${run}${c.imp ? '<em class="penb" title="Under investigation for impeding">INV</em>' : ''}${c.towing && mineIds.has(c.id) ? '<em class="towb" title="Following a teammate for a tow">TOW</em>' : ''}</span><span class="ty">${c.active ? `<i style="color:${TYRES[c.tyre].color}">${c.tyre}</i>` : ''}</span><span class="md">${st}</span></div>`;
     });
     setHTML($('#tower'), rows);
     const cars = myCars().sort((a, b) => a.ti - b.ti || a.di - b.di);
-    document.querySelectorAll('[data-side]').forEach((b) => b.classList.toggle('on', b.dataset.side === (App.sideTab === 'radio' ? 'radio' : 'controls')));
-    setHTML($('#mine'), cars.length ? (App.sideTab === 'radio' ? qRadioHTML(cars, v) : cars.map((c) => qualiPanel(c, v, t)).join('')) : `<div class="dp"><p class="hint">Spectating qualifying. Click any driver in the tower to follow them.</p></div>`);
+    const qtab = ['radio', 'times'].includes(App.sideTab) ? App.sideTab : 'controls';
+    document.querySelectorAll('[data-side]').forEach((b) => b.classList.toggle('on', b.dataset.side === qtab));
+    setHTML($('#mine'), qtab === 'times' ? timesHTML(v, cars) : cars.length ? (qtab === 'radio' ? qRadioHTML(cars, v) : cars.map((c) => qualiPanel(c, v, t)).join('')) : `<div class="dp"><p class="hint">Spectating qualifying. Click any driver in the tower to follow them.</p></div>`);
   } else {
     const G2 = liveGaps(v, t);
     setHTML($('#tower'), v.cars.map((c) => {
@@ -1690,8 +1704,8 @@ function renderLive() {
     setHTML($('#mine'), (cars.length ? cars.map((c) => (App.sideTab === 'mfd' ? mfdHTML(c, s.teams[c.ti], v, t) : App.sideTab === 'radio' ? radioHTML(c, s.teams[c.ti], v, t, G2.get(c.id) || {}) : racePanel(c, s.teams[c.ti], v, t, G2.get(c.id) || {}))).join('') : `<div class="dp"><p class="hint">Spectating. Click any driver in the tower to follow them.</p></div>`) + objectivesHTML());
   }
   const myT = new Set(seatsHere().map((p) => p.team).filter((x) => x != null)), vis = s.feed.filter((f) => f.to == null || myT.has(f.to));
-  setHTML($('#feed'), vis.slice().reverse().slice(0, 12).map((f) => `<li class="k-${f.k}">${f.lap ? `<small>${esc(f.lap)}</small>` : ''}${esc(f.txt)}</li>`).join(''));
-  setHTML($('#ticker'), vis.slice(-2).reverse().map((f) => `<div class="k-${f.k}">${esc(f.txt)}</div>`).join(''));
+  setHTML($('#feed'), vis.slice().reverse().slice(0, 12).map((f) => `<li class="k-${f.k} ${f.to != null ? 'priv' : ''}">${f.lap ? `<small>${esc(f.lap)}</small>` : ''}${f.to != null ? '<em class="privb">🔒 TEAM</em>' : ''}${esc(f.txt)}</li>`).join(''));
+  setHTML($('#ticker'), vis.slice(-2).reverse().map((f) => `<div class="k-${f.k} ${f.to != null ? 'priv' : ''}">${f.to != null ? '🔒 ' : ''}${esc(f.txt)}</div>`).join(''));
 }
 
 const lapClock = (x) => { x = Math.max(0, x); const m = Math.floor(x / 60); return `${m}:${(x - m * 60).toFixed(1).padStart(4, '0')}`; };
@@ -1837,6 +1851,29 @@ function racePanel(c, tm, v, t, g) {
     <div class="radio">📻 ${esc(c.advice || '')}</div>${c.radioMsg ? `<div class="radio drv">🎙️ ${esc(c.code)}: ${esc(c.radioMsg)}</div>` : ''}`}
   </div>`;
 }
+// pick up to 6 drivers in the timing tower; compare their best sectors to yours or to the fastest of the session
+function timesHTML(v, mine) {
+  App.cmp = (App.cmp || []).filter((id) => v.cars.some((c) => c.id === id));
+  const ref = App.cmpRef === 'mine' && mine.length ? 'mine' : 'fast';
+  const meCar = mine.find((c) => c.id === App.cmpMine) || mine[0];
+  const R = ref === 'mine' ? (meCar ? meCar.bsec || [null, null, null] : [null, null, null]) : v.qbsec || [null, null, null];
+  const refLap = ref === 'mine' ? (meCar ? meCar.best : null) : Math.min(...v.cars.map((c) => c.best ?? Infinity));
+  const sel = App.cmp.map((id) => v.cars.find((c) => c.id === id)).filter(Boolean);
+  const fmt = (x) => (x == null ? '–' : x.toFixed(3));
+  const dl = (x, r) => (x == null || r == null ? '' : `<em class="${x - r <= 0.0005 ? 'good' : 'bad'}">${x - r > 0 ? '+' : ''}${(x - r).toFixed(3)}</em>`);
+  const cell = (c, k) => { const x = (c.bsec || [])[k]; const purple = x != null && v.qbsec && v.qbsec[k] != null && Math.abs(x - v.qbsec[k]) < 0.0005; return `<td class="${purple ? 'purple' : ''}"><b>${fmt(x)}</b>${ref === 'mine' && meCar && c.id === meCar.id ? '' : dl(x, R[k])}</td>`; };
+  const ideal = (c) => ((c.bsec || []).every((x) => x != null) ? c.bsec.reduce((a, b) => a + b, 0) : null);
+  return `<div class="dp times">
+    <div class="dp-h"><b>⏱ SECTOR TIMES</b><span class="dfb">${sel.length}/6 PICKED</span></div>
+    <div class="kv"><span>COMPARE TO</span><span class="modes"><button class="chip ${ref === 'fast' ? 'on' : ''}" data-cmpref="fast">FASTEST SECTORS</button>${mine.length ? `<button class="chip ${ref === 'mine' ? 'on' : ''}" data-cmpref="mine">MY SECTORS</button>` : ''}</span></div>
+    ${ref === 'mine' && mine.length > 1 ? `<div class="kv"><span>MY CAR</span><span class="modes">${mine.map((c) => `<button class="chip ${meCar && meCar.id === c.id ? 'on' : ''}" data-cmpmine="${c.id}">${esc(c.code)}</button>`).join('')}</span></div>` : ''}
+    <div class="tscroll"><table class="stt sect"><thead><tr><th>DRIVER</th><th>S1</th><th>S2</th><th>S3</th><th>BEST LAP</th><th>IDEAL</th></tr></thead><tbody>
+      <tr class="refrow"><td><b>${ref === 'mine' ? (meCar ? esc(meCar.code) : '-') : 'FASTEST'}</b></td>${[0, 1, 2].map((k) => `<td><b>${fmt(R[k])}</b></td>`).join('')}<td><b>${refLap != null && isFinite(refLap) ? Sim.fmtLap(refLap) : '–'}</b></td><td><b>${R.every((x) => x != null) ? Sim.fmtLap(R.reduce((a, b) => a + b, 0)) : '–'}</b></td></tr>
+      ${sel.map((c) => `<tr><td><i class="sw" style="background:${S().teams[c.ti].color}"></i><b>${esc(c.code)}</b> <small>P${c.pos}</small></td>${[0, 1, 2].map((k) => cell(c, k)).join('')}<td><b>${c.best != null ? Sim.fmtLap(c.best) : '–'}</b>${refLap != null && isFinite(refLap) && c.best != null ? dl(c.best, refLap) : ''}</td><td>${ideal(c) != null ? Sim.fmtLap(ideal(c)) : '–'}</td></tr>`).join('') || '<tr><td colspan="6">Tap up to 6 drivers in the timing tower on the left.</td></tr>'}
+    </tbody></table></div>
+    ${sel.length ? `<button class="btn dark sm" data-cmpclear="1">CLEAR PICKS</button>` : ''}
+    <p class="hint">While this tab is open, tapping a driver in the timing tower adds or removes them (up to 6). Best sectors of the session; <span class="purple">purple</span> = fastest of everyone. Green/red = quicker/slower than what you compare to. IDEAL = the driver's three best sectors added up.</p></div>`;
+}
 function qRadioHTML(cars, v) {
   const byTeam = {};
   for (const c of cars) (byTeam[c.ti] = byTeam[c.ti] || []).push(c);
@@ -1954,7 +1991,7 @@ function renderFinal() {
 /* ===================== input ===================== */
 // Race controls react on pointer-down: the panels redraw several times a second, and a click (down + up) can land
 // on a button that was just replaced. The change also shows immediately instead of after the host's next update.
-const FAST = '[data-qtow],[data-order],[data-side],[data-qstay],[data-mode],[data-next],[data-box],[data-cancel],[data-qrun],[data-qtyre],[data-qmode],[data-speed],[data-act="pause"],[data-cam],[data-gapmode],.tr[data-follow],.follow';
+const FAST = '[data-cmpref],[data-cmpmine],[data-cmpclear],[data-qtow],[data-order],[data-side],[data-qstay],[data-mode],[data-next],[data-box],[data-cancel],[data-qrun],[data-qtyre],[data-qmode],[data-speed],[data-act="pause"],[data-cam],[data-gapmode],.tr[data-follow],.follow';
 let fastPress = { el: null, at: 0 };
 document.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
@@ -2010,6 +2047,14 @@ function handlePress(b, e) {
     else camMode(d.cam);
     return;
   }
+  if (d.follow != null && b.classList.contains('tr') && App.S && App.S.phase === 'quali' && App.sideTab === 'times') {   // picking drivers to compare
+    const id = +d.follow, L = (App.cmp = App.cmp || []);
+    if (L.includes(id)) L.splice(L.indexOf(id), 1); else if (L.length < 6) L.push(id); else toast('Up to 6 drivers. Tap one to remove it first.');
+    renderLive(); return;
+  }
+  if (d.cmpref) { App.cmpRef = d.cmpref; renderLive(); return; }
+  if (d.cmpmine) { App.cmpMine = +d.cmpmine; renderLive(); return; }
+  if (d.cmpclear) { App.cmp = []; renderLive(); return; }
   if (d.follow != null) { camMode('car', +d.follow); if (b.classList.contains('tr')) { App.watch = +d.follow; renderLive(); } return; }
   if (d.side) { App.sideTab = d.side; renderLive(); return; }
   if (d.stab) { App.standTab = d.stab; renderModal(); return; }

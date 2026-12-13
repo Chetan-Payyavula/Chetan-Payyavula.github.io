@@ -453,7 +453,7 @@ function newRace(G, kindIn) {
 /* ---------------- qualifying ---------------- */
 function startQuali(G) {
   const R = G.race;
-  R.Q = { seg: 0, t: 0, segStart: 0, flag: R.qseg[0].len, brk: 5, active: R.cars.map((c) => c.id), done: false, results: [], w: R.W.w0 };
+  R.Q = { seg: 0, t: 0, segStart: 0, flag: R.qseg[0].len, brk: 10, active: R.cars.map((c) => c.id), done: false, results: [], w: R.W.w0 };
   for (const c of R.cars) resetQ(G, c, true);
 }
 // each team picks its own run plan for a session: when it sends its cars out (early, standard or late), whether it does
@@ -583,7 +583,7 @@ function qLap(G, c) {
   t += q.mode === 'send' ? -0.2 : 0.15;
   const tr = qTraffic(G, c, q.e, t);                            // tow, dirty air, traffic, impeding
   t += tr.dt; q.tnote = tr.notes.length ? tr.notes.join(' · ') : 'Clear lap, nobody around.';
-  if (tr.notes.length && getTeam(G, c).owner !== null && Math.abs(tr.dt) > 0.05) feed(G, `📻 ${qName(G, c)}: ${tr.notes[0]}.`, 'pit', null, c.ti);
+  if (tr.notes.length && getTeam(G, c).owner !== null && Math.abs(tr.dt) > 0.05) feed(G, `${qName(G, c)}: ${tr.notes[0]}.`, 'team', null, c.ti);
   t += wearLoss(q.wear || 0);                                   // a used tyre is slower
   let del = false, mis = false;
   if (Math.random() < ((q.mode === 'send' ? 0.13 : 0.04) + w * 0.08) * (1 + (88 - d.cons) * 0.04)) {
@@ -591,6 +591,32 @@ function qLap(G, c) {
     else { mis = true; t += rnd(0.6, 2.4); }
   }
   return { t, del, mis };
+}
+// race engineers on the qualifying radio: position, margin to the drop zone, what's needed. Team only.
+const nextSeg = (R, k) => (R.qseg[k + 1] ? R.qseg[k + 1].n : '');
+function qEngineer(G, lapCar) {
+  const R = G.race, Q = R.Q, seg = R.qseg[Q.seg], ord = qOrder(R), keep = seg.keep;
+  ord.forEach((c, i) => {
+    if (getTeam(G, c).owner === null || c.qs.best == null) return;
+    const d = getDriver(G, c), pos = i + 1, nxt = nextSeg(R, Q.seg);
+    let msg, state;
+    if (keep) {
+      if (pos <= keep) {
+        const first = ord[keep];                                     // first car in the drop zone
+        state = 'safe';
+        msg = first && first.qs.best != null ? `P${pos}, ${(first.qs.best - c.qs.best).toFixed(3)} clear of the drop zone.` : `P${pos}, safe for now.`;
+      } else {
+        const last = ord[keep - 1];
+        state = 'out';
+        msg = `P${pos}, in the drop zone. You need ${(c.qs.best - last.qs.best + 0.001).toFixed(3)} to get into ${nxt}.`;
+      }
+    } else { state = pos === 1 ? 'pole' : 'p'; msg = pos === 1 ? 'PROVISIONAL POLE! Mega lap.' : `P${pos}, ${(c.qs.best - ord[0].qs.best).toFixed(3)} off pole.`; }
+    const was = c.qs.radioState;
+    c.qs.radioState = state;
+    if (c === lapCar) feed(G, `🎧 Engineer to ${d.code}: ${msg}`, 'team', null, c.ti);   // after his own lap
+    else if (was === 'safe' && state === 'out') feed(G, `🎧 Engineer to ${d.code}: Bad news, you've been knocked into the drop zone. ${msg}`, 'team', null, c.ti);
+    else if (was === 'pole' && state === 'p') feed(G, `🎧 Engineer to ${d.code}: We've lost pole. ${msg}`, 'team', null, c.ti);
+  });
 }
 function qName(G, c) { const d = getDriver(G, c), t = getTeam(G, c); return `${d.code} (${t.short})`; }
 function advanceQuali(G, dt) {
@@ -649,20 +675,32 @@ function recordQLap(G, c) {
   const prev = qOrder(R)[0];
   if (q.best == null || lt.t < q.best) { q.best = lt.t; q.bestAt = Q.t; }
   const now = qOrder(R), pos = now.indexOf(c) + 1;
+  qEngineer(G, c);
   if (pos === 1 && prev !== c) feed(G, `${qName(G, c)} goes P1 with ${fmtLap(lt.t)}!`, Q.seg === 2 ? 'sc' : 'fl');
-  else if (human) feed(G, `${qName(G, c)}: ${fmtLap(lt.t)}${lt.mis ? ' (mistake, lost time)' : ''}, P${pos}${R.qseg[Q.seg].keep && pos > R.qseg[Q.seg].keep ? ', in the drop zone!' : ''}`, 'pit');
+  else if (human && lt.mis) feed(G, `${qName(G, c)}: mistake on the lap, ${fmtLap(lt.t)}.`, 'pit');
 }
 function endQSeg(G) {
   const R = G.race, Q = R.Q, seg = R.qseg[Q.seg];
   const order = qOrder(R);
   Q.results.push({ n: seg.n, order: order.map((c) => ({ id: c.id, best: c.qs.best })) });
+  // end of the session: each player's engineer tells the driver how it went
+  order.forEach((c, i) => {
+    if (getTeam(G, c).owner === null) return;
+    const d = getDriver(G, c), nxt = nextSeg(R, Q.seg);
+    let msg;
+    if (c.qs.best == null) msg = `No time set. That's P${i + 1}.`;
+    else if (seg.keep && i >= seg.keep) msg = `That's it, P${i + 1}. We missed out on ${nxt} by ${(c.qs.best - order[seg.keep - 1].qs.best).toFixed(3)}. Sorry mate.`;
+    else if (seg.keep) msg = `Through to ${nxt}, P${i + 1}${order[seg.keep] && order[seg.keep].qs.best != null ? `, ${(order[seg.keep].qs.best - c.qs.best).toFixed(3)} to spare` : ''}. Good job.`;
+    else msg = i === 0 ? `POLE POSITION! ${R.kind === 'sprint' ? 'Sprint pole' : 'Pole'}, by ${order[1] && order[1].qs.best != null ? (order[1].qs.best - c.qs.best).toFixed(3) : '-'}. Get in there!` : `P${i + 1} on the grid, ${(c.qs.best - order[0].qs.best).toFixed(3)} off pole.${i < 3 ? ' Great job.' : ''}`;
+    feed(G, `🎧 Engineer to ${d.code}: ${msg}`, 'team', null, c.ti);
+  });
   if (seg.keep) {
     const out = order.slice(seg.keep);
     out.forEach((c, i) => { c.grid = seg.keep + i + 1; c.q = c.qs.best; c.qElim = Q.seg + 1; c.qs.st = 'garage'; c.qs.leg = null; });
     feed(G, `${seg.n} is over. Knocked out: ${out.map((c) => getDriver(G, c).code).join(', ')}.`, 'sc');
     Q.active = order.slice(0, seg.keep).map((c) => c.id);
     Q.seg++;
-    Q.segStart = Q.t; Q.flag = Q.t + R.qseg[Q.seg].len; Q.brk = 5;
+    Q.segStart = Q.t; Q.flag = Q.t + R.qseg[Q.seg].len; Q.brk = 10;
     for (const c of order.slice(0, seg.keep)) resetQ(G, c, false);
     feed(G, `${R.qseg[Q.seg].n} starts in a moment: ${R.qseg[Q.seg].keep ? `the slowest ${seg.keep - R.qseg[Q.seg].keep} are out after it` : 'the top 10 fight for pole'}.`);
   } else {
@@ -933,7 +971,7 @@ function computeLap(G, car, L) {
   if (car.fuelLeft != null) {
     const needRest = 1.5 * (R.laps - L + 1);
     let burn = sc ? 0.7 : vsc ? 1.0 : 1.5;
-    if (!sc && !vsc && car.fuelLeft < needRest - 0.01) { raw += 0.45; burn = 1.0; if (!car.lico) { car.lico = true; if (team.owner) feed(G, `📻 ${d.code}: lift and coast, we're short on fuel.`, 'radio', null, car.ti); } }
+    if (!sc && !vsc && car.fuelLeft < needRest - 0.01) { raw += 0.45; burn = 1.0; if (!car.lico) { car.lico = true; if (team.owner) feed(G, `📻 ${d.code}: lift and coast, we're short on fuel.`, 'radio'); } }
     car.fuelLeft = +(car.fuelLeft - burn).toFixed(2);
   }
   let pit = null;
@@ -964,11 +1002,11 @@ function computeLap(G, car, L) {
         const dA = getDriver(G, A), faster = (A.pure[L] || 99) < raw - 0.05;
         if (A.order === 'letby' && faster && Math.random() < 0.65) {                   // "I'm faster, why should I?"
           A.order = 'refused';
-          feed(G, `📻 ${dA.code}: ${pick(["No way, I'm faster than him!", 'Are you serious? I have the pace!', "Let me race him, I'm quicker.", 'Why? Tell him to get closer first.'])} (${dA.name} refuses to move over)`, 'radio', start + raw * 0.4, A.ti);
+          feed(G, `📻 ${dA.code}: ${pick(["No way, I'm faster than him!", 'Are you serious? I have the pace!', "Let me race him, I'm quicker.", 'Why? Tell him to get closer first.'])} (${dA.name} refuses to move over)`, 'radio', start + raw * 0.4);
           R.events.push({ k: 'refuse', who: dA.name, team: team.name });
         } else {
           arr = Math.min(arr, aEnd - 0.1);
-          if (A.order === 'insist' && faster) { dA.morale = 'low'; dA.moraleRaces = 2; feed(G, `📻 ${dA.code}: ${pick(['Fine. But we will talk about this later.', 'Unbelievable. Unbelievable.', 'OK, OK... I am letting him by.'])} (${dA.name}'s morale drops)`, 'radio', start + raw * 0.5, A.ti); R.events.push({ k: 'forced', who: dA.name, mate: d.name, team: team.name }); }
+          if (A.order === 'insist' && faster) { dA.morale = 'low'; dA.moraleRaces = 2; feed(G, `📻 ${dA.code}: ${pick(['Fine. But we will talk about this later.', 'Unbelievable. Unbelievable.', 'OK, OK... I am letting him by.'])} (${dA.name}'s morale drops)`, 'radio', start + raw * 0.5); R.events.push({ k: 'forced', who: dA.name, mate: d.name, team: team.name }); }
           A.order = null;
           feed(G, `Team orders at ${team.name}: ${dA.name} lets ${d.name} through.`, 'pass', start + raw * 0.5);
           A = aheadOf(R, car, L, A.cross[L - 1] - 1e-6);
@@ -1062,7 +1100,7 @@ function computeLap(G, car, L) {
     if (L === 2) { const r = perfRank(G, team.i); if (r <= 3 && Math.random() < 0.5) radio(G, car, 'good', start + raw * 0.5); else if (r >= 7 && Math.random() < 0.5) radio(G, car, 'bad', start + raw * 0.5); }
     if (1 - car.wear < 0.35 && Math.random() < 0.3) radio(G, car, 'tyres', start + raw * 0.6);
     if ((car.damage || 0) >= 10 && Math.random() < 0.35) radio(G, car, 'damage', start + raw * 0.5);
-    if ((car.damage || 0) >= 55 && !car.retireMsg) { car.retireMsg = true; feed(G, `📻 Engineer to ${d.code}: Box, box. Box to retire the car. (${car.damage}% damage)`, 'radio', start + raw * 0.3, car.ti); }
+    if ((car.damage || 0) >= 55 && !car.retireMsg) { car.retireMsg = true; feed(G, `📻 Engineer to ${d.code}: Box, box. Box to retire the car. (${car.damage}% damage)`, 'radio', start + raw * 0.3); }
   }
   car.w0 = car.wear - wearRate(G, car, car.tyre, sc ? 'save' : car.mode) * (sc ? 0.5 : 1);   // wear when the lap began
   if (isFinite(arr)) {
@@ -1319,7 +1357,7 @@ function radio(G, car, kind, at) {
   car.radioAt = now;
   const msg = pick(RADIO[kind]);
   car.radioMsg = msg;
-  feed(G, `📻 ${d.code}: ${msg}`, 'radio', at, car.ti);
+  feed(G, `📻 ${d.code}: ${msg}`, 'radio', at);
 }
 
 /* ---------------- what everyone sees ---------------- */
