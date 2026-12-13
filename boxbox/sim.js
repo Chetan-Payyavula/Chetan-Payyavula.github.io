@@ -414,7 +414,7 @@ function wearRate(G, car, c, mode) {
   if (c === 'W') r *= 1 + 2.5 * Math.max(0, 0.55 - w) / 0.55;
   if (TYRES[c].slick && w > 0.2) r *= 0.8;
   r *= 1 - 0.06 * ((getTeam(G, car).on || {}).suspension || 0) - 0.04 * ((getTeam(G, car).staff || {}).engineer || 0);
-  if (car.order === 'attack') r *= 1.35;
+  if (car.order === 'attack') r *= 1.25;
   return r * MODES[mode || car.mode].wear * (R.wearScale || 1);
 }
 
