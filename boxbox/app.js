@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261213144820';
+const BUILD = '20261213213859';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -288,7 +288,7 @@ function handleCmd(cmd, origin) {
     case 'unpick': if (G.phase === 'lobby') leaveTeam(G, p); break;
     case 'settings':
       if (!isHost || G.phase !== 'lobby') return;
-      if ([3, 6, 10, 16, 23].includes(cmd.races)) G.settings.races = cmd.races;
+      if ([3, 6, 10, 16, 23, 26].includes(cmd.races)) G.settings.races = cmd.races;
       if (typeof cmd.catchup === 'boolean') G.settings.catchup = cmd.catchup;
       if (LENGTHS[cmd.len]) G.settings.len = cmd.len;
       if (Sim.DISTANCES.includes(cmd.dist)) G.settings.dist = cmd.dist;
@@ -363,7 +363,7 @@ function handleCmd(cmd, origin) {
       if (!(di === 0 || di === 1) || (p.car != null && p.car !== di)) return;
       if (cmd.op === 'mode') Sim.setCompMode(G, team.i, di, cmd.mode);
       else if (cmd.op === 'fit') Sim.fitComp(G, team.i, di, cmd.kind, +cmd.idx);
-      else if (cmd.op === 'new') { const r = Sim.newComp(G, team.i, di, cmd.kind); if (r && !r.pen) Sim.feed(G, `${team.name} fit a fresh ${cmd.kind === 'pkg' ? 'power unit package' : cmd.kind === 'eng' ? 'engine' : 'gearbox'} to ${team.drivers[di].name}'s car.`, 'chat'); }
+      else if (cmd.op === 'new') { const r = Sim.newComp(G, team.i, di, cmd.kind, !!cmd.up); if (r && !r.over) Sim.feed(G, `${team.name} fit ${cmd.kind === 'pu' ? 'a whole new power unit' : `a new ${Sim.PARTS[cmd.kind].name}`}${cmd.up ? ' (upgraded spec ⚡)' : ''} to ${team.drivers[di].name}'s car.`, 'chat'); }
       break;
     }
     case 'press': if (team && G.press && G.press[team.i] && Sim.answerPress(G, team.i, +cmd.i)) Sim.feed(G, `${p.name} faced the press for ${team.name}.`, 'chat'); break;
@@ -1076,7 +1076,7 @@ function renderLobby() {
       <h3>SEASON</h3>
       ${isHost() ? `
         <div class="setting"><span>MODE</span>${chip('mode', 'versus', '⚔️ VERSUS', s.settings.mode === 'versus')}${chip('mode', 'coop', '🤝 CO-OP VS AI', s.settings.mode === 'coop')}</div>
-        <div class="setting"><span>RACES</span>${[3, 6, 10, 16, 23].map((n) => chip('races', n, n === 23 ? 'FULL 23' : n, s.settings.races === n)).join('')}</div>
+        <div class="setting"><span>RACES</span>${[3, 6, 10, 16, 26].map((n) => chip('races', n, n === 26 ? 'FULL 26' : n, s.settings.races === n)).join('')}</div>
         <div class="setting"><span>RACE DISTANCE <small>(SHARE OF EACH TRACK'S REAL LAP COUNT: MONACO ${Sim.raceLaps(TRACKS.find((x) => x.gp === 'Monaco GP'), s.settings.dist || 45)} LAPS, SPA ${Sim.raceLaps(TRACKS.find((x) => x.gp === 'Belgian GP'), s.settings.dist || 45)})</small></span>${Sim.DISTANCES.map((d) => chip('dist', d, `${d}%`, (s.settings.dist || 45) === d)).join('')}</div>
         <div class="setting"><span>BUDGETS</span>${chip('catchup', '1', 'CATCH-UP (SLOWER TEAMS GET MORE)', s.settings.catchup !== false)}${chip('catchup', '0', 'SAME FOR EVERYONE', s.settings.catchup === false)}</div>
         <div class="setting"><span>PLAYER CARS</span>${chip('equal', '1', 'EQUAL (FAIR)', s.settings.equal)}${chip('equal', '0', 'REAL TEAM STRENGTH', !s.settings.equal)}</div>
@@ -1179,7 +1179,7 @@ function hqMarket(t) {
   const tierList = (tier) => free.filter(({ d }) => (d.tier || 'F1') === tier).map(({ d, i }) => row(d, `data-signfree="${i}"`, Sim.signFee(d, false), d.pot ? `${tier} · POTENTIAL ${d.pot} · IMPROVES EVERY RACE` : 'FREE AGENT')).join('') || '<p class="hint">Nobody available.</p>';
   const cands = (s.staffMarket || []).map((c, i) => ({ c, i })).sort((a, b) => a.c.role.localeCompare(b.c.role) || b.c.lv - a.c.lv);
   const rivals = s.teams.filter((x) => !x.owner && x.i !== t.i).flatMap((x) => x.drivers.map((d, di) => ({ d, x, di }))).sort((a, b) => ovr(b.d) - ovr(a.d));
-  return `<section class="panel"><h4>YOUR DRIVERS</h4>${t.drivers.map((d) => `<div class="kv"><span><i class="sw" style="background:${t.color}"></i>${esc(d.name)}</span><b>OVR ${ovr(d)} · ${d.points} PTS · ${money(Sim.salaryOf(d))}/RACE</b></div>`).join('')}
+  return `<section class="panel"><h4>YOUR DRIVERS</h4>${t.drivers.map((d) => `<div class="kv"><span><i class="sw" style="background:${t.color}"></i>${esc(d.name)}</span><b>OVR ${ovr(d)}${ovrTrend(d)} · ${d.points} PTS · ${money(Sim.salaryOf(d))}/RACE</b></div>`).join('')}
       <p class="hint">Signing a driver replaces one of yours: they go to the free-agent list and keep their skills. Buying out another team's driver costs more; that team takes the best free agent.</p></section>
     <section class="panel"><h4>F1 FREE AGENTS</h4>${tierList('F1')}</section>
     <section class="panel"><h4>FORMULA 2 <small>READY SOON · CHEAPER · GROW EVERY RACE</small></h4>${tierList('F2')}</section>
@@ -1214,7 +1214,7 @@ function hqDriverCards(t) {
     return `<section class="panel drvcard">
       <h4>DRIVER ${di + 1}</h4>
       <div class="dhead"><div class="helmet" style="--c:${t.color};--a:${t.accent2}"></div><div><div class="dn">${esc(d.name)}</div><div class="dm">${esc(d.code)} · ${esc(t.name)}${driverOwner(t.i, di) ? ` · DRIVEN BY ${esc(driverOwner(t.i, di).toUpperCase())}` : ''}</div>
-        <div class="dm">${d.points} PTS · ${d.wins} WINS · ${d.podiums} PODIUMS · OVR ${ovr(d)} · SALARY ${money(Sim.salaryOf(d))}/RACE</div>
+        <div class="dm">${d.points} PTS · ${d.wins} WINS · ${d.podiums} PODIUMS · OVR ${ovr(d)}${ovrTrend(d)} · SALARY ${money(Sim.salaryOf(d))}/RACE</div>
         <div class="dm">AGE ${d.age || '?'} · MORALE ${moraleTag(d)} · CONTRACT ${d.contract ? `${d.contract.years} SEASON${d.contract.years === 1 ? '' : 'S'} LEFT` : '-'}${d.dotdS ? ` · DRIVER OF THE DAY ×${d.dotdS}` : ''}</div></div></div>
       <div class="train"><span class="gold">TRAIN DRIVER</span><small>CAP ${money(t.capDrv || 0)} / ${money(capD())} THIS SEASON</small><small>+1 to a skill · ${money(cost)} (gets dearer each session${t.staff.coach ? `, coach −${t.staff.coach * 10}%` : ''})</small></div>
       <div class="stats">${Object.entries(TRAIN).map(([k, label]) => `<div class="st sk"><span>${label}<small>${Sim.TRAIN_DESC[k]}</small></span>${bar(d[k], 70, 100)}<b>${d[k]}</b>
@@ -1288,41 +1288,52 @@ function hqContracts(t) {
     <section class="panel"><h4>AI TEAMS' DRIVERS <small>EXPIRING CONTRACTS FIRST · OTHER PLAYERS' DRIVERS GO THROUGH DEALS ABOVE</small></h4>${others.slice(0, 24).map(({ x, d, di }) => card(x, d, di)).join('')}</section>`;
 }
 /* ---------- component management ---------- */
-const hz = (e, g, mode) => ((Math.max(0, e - 80) / 20) ** 2 * 0.4 + (Math.max(0, g - 85) / 15) ** 2 * 0.25) * (mode === 'push' ? 1.15 : 1);
-const wcls = (w) => (w >= 88 ? 'bad' : w >= 75 ? 'gold' : 'good');
-function compWarn(t) { return (t.comp || []).some((c) => c.eng[c.e].w >= 80 || c.gb[c.g].w >= 85 || c.eng[c.e].dead || c.gb[c.g].dead); }
+const PK = () => Sim.PART_KEYS, PT = () => Sim.PARTS;
+const partHz = (k, w) => PT()[k].hz * (Math.max(0, w - 100) / 10) ** 2;
+const wcls = (w) => (w >= 95 ? 'bad' : w >= 75 ? 'gold' : 'good');
+const okC = (t) => !!(t && t.comp && t.comp[0] && t.comp[0].parts);
+const fitP = (c, k) => c.parts[k][c.fit[k]];
+// season rating change plus current form, like F1 25's driver ratings
+function ovrTrend(d) {
+  const ch = d.ovr0 != null ? Sim.ovrOf(d) - d.ovr0 : 0, f = d.rform || 0;
+  const form = f >= 2.5 ? '<span class="frm up" title="In form: rating rising">🔥</span>' : f <= -3 ? '<span class="frm dn" title="Out of form">🥶</span>' : '';
+  return `${ch ? ` <span class="ovch ${ch > 0 ? 'up' : 'dn'}">${ch > 0 ? '▲' : '▼'}${Math.abs(ch)}</span>` : ''}${form}`;
+}
+function compWarn(t) { return okC(t) && t.comp.some((c) => PK().some((k) => fitP(c, k).w >= 85 || fitP(c, k).dead)); }
 function hqComponents(t) {
-  const s = S(), p = s.players.find((x) => x.id === t.seat), m = s.meta || {}, alloc = m.alloc || 4, per = m.perRace || 15;
+  const s = S(), p = s.players.find((x) => x.id === t.seat), m = s.meta || {}, alloc = m.alloc || 4, per = m.perRace || 13.3;
   const rem = Math.max(1, s.calendar.length - s.round);
-  if (!t.comp) return '<section class="panel"><p class="hint">Components arrive at the start of the season.</p></section>';
+  if (!okC(t)) return '<section class="panel"><p class="hint">Components arrive at the start of the season.</p></section>';
+  const up = App.compUp !== false;                                   // build new parts to the upgraded spec?
   const seat = (di) => {
     const c = t.comp[di], d = t.drivers[di], mine = p.car == null || p.car === di, mw = Sim.COMP_MODES[c.mode].wear;
-    const nextE = c.eng[c.e].w + per * mw, nextG = c.gb[c.g].w + per * mw * 0.9, risk = hz(nextE, nextG, c.mode);
-    const kind = (k) => {
-      const arr = c[k], fit = k === 'eng' ? c.e : c.g, over = arr.length >= alloc, name = k === 'eng' ? 'ENGINE' : 'GEARBOX';
+    const risk = PK().reduce((a, k) => a + partHz(k, fitP(c, k).w + per * mw * PT()[k].wear), 0) * (c.mode === 'push' ? 1.15 : 1);
+    const power = PK().reduce((a, k) => a + (fitP(c, k).up ? PT()[k].up.power : 0), 0);
+    const overNow = PK().filter((k) => c.parts[k].length >= alloc).length;
+    const penAfter = (n) => { const o = c.over + n; return o >= 3 ? 'PIT LANE START' : o ? `${o * 5}-PLACE GRID PENALTY` : 'NO PENALTY'; };
+    const row = (k) => {
+      const P = PT()[k], arr = c.parts[k], over = arr.length >= alloc, ck = `${di}.${k}`, conf = App.confirmComp === ck;
       const life = arr.filter((x) => !x.dead).reduce((a, x) => a + Math.max(0, 100 - x.w), 0) + Math.max(0, alloc - arr.length) * 100;
-      const need = rem * per * mw * (k === 'gb' ? 0.9 : 1), races = life / (per * mw * (k === 'gb' ? 0.9 : 1));
-      const ck = `${di}.${k}`, conf = App.confirmComp === ck;
-      return `<div class="cbox"><div class="ch"><b>${k === 'eng' ? 'ENGINES' : 'GEARBOXES'}</b><small>${arr.length} OF ${alloc} USED${over ? ' · ALLOCATION GONE' : ''}</small></div>
-        ${arr.map((x, i) => `<div class="crow ${i === fit ? 'fit' : ''} ${x.dead ? 'dead' : ''}"><span>${name[0]}${i + 1}</span><span class="mbar"><i style="width:${Math.min(100, x.w)}%;background:var(--${x.dead ? 'red' : wcls(x.w) === 'bad' ? 'red' : wcls(x.w) === 'gold' ? 'gold' : 'green'})"></i></span><b class="${x.dead ? 'bad' : wcls(x.w)}">${x.dead ? 'BROKEN' : `${Math.round(x.w)}%`}</b>
-          ${i === fit ? '<em class="fitb">FITTED</em>' : x.dead ? '' : `<button class="chip" data-comp="fit" data-ck="${k}" data-idx="${i}" data-di="${di}" data-seat="${t.seat}" ${mine ? '' : 'disabled'}>FIT</button>`}</div>`).join('')}
-        <button class="btn ${over ? (conf ? 'red' : 'dark') : 'green'} sm full" data-comp="new" data-ck="${k}" data-di="${di}" data-seat="${t.seat}" data-conf="${over ? ck : ''}" ${mine ? '' : 'disabled'}>${over ? (conf ? `TAP AGAIN: NEW ${name}, 5-PLACE GRID PENALTY` : `NEW ${name} · 5-PLACE GRID PENALTY`) : `FIT A NEW ${name} (FREE, ${alloc - arr.length} LEFT)`}</button>
-        <div class="kv"><span>LIFE LEFT</span><b class="${life >= need ? 'good' : 'bad'}">≈ ${races.toFixed(1)} RACES FOR ${rem} TO GO${life >= need ? '' : ' · SHORT'}</b></div></div>`;
+      const races = life / (per * mw * P.wear), cost = up ? P.up.cost : 0;
+      return `<div class="prow"><div class="ph"><b>${P.name}</b><small>${esc(P.full)} · ${arr.length}/${alloc} USED</small><em class="${races >= rem ? 'good' : 'bad'}">≈${races.toFixed(1)} RACES LEFT FOR ${rem}</em></div>
+        <div class="pparts">${arr.map((x, i) => `<button class="pp ${i === c.fit[k] ? 'fit' : ''} ${x.dead ? 'dead' : ''}" data-comp="fit" data-ck="${k}" data-idx="${i}" data-di="${di}" data-seat="${t.seat}" ${!mine || x.dead || i === c.fit[k] ? 'disabled' : ''} title="${i === c.fit[k] ? 'Fitted' : 'Tap to fit'}">
+          <span>#${i + 1}${x.up ? ' ⚡' : ''}</span><span class="mbar"><i style="width:${Math.min(100, x.w)}%;background:var(--${x.dead || x.w >= 95 ? 'red' : x.w >= 75 ? 'gold' : 'green'})"></i></span><b class="${x.dead ? 'bad' : wcls(x.w)}">${x.dead ? 'BROKEN' : Math.round(x.w) + '%'}</b>${i === c.fit[k] ? '<em>FITTED</em>' : ''}</button>`).join('')}</div>
+        <button class="btn ${over ? (conf ? 'red' : 'dark') : 'green'} sm" data-comp="new" data-ck="${k}" data-di="${di}" data-seat="${t.seat}" data-conf="${over ? ck : ''}" data-up="${up ? 1 : 0}" ${mine && t.money >= cost ? '' : 'disabled'}>${conf ? `TAP AGAIN: ${penAfter(1)}` : `NEW ${P.name}${up ? ` ⚡ +${P.up.power} POWER · ${money(P.up.cost)}` : ''} · ${over ? penAfter(1) : 'NO PENALTY'}`}</button></div>`;
     };
-    const oe = c.eng.length >= alloc, og = c.gb.length >= alloc, pk = `${di}.pkg`, pconf = App.confirmComp === pk;
-    const pkLabel = oe && og ? 'PIT LANE START' : oe || og ? '5-PLACE GRID PENALTY' : 'FREE';
+    const pk = `${di}.pu`, pconf = App.confirmComp === pk, puCost = up ? PK().reduce((a, k) => a + PT()[k].up.cost, 0) : 0;
     return `<section class="panel"><h4>${esc(d.name)} <small>${esc(d.code)}${driverOwner(t.i, di) ? ` · ${esc(driverOwner(t.i, di))}` : ''}</small></h4>
       ${c.pen || c.pitlane ? `<div class="alert bad">PENALTY AT THE NEXT GRAND PRIX: ${c.pitlane ? 'PIT LANE START' : `${c.pen} GRID PLACES`} (${esc(c.notes.join(', '))})</div>` : ''}
       <div class="kv"><span>ENGINE MODE</span><span class="modes">${Object.entries(Sim.COMP_MODES).map(([k, x]) => `<button class="chip ${c.mode === k ? 'on' : ''}" data-comp="mode" data-cm="${k}" data-di="${di}" data-seat="${t.seat}" ${mine ? '' : 'disabled'}>${x.name.toUpperCase()}</button>`).join('')}</span></div>
-      <p class="hint">${{ save: 'Turned down: 20% less wear, 0.08 s a lap slower.', std: 'Standard: the allocation is planned around this.', push: 'Turned up: 0.08 s a lap quicker, 20% more wear and a bit more risk.' }[c.mode]}</p>
       <div class="kv"><span>FAILURE RISK NEXT RACE</span><b class="${risk > 0.15 ? 'bad' : risk > 0.04 ? 'gold' : 'good'}">${risk < 0.01 ? 'VERY LOW' : `${Math.round(Math.min(0.95, risk) * 100)}%`}</b></div>
-      <div class="grid2c">${kind('eng')}${kind('gb')}</div>
-      <button class="btn ${pconf ? 'red' : 'dark'} sm full" data-comp="new" data-ck="pkg" data-di="${di}" data-seat="${t.seat}" data-conf="${oe || og ? pk : ''}" ${mine ? '' : 'disabled'}>${pconf ? `TAP AGAIN: NEW ENGINE + GEARBOX, ${pkLabel}` : `NEW POWER UNIT PACKAGE (ENGINE + GEARBOX) · ${pkLabel}`}</button>
+      ${power ? `<div class="kv"><span>UPGRADED PARTS FITTED</span><b class="good">⚡ +${power.toFixed(1)} POWER</b></div>` : ''}
+      ${PK().map(row).join('')}
+      <button class="btn ${pconf ? 'red' : 'dark'} sm full" data-comp="new" data-ck="pu" data-di="${di}" data-seat="${t.seat}" data-conf="${overNow ? pk : ''}" data-up="${up ? 1 : 0}" ${mine && t.money >= puCost ? '' : 'disabled'}>${pconf ? `TAP AGAIN: ALL FIVE NEW, ${penAfter(overNow)}` : `WHOLE NEW POWER UNIT (ALL 5 PARTS)${up ? ` ⚡ · ${money(puCost)}` : ''} · ${overNow ? penAfter(overNow) : 'NO PENALTY'}`}</button>
     </section>`;
   };
-  return `<section class="panel"><h4>COMPONENT MANAGEMENT <small>${alloc} ENGINES AND ${alloc} GEARBOXES PER CAR THIS SEASON</small></h4>
-      <label class="kv chk"><span>LET THE ENGINEERS MANAGE PARTS (SWAPS AND ENGINE MODE BEFORE EACH WEEKEND)</span><input type="checkbox" data-compauto="1" data-seat="${t.seat}" ${t.compAuto ? 'checked' : ''}></label>
-      <p class="hint">Every race weekend wears the fitted engine and gearbox (about ${per.toFixed(0)}% at standard, more on sprint weekends). Past 60% an engine loses power; past 80% it can fail. Swap between your parts for free. A new part within the allocation is free; beyond it, a new engine or gearbox costs 5 grid places and a whole new package means a pit lane start.</p></section>
+  return `<section class="panel"><h4>COMPONENT MANAGEMENT <small>${alloc} OF EACH PART PER CAR THIS SEASON · EACH LASTS ABOUT ${Sim.PART_LIFE} RACES</small></h4>
+      <label class="kv chk"><span>LET THE ENGINEERS MANAGE PARTS (SWAPS, UPGRADES AND ENGINE MODE BEFORE EACH WEEKEND)</span><input type="checkbox" data-compauto="1" data-seat="${t.seat}" ${t.compAuto ? 'checked' : ''}></label>
+      <div class="kv"><span>BUILD NEW PARTS TO</span><span class="modes"><button class="chip ${up ? 'on' : ''}" data-compup="1">⚡ UPGRADED SPEC (+POWER, COSTS MONEY)</button><button class="chip ${!up ? 'on' : ''}" data-compup="0">STANDARD (FREE)</button></span></div>
+      <p class="hint">Five parts: ICE, turbocharger (TC), MGU-K, energy store (ES) and gearbox (GB). Each wears about ${per.toFixed(0)}% a race weekend (a third more on sprint weekends). Past 65% a part costs lap time; past 100% (about 7.5 races) it can fail. Swap between your own parts for free; new parts within the allocation are free. Beyond it: 1 new part = 5 grid places, 2 = 10, 3 or more in one weekend = pit lane start. Upgraded-spec parts add power while they're fitted (ICE +2, TC +1, MGU-K +1, ES +0.8, GB +0.5), so a penalty can pay off. They count against the car budget cap.</p></section>
     <div class="grid2">${seat(0)}${seat(1)}</div>`;
 }
 
@@ -1331,8 +1342,8 @@ function dashAlerts(t) {
   const s = S(), m = s.meta || {}, out = [];
   if (s.round === 0 && (m.ruleChanges || []).length) out.push(`<section class="panel rules"><h4>NEW FOR SEASON ${s.season}: RULE CHANGES</h4>${m.ruleChanges.map((r) => `<div class="kv"><span><b>${esc(r.title)}</b></span><small>${esc(r.body)}</small></div>`).join('')}</section>`);
   if (s.round === 0 && (m.retiredNow || []).length) out.push(`<section class="panel"><h4>RETIREMENTS</h4>${m.retiredNow.map((x) => `<div class="kv"><span>👋 ${esc(x.name)} <small>${x.age} · ${esc(x.team)}</small></span><small>replaced by ${esc(x.by)}</small></div>`).join('')}</section>`);
-  const warn = (t.comp || []).map((c, di) => ({ c, di })).filter(({ c }) => c.eng[c.e].w >= 80 || c.gb[c.g].w >= 85 || c.eng[c.e].dead || c.gb[c.g].dead);
-  if (warn.length) out.push(`<section class="panel alertp"><h4>⚠ COMPONENTS</h4>${warn.map(({ c, di }) => `<div class="kv"><span>${esc(t.drivers[di].name)}</span><b class="bad">ENGINE ${Math.round(c.eng[c.e].w)}% · GEARBOX ${Math.round(c.gb[c.g].w)}% WORN</b></div>`).join('')}<button class="btn dark sm" data-tab="drivers" data-dsubgo="comp">OPEN COMPONENT MANAGEMENT</button></section>`);
+  const warn = okC(t) ? t.comp.map((c, di) => ({ c, di, ks: PK().filter((k) => fitP(c, k).w >= 85 || fitP(c, k).dead) })).filter((x) => x.ks.length) : [];
+  if (warn.length) out.push(`<section class="panel alertp"><h4>⚠ COMPONENTS</h4>${warn.map(({ c, di, ks }) => `<div class="kv"><span>${esc(t.drivers[di].name)}</span><b class="bad">${ks.map((k) => `${PT()[k].name} ${fitP(c, k).dead ? 'BROKEN' : Math.round(fitP(c, k).w) + '%'}`).join(' · ')}</b></div>`).join('')}<button class="btn dark sm" data-tab="drivers" data-dsubgo="comp">OPEN COMPONENT MANAGEMENT</button></section>`);
   const pr = pressCard(t, true); if (pr) out.push(pr);
   const inc = (s.deals || []).filter((x) => x.to === t.i && x.status === 'open');
   if (inc.length) out.push(`<section class="panel alertp"><h4>📨 DEAL OFFERS FOR YOU</h4>${inc.map((x) => dealLine(x, t)).join('')}</section>`);
@@ -1401,7 +1412,7 @@ function hqStats(t) {
   const per = codes.map((c) => { const rs = rows.filter((r) => r.code === c), f = rs.filter((r) => !r.st); return { c, n: rs.length, pts: rs.reduce((a, r) => a + r.pts, 0), w: f.filter((r) => r.pos === 1).length, pod: f.filter((r) => r.pos <= 3).length, best: f.length ? Math.min(...f.map((r) => r.pos)) : null, ag: avg(rs.map((r) => r.q || r.g)), af: avg(f.map((r) => r.pos)), dnf: rs.filter((r) => r.st).length, pa: rs.reduce((a, r) => a + (r.pa || 0), 0), poles: rs.filter((r) => r.q === 1).length }; });
   let h2hQ = [0, 0], h2hR = [0, 0];
   for (const h of H) { const [a, b] = [0, 1].map((di) => h.rows.find((r) => r.ti === t.i && r.di === di)); if (!a || !b) continue; if ((a.q || 99) < (b.q || 99)) h2hQ[0]++; else h2hQ[1]++; if (a.pos < b.pos) h2hR[0]++; else h2hR[1]++; }
-  const comps = (t.comp || []).map((c) => `${c.eng.length}E/${c.gb.length}G`).join(' · ');
+  const comps = okC(t) ? t.comp.map((c) => PK().map((k) => `${PT()[k].name} ${c.parts[k].length}`).join(' ')).join(' | ') : '';
   const ledger = t.ledger || [], earned = ledger.reduce((a, l) => a + (l.prize || 0) + (l.sponsors || 0) + (l.bonus || 0) + (l.obj || 0), 0), spent = ledger.reduce((a, l) => a + (l.spent || 0), 0);
   const maxPts = Math.max(1, ...H.map((h) => h.rows.filter((r) => r.ti === t.i).reduce((a, r) => a + r.pts, 0)));
   const car = t.career || {};
@@ -1417,7 +1428,7 @@ function hqStats(t) {
       <div class="kv"><span>TEAMMATE HEAD-TO-HEAD · RACE</span><b>${esc(t.drivers[0].code)} ${h2hR[0]} – ${h2hR[1]} ${esc(t.drivers[1].code)}</b></div></section>
     <section class="panel"><h4>CAR &amp; MONEY</h4>
       <div class="kv"><span>AERO / POWER / RELIABILITY</span><b>${t.aero} / ${t.power} / ${t.rel}</b></div>
-      <div class="kv"><span>COMPONENTS USED (PER CAR)</span><b>${comps || '-'} · OF ${(s.meta || {}).alloc || '-'}</b></div>
+      <div class="kv"><span>PARTS USED (CAR 1 | CAR 2, ALLOCATION ${(s.meta || {}).alloc || '-'})</span><b>${comps || '-'}</b></div>
       <div class="kv"><span>MONEY IN THIS SEASON</span><b class="good">+${money(earned)}</b></div>
       <div class="kv"><span>SPENT ON THE TEAM</span><b>${money(spent)}</b></div>
       <div class="kv"><span>BUDGET CAP USED</span><b>${money(t.capCar || 0)} CAR · ${money(t.capDrv || 0)} DRIVERS</b></div>
@@ -1574,10 +1585,10 @@ function renderPrerace() {
       <div class="gridlist">${v.cars.map((c) => { const t = s.teams[c.ti], own = driverOwner(c.ti, c.di); return `<div class="grow ${own ? 'human' : ''} ${mine.some((m) => m.id === c.id) ? 'me' : ''}"><span class="p">${c.pos}</span><i class="sw" style="background:${t.color}"></i><b>${c.code}</b><small>${own ? esc(own) : esc(t.short)}</small>${c.pitlane ? '<em class="penb">PIT LANE</em>' : c.gridPen ? `<em class="penb">+${c.gridPen} GRID</em>` : ''}<span class="qt">${c.pos === 1 && c.q != null ? Sim.fmtLap(c.q) : c.qgap != null ? '+' + c.qgap.toFixed(3) : 'NO TIME'}</span>${tyreDot(c.tyre, 16)}</div>`; }).join('')}</div></section>
     <section class="panel"><h4>${v.kind === 'sprint' ? 'SPRINT: ' : ''}START TYRES &amp; FUEL</h4>
       ${mine.length ? mine.sort((a, b) => a.pos - b.pos).map((c) => { const need = v.laps * 1.5, f = c.fuel ?? need + 0.5, diff = f - need; return `<div class="drv" style="--c:${s.teams[c.ti].color}"><b>P${c.pos} ${esc(c.name)} <small>OVR ${c.ovr}${c.home ? ' · 🏠 HOME' : ''}</small></b><div class="tyrebig">${Object.keys(TYRES).map((k) => `<button class="tb-${k} ${c.tyre === k ? 'on' : ''}" data-tyre="${k}" data-car="${c.id}" data-seat="${c.seat}">${k}</button>`).join('')}</div>
-        ${c.comp ? `<div class="kv"><span>ENGINE / GEARBOX</span><b class="${c.comp.e >= 85 || c.comp.g >= 90 ? 'bad' : c.comp.e >= 75 ? 'gold' : ''}">${c.comp.e}% / ${c.comp.g}% WORN · ${Sim.COMP_MODES[c.comp.mode].name.toUpperCase()} MODE${c.comp.risk > 0.02 ? ` · ${Math.round(c.comp.risk * 100)}% FAILURE RISK` : ''}</b></div>` : ''}
+        ${c.comp && c.comp.w ? `<div class="kv"><span>POWER UNIT</span><b class="${c.comp.max >= 95 ? 'bad' : c.comp.max >= 75 ? 'gold' : ''}">MOST WORN PART ${c.comp.max}% · ${Sim.COMP_MODES[c.comp.mode].name.toUpperCase()} MODE${c.comp.power ? ` · ⚡ +${c.comp.power} POWER` : ''}${c.comp.risk > 0.02 ? ` · ${Math.round(c.comp.risk * 100)}% FAILURE RISK` : ''}</b></div>` : ''}
         <div class="fuel"><span>FUEL</span><button class="chip" data-fuelcar="${c.id}" data-dkg="-1" data-seat="${c.seat}">−1 kg</button><b>${f.toFixed(1)} kg</b><button class="chip" data-fuelcar="${c.id}" data-dkg="1" data-seat="${c.seat}">+1 kg</button>
           <small>${(f / 1.5).toFixed(1)} laps of fuel for ${v.laps} laps · ${diff < 0 ? `<span class="gold">${(-diff).toFixed(1)} kg short: lift and coast for ~${Math.ceil(-diff / 0.5)} laps at the end (+0.45 s each), ${(-diff * 0.035).toFixed(2)} s/lap lighter early</span>` : diff > 2 ? `<span class="bad">${diff.toFixed(1)} kg extra: ${(diff * 0.035).toFixed(2)} s/lap slower</span>` : 'about right'}</small></div></div>`; }).join('') : '<p>Spectating.</p>'}
-      <p class="hint"><b>S</b> fastest, wears quickest · <b>M</b> ~0.5 s slower, lasts longer · <b>H</b> ~0.8 s slower, lasts longest. Dry races: every car must pit ${v.minStops === 2 ? '<b>twice</b>' : 'at least once'} and use two dry compounds, or it's disqualified. <b>I</b>/<b>W</b> are for rain. Fuel: 1.5 kg a lap; every kg costs 0.035 s a lap.</p>
+      <p class="hint"><b>S</b> fastest, wears quickest · <b>M</b> ~0.5 s slower, lasts longer · <b>H</b> ~0.8 s slower, lasts longest. ${v.minStops === 0 ? 'Sprint: no mandatory pit stop, run it flat out.' : `Dry races: every car must pit ${v.minStops === 2 ? '<b>twice</b>' : 'at least once'} and use two dry compounds, or it's disqualified.`} <b>I</b>/<b>W</b> are for rain. Fuel: 1.5 kg a lap; every kg costs 0.035 s a lap.</p>
       ${readyButtons("I'M READY · LIGHTS OUT", 'READY · WAITING')}${readyList()}
     </section>
   </div>`;
@@ -1751,7 +1762,7 @@ function mfdHTML(c, tm, v, t) {
       <div class="kv"><span>DAMAGE</span><b class="${c.damage >= 50 ? 'bad' : c.damage >= 20 ? 'gold' : ''}">${c.damage}% · −${Sim.dmgLoss(c.damage).toFixed(2)} s/LAP · ${c.damage === 0 ? 'NONE' : c.damage < 50 ? `REPAIR +${Sim.repairTime(c.damage).toFixed(1)} s IN THE STOP` : 'CAN\'T BE REPAIRED'}</b></div>
       <div class="kv"><span>FUEL</span><b class="${c.fuelLeft != null && c.fuelLeft < (v.laps - v.lap + 1) * 1.5 ? 'gold' : ''}">${c.fuelLeft != null ? `${c.fuelLeft.toFixed(1)} kg · NEED ${((v.laps - v.lap + 1) * 1.5).toFixed(1)} kg` : '-'}</b></div>
       <div class="kv"><span>MORALE</span><b class="${(MOR[c.morale || 'med'])[1]}">${MOR[c.morale || 'med'][0]}</b></div>
-      ${c.comp ? `<div class="kv"><span>ENGINE · GEARBOX</span><b class="${c.comp.e >= 85 || c.comp.g >= 90 ? 'bad' : c.comp.e >= 75 ? 'gold' : ''}">${c.comp.e}% · ${c.comp.g}% WORN${c.comp.risk > 0.02 ? ` · ${Math.round(c.comp.risk * 100)}% RISK` : ''}</b></div>` : ''}
+      ${c.comp && c.comp.w ? `<div class="kv"><span>ICE · TC · MGU-K · ES · GB</span><b class="${c.comp.max >= 95 ? 'bad' : c.comp.max >= 75 ? 'gold' : ''}">${PK().map((k) => c.comp.w[k]).join(' · ')}%${c.comp.risk > 0.02 ? ` · ${Math.round(c.comp.risk * 100)}% RISK` : ''}</b></div>` : ''}
       <div class="kv"><span>${c.drs ? 'DRS' : 'DRS'}</span><b class="${c.drs ? 'good' : ''}">${c.drs ? 'OPEN (WITHIN 1s)' : 'CLOSED'}</b></div>
     </div>
     <h4 class="mh">RIVAL</h4>${rival}
@@ -1792,7 +1803,7 @@ function racePanel(c, tm, v, t, g) {
   const wear = wearNow(c, t), health = Math.max(0, Math.round((1 - wear) * 100)), col = health < 40 ? '#ff3b3b' : health < 55 ? '#ffb020' : '#2fc06a';
   const nxt = c.box || nextTyreFor(c), done = c.st !== 'run';
   const curLap = c.st === 'run' && c.s != null && t >= c.s ? t - c.s : null;
-  const needStop = !c.wetUsed && (c.stops < (v.minStops || 1) || new Set((c.used || []).filter((x) => TYRES[x].slick)).size < 2);
+  const needStop = v.minStops !== 0 && !c.wetUsed && (c.stops < (v.minStops ?? 1) || new Set((c.used || []).filter((x) => TYRES[x].slick)).size < 2);
   return `<div class="dp" style="--c:${tm.color}">
     <div class="dp-h"><span class="pos">P${c.pos}</span><b>${esc(c.name)}</b><span class="dfb">OVR ${c.ovr} · ${(c.df || 'med').toUpperCase()} DF</span>${c.home ? '<span class="dfb">🏠</span>' : ''}${c.morale && c.morale !== 'med' ? `<span class="mor ${c.morale}">${c.morale === 'high' ? '▲' : '▼'} MORALE</span>` : ''}${c.drs ? '<span class="drsb">DRS</span>' : ''}<button class="follow" data-follow="${c.id}" title="Follow on track">🎥</button></div>
     <div class="laps"><div><small>BEST</small><b class="${v.fastest && v.fastest.car === c.id ? 'purple' : ''}">${Sim.fmtLap(c.best)}</b></div><div><small>LAST</small><b>${Sim.fmtLap(c.last)}</b></div><div><small>THIS LAP</small><b>${curLap != null ? lapClock(curLap) : '-'}</b></div></div>
@@ -1806,7 +1817,7 @@ function racePanel(c, tm, v, t, g) {
     ${c.box ? `<div class="pitbox armed"><small>BOXING END OF LAP ${c.boxLap}</small><b>BOX BOX → ${TYRES[c.box].name.toUpperCase()}</b><button class="btn dark sm" data-cancel="${c.id}" data-seat="${c.seat}">CANCEL</button></div>`
       : `<button class="pitbox" data-box="${nxt}" data-car="${c.id}" data-seat="${c.seat}"><small>PIT THIS LAP FOR ${TYRES[nxt].name.toUpperCase()}S</small><b>BOX BOX</b></button>`}
     <div class="pace">${[['push', 'PUSH', '+0.0s'], ['normal', 'BALANCED', '+0.15s'], ['save', 'CONSERVE', '+0.35s']].map(([m, l, d]) => `<button class="${c.mode === m ? 'on' : ''} m-${m}" data-mode="${m}" data-car="${c.id}" data-seat="${c.seat}">${l}<small>${d}</small></button>`).join('')}</div>
-    ${needStop ? `<div class="rule ${v.laps - v.lap <= 3 ? 'urgent' : ''}">⚠ MANDATORY PIT STOP${(v.minStops || 1) > 1 ? `S: ${c.stops}/${v.minStops} DONE` : ' NOT DONE'}: box ${(v.minStops || 1) > 1 ? 'twice' : 'once'} and use a 2nd dry compound, or DISQUALIFIED${v.laps - v.lap <= 3 ? ` · ${Math.max(0, v.laps - v.lap)} LAPS LEFT` : ''}</div>` : '<div class="rule done">✓ MANDATORY PIT STOP DONE</div>'}
+    ${v.minStops === 0 ? '<div class="rule done">SPRINT: NO MANDATORY PIT STOP</div>' : needStop ? `<div class="rule ${v.laps - v.lap <= 3 ? 'urgent' : ''}">⚠ MANDATORY PIT STOP${(v.minStops || 1) > 1 ? `S: ${c.stops}/${v.minStops} DONE` : ' NOT DONE'}: box ${(v.minStops || 1) > 1 ? 'twice' : 'once'} and use a 2nd dry compound, or DISQUALIFIED${v.laps - v.lap <= 3 ? ` · ${Math.max(0, v.laps - v.lap)} LAPS LEFT` : ''}</div>` : '<div class="rule done">✓ MANDATORY PIT STOP DONE</div>'}
     <label class="eng"><input type="checkbox" data-auto="${c.id}" data-seat="${c.seat}" ${c.auto ? 'checked' : ''}> ENGINEER RUNS THIS CAR</label>
     <div class="radio">📻 ${esc(c.advice || '')}</div>${c.radioMsg ? `<div class="radio drv">🎙️ ${esc(c.code)}: ${esc(c.radioMsg)}</div>` : ''}`}
   </div>`;
@@ -1950,9 +1961,10 @@ function handlePress(b, e) {
     if (d.comp === 'new') {
       if (d.conf && App.confirmComp !== d.conf) { App.confirmComp = d.conf; App.built = null; render(); return; }   // penalties need a second tap
       App.confirmComp = null;
-      return act({ t: 'comp', op: 'new', di: +d.di, kind: d.ck, seat });
+      return act({ t: 'comp', op: 'new', di: +d.di, kind: d.ck, up: d.up === '1', seat });
     }
   }
+  if (d.compup != null) { App.compUp = d.compup === '1'; App.built = null; render(); return; }
   if (d.compauto != null && b.type === 'checkbox') return act({ t: 'comp', op: 'auto', on: b.checked, seat });
   if (d.press != null) return act({ t: 'press', i: +d.press, seat });
   if (d.dotd != null) return act({ t: 'dotd', id: +d.dotd, seat });

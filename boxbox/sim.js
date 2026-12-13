@@ -7,8 +7,8 @@ const SPEED_MULT = { 1: 1, 2: 1.6, 3: 2.3, 5: 7 };     // 3x runs a bit slower t
 const speedOf = (v) => SPEED_MULT[v] || v || 1;
 const PTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 const LENGTHS = { sprint: 12, short: 20, medium: 30, long: 44 };
-const REAL_LAPS = { 'Australian GP': 58, 'Chinese GP': 56, 'Japanese GP': 53, 'Miami GP': 57, 'Canadian GP': 70, 'Monaco GP': 78, 'Barcelona GP': 66,
-  'Austrian GP': 71, 'British GP': 52, 'Belgian GP': 44, 'Hungarian GP': 70, 'Dutch GP': 72, 'Italian GP': 53, 'Spanish GP': 57, 'Azerbaijan GP': 51,
+const REAL_LAPS = { 'Australian GP': 58, 'Chinese GP': 56, 'Japanese GP': 53, 'Miami GP': 57, 'Canadian GP': 70, 'Monaco GP': 78, 'Barcelona GP': 66, 'Emilia Romagna GP': 63, 'German GP': 67, 'Turkish GP': 58, 'Russian GP': 53, 'Eifel GP': 60, 'Madrid GP': 57,
+  'Austrian GP': 71, 'British GP': 52, 'Belgian GP': 44, 'Hungarian GP': 70, 'Dutch GP': 72, 'Italian GP': 53, 'Spanish GP': 66, 'Azerbaijan GP': 51,
   'Bahrain GP': 57, 'Singapore GP': 62, 'United States GP': 56, 'Mexico City GP': 71, 'São Paulo GP': 71, 'Las Vegas GP': 50, 'Qatar GP': 57, 'Abu Dhabi GP': 58 };
 const DISTANCES = [25, 45, 70, 100];
 const raceLaps = (track, dist) => Math.max(5, Math.round((REAL_LAPS[track.gp] || 57) * (dist || 45) / 100));
@@ -69,9 +69,9 @@ const UPGRADES = {
 const SPRINT_GPS = ['Chinese GP', 'Miami GP', 'Canadian GP', 'British GP', 'Dutch GP', 'Singapore GP'];
 const TWO_STOP_GPS = ['Monaco GP', 'Qatar GP'];
 const SPRINT_PTS = [8, 7, 6, 5, 4, 3, 2, 1];
-const TEAM_HOME = { MCL: ['British GP'], WIL: ['British GP'], AMR: ['British GP'], MER: ['British GP'], RBR: ['Austrian GP'], RB: ['Italian GP'], FER: ['Italian GP'], HAA: ['United States GP'], CAD: ['Miami GP', 'Las Vegas GP'], ALP: ['Monaco GP'], AUD: ['Hungarian GP'] };
-const DRIVER_HOME = { NOR: 'British GP', RUS: 'British GP', HAM: 'British GP', BEA: 'British GP', LIN: 'British GP', VER: 'Dutch GP', LEC: 'Monaco GP', SAI: 'Spanish GP', ALO: 'Barcelona GP', PIA: 'Australian GP',
-  ANT: 'Italian GP', STR: 'Canadian GP', BOR: 'São Paulo GP', PER: 'Mexico City GP', COL: 'São Paulo GP', LAW: 'Australian GP', ALB: 'Bahrain GP', OCO: 'Monaco GP', GAS: 'Monaco GP', HAD: 'Monaco GP', HUL: 'Austrian GP', BOT: 'Australian GP' };
+const TEAM_HOME = { MCL: ['British GP'], WIL: ['British GP'], AMR: ['British GP'], MER: ['British GP', 'German GP'], RBR: ['Austrian GP'], RB: ['Italian GP', 'Emilia Romagna GP'], FER: ['Italian GP', 'Emilia Romagna GP'], HAA: ['United States GP'], CAD: ['Miami GP', 'Las Vegas GP'], ALP: ['Monaco GP'], AUD: ['German GP', 'Eifel GP'] };
+const DRIVER_HOME = { NOR: 'British GP', RUS: 'British GP', HAM: 'British GP', BEA: 'British GP', LIN: 'British GP', VER: 'Dutch GP', LEC: 'Monaco GP', SAI: 'Spanish GP', ALO: 'Spanish GP', PIA: 'Australian GP',
+  ANT: 'Italian GP', STR: 'Canadian GP', BOR: 'São Paulo GP', PER: 'Mexico City GP', COL: 'São Paulo GP', LAW: 'Australian GP', ALB: 'Bahrain GP', OCO: 'Monaco GP', GAS: 'Monaco GP', HAD: 'Monaco GP', HUL: 'German GP', BOT: 'Australian GP' };
 const isHome = (team, d, gp) => (TEAM_HOME[team.short] || []).includes(gp) || DRIVER_HOME[d.code] === gp;
 const RIVALS = [['VER', 'NOR'], ['VER', 'HAM'], ['VER', 'RUS'], ['NOR', 'PIA'], ['LEC', 'SAI'], ['ALO', 'HAM'], ['GAS', 'OCO'], ['RUS', 'ANT']];
 const isRival = (a, b) => RIVALS.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
@@ -114,110 +114,133 @@ function applyRuleChanges(G) {
 const capCar = (G) => rule(G, 'capCar', CAP_CAR), capDrv = (G) => rule(G, 'capDrv', CAP_DRV);
 
 /* ---------------- power unit components ---------------- */
-// each car gets a few engines and gearboxes per season; worn ones are slower and fail more, extra ones cost grid places
+// five parts per car: each lasts about 7-8 race weekends at standard; worn parts are slower and can fail.
+// Beyond the season's allocation a new part costs grid places: 5 for one, 10 for two, three or more in one weekend = pit lane start.
+const PARTS = {
+  ice: { name: 'ICE', full: 'Internal combustion engine', wear: 1.0, loss: 0.12, hz: 0.35, up: { power: 2.0, cost: 3.0 } },
+  tc: { name: 'TC', full: 'Turbocharger', wear: 1.0, loss: 0.06, hz: 0.25, up: { power: 1.0, cost: 1.5 } },
+  mguk: { name: 'MGU-K', full: 'Motor generator unit (kinetic)', wear: 0.97, loss: 0.06, hz: 0.2, up: { power: 1.0, cost: 1.5 } },
+  es: { name: 'ES', full: 'Energy store', wear: 0.95, loss: 0.05, hz: 0.2, up: { power: 0.8, cost: 1.2 } },
+  gb: { name: 'GB', full: 'Gearbox', wear: 0.95, loss: 0.04, hz: 0.2, up: { power: 0.5, cost: 1.0 } },
+};
+const PART_KEYS = Object.keys(PARTS);
+const PART_LIFE = 7.5;                                              // race weekends a part lasts at standard
 const COMP_MODES = { save: { name: 'Save', pace: 0.08, wear: 0.8 }, std: { name: 'Standard', pace: 0, wear: 1 }, push: { name: 'Push', pace: -0.08, wear: 1.2 } };
-const compAlloc = (G) => Math.max(2, Math.round(((G.calendar && G.calendar.length) || G.settings.races || 6) * 4 / 24) + rule(G, 'compDelta', 0));
-// % wear per race weekend at standard: the allocation covers the season (sprints included) with a little margin
-const compPerRace = (G) => { const cal = G.calendar || [], n = Math.max(1, cal.length || 6), sp = cal.filter((i) => TRACKS[i] && SPRINT_GPS.includes(TRACKS[i].gp)).length;
-  return Math.min(28, (100 * compAlloc(G)) / (n + 0.3 * sp) * 0.85); };
+const seasonWeekends = (G) => { const cal = G.calendar || [], n = Math.max(1, cal.length || 6), sp = cal.filter((i) => TRACKS[i] && SPRINT_GPS.includes(TRACKS[i].gp)).length; return n + sp / 3; };
+const compAlloc = (G) => Math.max(2, Math.ceil(seasonWeekends(G) / PART_LIFE) + rule(G, 'compDelta', 0));
+const compPerRace = () => 100 / PART_LIFE;                         // % per race weekend at standard (13.3%)
+const newSeat = () => ({ parts: Object.fromEntries(PART_KEYS.map((k) => [k, [{ w: 0 }]])), fit: Object.fromEntries(PART_KEYS.map((k) => [k, 0])), mode: 'std', over: 0, pen: 0, pitlane: false, notes: [] });
 function initComps(G) {
   for (const t of G.teams) {
-    t.comp = [0, 1].map(() => ({ eng: [{ w: 0 }], gb: [{ w: 0 }], e: 0, g: 0, mode: 'std', pen: 0, pitlane: false, notes: [] }));
+    t.comp = [newSeat(), newSeat()];
     if (t.compAuto == null) t.compAuto = !t.owner;
   }
 }
-const seatComp = (G, car) => { const t = getTeam(G, car); return t.comp && t.comp[car.di]; };
+const okComps = (t) => !!(t && t.comp && t.comp[0] && t.comp[0].parts);
+const seatComp = (G, car) => { const t = getTeam(G, car); return okComps(t) ? t.comp[car.di] : null; };
+const fitted = (c, k) => c.parts[k][c.fit[k]];
 function compLoss(G, car) {
   const c = seatComp(G, car);
   if (!c) return 0;
-  const e = c.eng[c.e].w, g = c.gb[c.g].w;
-  return Math.max(0, e - 60) / 40 * 0.25 + Math.max(0, g - 70) / 30 * 0.1 + COMP_MODES[c.mode || 'std'].pace;
+  return PART_KEYS.reduce((a, k) => a + PARTS[k].loss * Math.max(0, fitted(c, k).w - 65) / 35, 0) + COMP_MODES[c.mode || 'std'].pace;
+}
+// upgraded-spec parts add power while they're fitted
+function compPower(G, car) {
+  const c = seatComp(G, car);
+  return c ? PART_KEYS.reduce((a, k) => a + (fitted(c, k).up ? PARTS[k].up.power : 0), 0) : 0;
 }
 function wearComps(G, car, frac) {                                 // frac: share of a race weekend's wear
   const c = seatComp(G, car);
   if (!c) return;
   const w = compPerRace(G) * COMP_MODES[c.mode || 'std'].wear * frac;
-  c.eng[c.e].w = +Math.min(130, c.eng[c.e].w + w).toFixed(2);
-  c.gb[c.g].w = +Math.min(130, c.gb[c.g].w + w * 0.9).toFixed(2);
+  for (const k of PART_KEYS) { const x = fitted(c, k); x.w = +Math.min(140, x.w + w * PARTS[k].wear).toFixed(2); }
 }
+const partHz = (k, w) => PARTS[k].hz * (Math.max(0, w - 100) / 10) ** 2;   // safe for ~7.5 race weekends, risky after
 function compHazard(G, car) {                                      // chance of a failure over a full race at the current wear
   const c = seatComp(G, car);
   if (!c) return 0;
-  const e = c.eng[c.e].w, g = c.gb[c.g].w;
-  return ((Math.max(0, e - 80) / 20) ** 2 * 0.4 + (Math.max(0, g - 85) / 15) ** 2 * 0.25) * (c.mode === 'push' ? 1.15 : 1);
+  return PART_KEYS.reduce((a, k) => a + partHz(k, fitted(c, k).w), 0) * (c.mode === 'push' ? 1.15 : 1);
 }
-// fit a used component, or a new one (free while within the allocation, a grid penalty beyond it)
 function fitComp(G, ti, di, kind, idx) {
-  const t = G.teams[ti], c = t.comp && t.comp[di];
-  if (!c || (kind !== 'eng' && kind !== 'gb')) return false;
-  const arr = c[kind], k = kind === 'eng' ? 'e' : 'g';
-  if (!arr[idx] || arr[idx].dead) return false;
-  c[k] = idx;
+  const t = G.teams[ti], c = okComps(t) && t.comp[di];
+  if (!c || !PARTS[kind]) return false;
+  const x = c.parts[kind][idx];
+  if (!x || x.dead) return false;
+  c.fit[kind] = idx;
   return true;
 }
-function newComp(G, ti, di, kind) {
-  const t = G.teams[ti], c = t.comp && t.comp[di], d = t.drivers[di];
-  if (!c || !['eng', 'gb', 'pkg'].includes(kind)) return false;
-  const alloc = compAlloc(G), over = (k) => c[k].length >= alloc;
-  if (kind === 'pkg') {
-    const oe = over('eng'), og = over('gb');
-    c.eng.push({ w: 0 }); c.e = c.eng.length - 1; c.gb.push({ w: 0 }); c.g = c.gb.length - 1;
-    if (oe && og) { c.pitlane = true; c.notes.push('new power unit package'); }
-    else if (oe || og) { c.pen += 5; c.notes.push(`new ${oe ? 'engine' : 'gearbox'}`); }
-    if (oe || og) feed(G, `${d.name} (${t.short}) takes a ${oe && og ? 'whole new power unit package: PIT LANE START' : `new ${oe ? 'engine' : 'gearbox'}: 5-PLACE GRID PENALTY`}.`, 'dnf');
-    return { pen: oe && og ? 'pitlane' : oe || og ? 5 : 0 };
+function setPen(c) { c.pitlane = c.over >= 3; c.pen = c.pitlane ? 0 : c.over * 5; }
+// a new part, optionally built to the upgraded spec (+power, costs money and car budget); 'pu' = all five
+function newComp(G, ti, di, kind, up) {
+  const t = G.teams[ti], c = okComps(t) && t.comp[di], d = t.drivers[di];
+  if (!c) return false;
+  const kinds = kind === 'pu' || kind === 'pkg' ? PART_KEYS : PARTS[kind] ? [kind] : null;
+  if (!kinds) return false;
+  const cost = up ? +kinds.reduce((a, k) => a + PARTS[k].up.cost, 0).toFixed(1) : 0;
+  if (up && (t.money < cost || (t.capCar || 0) + cost > capCar(G))) return false;
+  if (up) { t.money = +(t.money - cost).toFixed(1); t.capCar = +((t.capCar || 0) + cost).toFixed(1); t.spentRound = +((t.spentRound || 0) + cost).toFixed(1); }
+  const alloc = compAlloc(G);
+  let over = 0;
+  for (const k of kinds) {
+    if (c.parts[k].length >= alloc) { over++; c.notes.push(`new ${PARTS[k].name}`); }
+    c.parts[k].push(up ? { w: 0, up: true } : { w: 0 });
+    c.fit[k] = c.parts[k].length - 1;
   }
-  const o = over(kind);
-  c[kind].push({ w: 0 }); c[kind === 'eng' ? 'e' : 'g'] = c[kind].length - 1;
-  if (o) { c.pen += 5; c.notes.push(`new ${kind === 'eng' ? 'engine' : 'gearbox'}`); feed(G, `${d.name} (${t.short}) takes a new ${kind === 'eng' ? 'engine' : 'gearbox'}: 5-PLACE GRID PENALTY.`, 'dnf'); }
-  return { pen: o ? 5 : 0 };
+  if (over) {
+    const before = c.over; c.over += over; setPen(c);
+    feed(G, `${d.name} (${t.short}) takes ${over === 1 ? `a new ${PARTS[kinds.find((k) => c.notes.includes(`new ${PARTS[k].name}`)) || kinds[0]].name}` : `${over} new power unit parts`} beyond the allocation: ${c.pitlane ? 'PIT LANE START' : `${c.pen}-PLACE GRID PENALTY`}${before ? ' in total' : ''}.`, 'dnf');
+  }
+  return { over, pen: c.pitlane ? 'pitlane' : c.pen, cost };
 }
 function setCompMode(G, ti, di, mode) {
-  const c = G.teams[ti].comp && G.teams[ti].comp[di];
+  const t = G.teams[ti], c = okComps(t) && t.comp[di];
   if (!c || !COMP_MODES[mode]) return false;
   c.mode = mode; return true;
 }
-// what's left: life in the fitted and spare parts plus unused allocation, against the races still to come
+// life left in a part type (spares plus unused allocation) against the race weekends still to come
 function compBudget(G, t, di, kind) {
-  const c = t.comp[di], alloc = compAlloc(G), arr = c[kind];
+  const c = t.comp[di], alloc = compAlloc(G), arr = c.parts[kind];
   const life = arr.filter((x) => !x.dead).reduce((a, x) => a + Math.max(0, 100 - x.w), 0) + Math.max(0, alloc - arr.length) * 100;
-  const rem = Math.max(1, G.calendar.length - G.round);
-  return { life, need: rem * compPerRace(G) * (kind === 'gb' ? 0.9 : 1), rem };
+  const rem = Math.max(1, (G.calendar.length - G.round) * (seasonWeekends(G) / Math.max(1, G.calendar.length)));
+  return { life, need: rem * compPerRace(G) * PARTS[kind].wear, rem };
 }
-// the engineers' call: used by AI teams (and players who hand it over); also replaces broken parts for everyone
+// the engineers' call: AI teams (and players who hand it over). Broken parts get replaced for everyone.
 function manageComps(G, t, force) {
-  const alloc = compAlloc(G);
+  if (!okComps(t)) return;
+  const alloc = compAlloc(G), rem = G.calendar.length - G.round;
+  const canUp = (ks) => { const cost = ks.reduce((a, k) => a + PARTS[k].up.cost, 0); return t.money >= cost + 20 && (t.capCar || 0) + cost <= capCar(G); };
+  const fresh = (di, k, wantUp) => newComp(G, t.i, di, k, wantUp && canUp([k])) || newComp(G, t.i, di, k, false);   // upgraded if affordable, else standard
   t.comp.forEach((c, di) => {
     const auto = force || t.compAuto || !t.owner;
-    for (const kind of ['eng', 'gb']) {
-      const k = kind === 'eng' ? 'e' : 'g', arr = c[kind];
-      if (arr[c[k]].dead) {                                         // broken: something has to go in
-        const spare = arr.map((x, i) => ({ x, i })).filter((o) => !o.x.dead).sort((a, b) => a.x.w - b.x.w)[0];
-        if (spare && (spare.x.w < 85 || arr.length >= alloc)) c[k] = spare.i; else newComp(G, t.i, di, kind);
-      }
+    for (const k of PART_KEYS) if (fitted(c, k).dead) {              // broken: something has to go in
+      const spare = c.parts[k].map((x, i) => ({ x, i })).filter((o) => !o.x.dead).sort((a, b) => a.x.w - b.x.w)[0];
+      if (spare && spare.x.w < 88) c.fit[k] = spare.i; else fresh(di, k, auto);
     }
     if (!auto) return;
-    const b = compBudget(G, t, di, 'eng');
-    c.mode = b.life < b.need * 0.95 ? 'save' : b.life > b.need * 1.3 ? 'push' : 'std';
-    const want = (kind) => {
-      const k = kind === 'eng' ? 'e' : 'g', arr = c[kind], cur = arr[c[k]];
-      const lim = kind === 'eng' ? 76 : 82;
-      if (cur.w <= lim) return null;
-      if (arr.length < alloc) return 'new';
-      const spare = arr.map((x, i) => ({ x, i })).filter((o) => !o.x.dead && o.i !== c[k] && o.x.w < cur.w - 8).sort((a, b2) => a.x.w - b2.x.w)[0];
-      if (spare) { c[k] = spare.i; return null; }
-      const rem = G.calendar.length - G.round;
-      return cur.w > (kind === 'eng' ? 88 : 93) && rem >= 2 ? 'pen' : null;
-    };
-    const we = want('eng'), wg = want('gb');
-    if (we === 'new') newComp(G, t.i, di, 'eng');
-    if (wg === 'new') newComp(G, t.i, di, 'gb');
-    if (we === 'pen' && wg === 'pen') newComp(G, t.i, di, 'pkg');
-    else if (we === 'pen') newComp(G, t.i, di, 'eng');
-    else if (wg === 'pen') newComp(G, t.i, di, 'gb');
+    const b = compBudget(G, t, di, 'ice');
+    c.mode = b.life < b.need * 0.92 ? 'save' : b.life > b.need * 1.05 ? 'push' : 'std';
+    const pens = [], next = compPerRace(G) * COMP_MODES[c.mode].wear * (SPRINT_GPS.includes(TRACKS[G.calendar[G.round]].gp) ? 1.33 : 1);
+    const end = (k, x) => x.w + next * PARTS[k].wear;               // wear after the coming weekend
+    for (const k of PART_KEYS) {
+      const cur = fitted(c, k);
+      if (end(k, cur) <= 101) continue;
+      if (c.parts[k].length < alloc) { fresh(di, k, Math.random() < 0.5); continue; }
+      const spare = c.parts[k].map((x, i) => ({ x, i })).filter((o) => !o.x.dead && o.i !== c.fit[k] && end(k, o.x) <= 101).sort((a, b2) => a.x.w - b2.x.w)[0];
+      if (spare) { c.fit[k] = spare.i; continue; }
+      if (end(k, cur) > 106 && rem >= 2) pens.push(k);               // running it would risk a DNF: take the penalty
+    }
+    if (pens.length) {
+      // if we're taking a penalty anyway, change the other tired parts too (unless that tips us into a pit lane start)
+      const tired = PART_KEYS.filter((k) => !pens.includes(k) && c.parts[k].length >= alloc && fitted(c, k).w > 75);
+      const take = pens.length >= 3 ? [...pens, ...tired] : [...pens, ...tired].slice(0, 2);
+      for (const k of take) fresh(di, k, true);
+    } else if (!t.owner && !c.over && rem >= 2 && TRACKS[G.calendar[G.round]].ot <= 0.45
+      && c.parts.ice.length >= alloc - 1 && fitted(c, 'ice').w > 10 && !fitted(c, 'ice').up && canUp(['ice', 'tc']) && Math.random() < 0.3) {
+      fresh(di, 'ice', true); fresh(di, 'tc', true);                 // strategic: fresh upgraded ICE + turbo at an easy track to overtake, 10 places
+    }
   });
 }
-// grid penalties for the grand prix: new parts beyond the allocation
+// grid penalties for the grand prix
 function applyGridPenalties(G) {
   const R = G.race;
   const ord = R.cars.slice().sort((a, b) => a.grid - b.grid);
@@ -228,10 +251,10 @@ function applyGridPenalties(G) {
     key.set(c.id, c.pitlane ? 1000 + c.grid : c.grid + c.gridPen + (c.gridPen ? 0.5 : 0));
     if (sc && (sc.pen || sc.pitlane)) {
       const d = getDriver(G, c), t = getTeam(G, c);
-      feed(G, `GRID PENALTY: ${d.name} (${t.short}) ${sc.pitlane ? 'starts from the PIT LANE' : `drops ${sc.pen} places`} for ${sc.notes.join(' and ') || 'new parts'}.`, 'dnf');
+      feed(G, `GRID PENALTY: ${d.name} (${t.short}) ${sc.pitlane ? 'starts from the PIT LANE' : `drops ${sc.pen} places`} for ${sc.notes.join(', ') || 'new parts'}.`, 'dnf');
       R.events.push({ k: 'gridpen', who: d.name, team: t.name, pen: sc.pitlane ? 'pit lane' : sc.pen });
       (t.stats = t.stats || {}).gridPens = (t.stats.gridPens || 0) + 1;
-      sc.pen = 0; sc.pitlane = false; sc.notes = [];
+      sc.over = 0; sc.pen = 0; sc.pitlane = false; sc.notes = [];
     }
   }
   ord.sort((a, b) => key.get(a.id) - key.get(b.id)).forEach((c, i) => { c.grid = i + 1; });
@@ -335,8 +358,9 @@ function newGame(code) {
 
 function startSeason(G, carry) {
   // a spread of real rounds, in calendar order (the full season when races = 23)
-  const n = Math.min(G.settings.races, TRACKS.length);
-  G.calendar = shuffle(TRACKS.map((_, i) => i)).slice(0, n).sort((a, b) => a - b);
+  const n = Math.min(G.settings.races, TRACKS.filter((t) => !t.retired).length);
+  const pool = TRACKS.map((t, i) => (t.retired ? -1 : i)).filter((i) => i >= 0);
+  G.calendar = shuffle(pool).slice(0, n).sort((a, b) => (TRACKS[a].ord || a) - (TRACKS[b].ord || b));
   G.round = 0;
   if (carry) { G.season = (G.season || 1) + 1; contractsSeasonEnd(G); ageAndRetire(G); } else { G.season = 1; G.seasonPrize = null; G.news = []; G.hall = G.hall || []; }
   G.awards = null; G.dotd = null; G.press = null; G.deals = []; G.retired = carry ? G.retired || [] : [];
@@ -359,7 +383,7 @@ function startSeason(G, carry) {
   }
   if (carry) applyRuleChanges(G); else { G.rules = {}; G.ruleChanges = []; }
   initComps(G);
-  for (const t of G.teams) { t.stats = {}; t.drivers.forEach((d) => { d.dotdS = 0; }); }
+  for (const t of G.teams) { t.stats = {}; t.drivers.forEach((d) => { d.dotdS = 0; d.ovr0 = ovrOf(d); d.gainS = 0; d.lossS = 0; d.rform = 0; d.rateLog = []; }); }
   // catch-up budgets: the slower the car, the bigger the starting budget (and the bigger the payment after every race)
   for (const t of G.teams) {
     const r = perfRank(G, t.i);
@@ -394,7 +418,7 @@ function newRace(G, kindIn) {
     track, ti: G.calendar[G.round], laps, W, t: 0, speed: 1, wearScale: Math.min(1, 45 / (G.settings.dist || 45)),   // longer races, gentler wear per lap: about the same number of stops at any distance
     paused: false, countdown: 4, sc: null, finishT: Infinity,
     fastest: { t: Infinity, car: null, lap: 0 }, finishOrder: [], over: false, leaderLap: 0, cars: [], overAt: null, Q: null,
-    kind, minStops: kind === 'gp' && TWO_STOP_GPS.includes(track.gp) ? 2 : 1, qseg: kind === 'sprint' ? [{ n: 'SQ', len: 900, keep: 0 }] : QSEG, vsc: null, events: [],
+    kind, minStops: kind === 'sprint' ? 0 : TWO_STOP_GPS.includes(track.gp) ? 2 : 1, qseg: kind === 'sprint' ? [{ n: 'SQ', len: 900, keep: 0 }] : QSEG, vsc: null, events: [],
   };
   G.race = R;
   G.phase = 'quali';
@@ -415,7 +439,7 @@ function newRace(G, kindIn) {
     });
   }
   for (const c of R.cars) c.minStops = R.minStops;
-  if (!G.teams[0].comp) initComps(G);
+  if (!okComps(G.teams[0])) initComps(G);
   if (kind === 'sprint' || G.sprintRound !== G.round) for (const t of G.teams) manageComps(G, t);
   for (const c of R.cars) wearComps(G, c, 0.12);
   R.fx = [];
@@ -617,7 +641,7 @@ const getTeam = (G, car) => G.teams[car.ti];
 const getDriver = (G, car) => G.teams[car.ti].drivers[car.di];
 function carPerf(G, car) {
   const t = getTeam(G, car), pw = G.race.track.pw;
-  return (95 - ((1 - pw) * t.aero + pw * t.power)) * 0.11;
+  return (95 - ((1 - pw) * t.aero + pw * (t.power + compPower(G, car)))) * 0.11;
 }
 const driverPace = (G, car) => (96 - getDriver(G, car).pace) * 0.045;
 function wearRate(G, car, c, mode) {
@@ -686,12 +710,12 @@ function aheadOf(R, car, L, before) {
 
 // F1 rule: in a dry race every car must stop at least once and use two different dry compounds
 // (lifted if the car ran inters or wets). Break it and you're disqualified.
-const needsStop = (car) => !car.wetUsed && (car.stops < (car.minStops || 1) || new Set(car.used.filter((c) => TYRES[c].slick)).size < 2);
+const needsStop = (car) => car.minStops !== 0 && !car.wetUsed && (car.stops < (car.minStops ?? 1) || new Set(car.used.filter((c) => TYRES[c].slick)).size < 2);
 function dryChoice(G, car, left) {
   // the fewest further stops first (a stint runs to ~62% wear), then the fastest compound that gets there
-  const stopsLeft = Math.max(0, (car.minStops || 1) - car.stops - 1);
+  const stopsLeft = Math.max(0, (car.minStops ?? 1) - car.stops - 1);
   const all = ['S', 'M', 'H'].map((c) => { const life = 0.6 / wearRate(G, car, c, 'normal'); return { c, life, stints: Math.max(1 + stopsLeft, Math.ceil(left / life)) }; });
-  const wetUsed = car.wetUsed, needNew = !wetUsed && new Set(car.used.filter((c) => TYRES[c].slick)).size < 2;
+  const wetUsed = car.wetUsed, needNew = car.minStops !== 0 && !wetUsed && new Set(car.used.filter((c) => TYRES[c].slick)).size < 2;
   let pool = all;
   if (needNew) { const p2 = all.filter((o) => !car.used.includes(o.c)); if (p2.length) pool = p2; }
   const fewest = Math.min(...pool.map((o) => o.stints));
@@ -719,7 +743,7 @@ function engineerCall(G, car, L) {
   if (mine === 'D') {
     if ((car.wear > car.thr && left > 2 && endWear > 0.74) || (sc && car.wear > 0.3 && left > 4) || (endWear > 0.78 && car.wear > 0.45 && left > 3))
       return { box: dryChoice(G, car, left), why: sc ? 'sc' : 'tyres' };
-    if (needsStop(car) && left > 1 && left <= 4 + Math.max(0, (car.minStops || 1) - car.stops - 1) * Math.max(4, Math.round(R.laps / 3))) return { box: dryChoice(G, car, left), why: 'rule' };
+    if (needsStop(car) && left > 1 && left <= 4 + Math.max(0, (car.minStops ?? 1) - car.stops - 1) * Math.max(4, Math.round(R.laps / 3))) return { box: dryChoice(G, car, left), why: 'rule' };
   } else if (car.wear > 0.8 && left > 3) return { box: car.tyre, why: 'tyres' };
   return null;
 }
@@ -905,12 +929,14 @@ function computeLap(G, car, L) {
   wearComps(G, car, (R.kind === 'sprint' ? 0.3 : 0.88) / R.laps);
   const compP = !sc && !car.dnf ? compHazard(G, car) / R.laps * (1 - 0.08 * ((team.staff || {}).reliability || 0)) : 0;
   if (Math.random() < compP && isFinite(arr)) {                      // a worn engine or gearbox lets go
-    const sc2 = seatComp(G, car), e = sc2.eng[sc2.e].w, g = sc2.gb[sc2.g].w;
-    const pe = (Math.max(0, e - 80) / 20) ** 2 * 0.4, pg = (Math.max(0, g - 85) / 15) ** 2 * 0.25, engine = Math.random() < pe / Math.max(1e-9, pe + pg);
-    (engine ? sc2.eng[sc2.e] : sc2.gb[sc2.g]).dead = true;
-    const f = rnd(0.1, 0.9);
-    car.dnf = { t: start + raw * f, f, cause: engine ? 'engine failure' : 'gearbox failure', comp: true };
-    R.events.push({ k: 'failure', who: d.name, team: team.name, part: engine ? 'engine' : 'gearbox', wear: Math.round(engine ? e : g) });
+    const sc2 = seatComp(G, car), hz = PART_KEYS.map((k) => partHz(k, fitted(sc2, k).w)), tot = hz.reduce((a, b) => a + b, 0) || 1;
+    let r2 = Math.random() * tot, pk = PART_KEYS[0];
+    for (let i = 0; i < PART_KEYS.length; i++) { r2 -= hz[i]; if (r2 <= 0) { pk = PART_KEYS[i]; break; } }
+    const part = fitted(sc2, pk), wearPct = Math.round(part.w);
+    part.dead = true;
+    const f = rnd(0.1, 0.9), CAUSE = { ice: 'engine failure', tc: 'turbo failure', mguk: 'MGU-K failure', es: 'energy store failure', gb: 'gearbox failure' };
+    car.dnf = { t: start + raw * f, f, cause: CAUSE[pk], comp: true };
+    R.events.push({ k: 'failure', who: d.name, team: team.name, part: PARTS[pk].name, wear: wearPct });
     (R.fx || (R.fx = [])).push({ k: 'fail', id: car.id, t: car.dnf.t });
     arr = Infinity;
   }
@@ -1152,7 +1178,7 @@ function makeNews(G, R, rows) {
   if (ev.some((e) => e.k === 'sc' || e.k === 'vsc')) add('RACE', 'Safety car shakes things up', 'Cheap pit stops under caution reshuffled the order.');
   const mistakes = ev.filter((e) => e.k === 'mistake' && e.kind === 'spin');
   if (mistakes.length) add('HIGHLIGHT', `Spin for ${mistakes[0].who}`, `${mistakes[0].who} looped it on lap ${mistakes[0].lap} and lost ${mistakes[0].lost.toFixed(1)} s.`);
-  for (const e of ev.filter((e) => e.k === 'failure').slice(0, 2)) add('DNF', `${e.part === 'engine' ? 'Engine' : 'Gearbox'} failure for ${e.who}`, `${e.team}'s ${e.part} gave up at ${e.wear}% worn. Somebody should have swapped it.`);
+  for (const e of ev.filter((e) => e.k === 'failure').slice(0, 2)) add('DNF', `${e.part} failure for ${e.who}`, `${e.team}'s ${e.part} gave up at ${e.wear}% worn. Somebody should have swapped it.`);
   for (const e of ev.filter((e) => e.k === 'gridpen').slice(0, 2)) add('PENALTY', `${e.who}: ${e.pen === 'pit lane' ? 'pit lane start' : `${e.pen}-place grid penalty`}`, `${e.team} went over the engine allocation.`);
   const pe = ev.filter((e) => e.k === 'piterr').sort((a, b) => b.lost - a.lost)[0];
   if (pe) add('HIGHLIGHT', `Pit stop nightmare for ${pe.who}`, { wheel: 'A stuck wheel nut', jack: 'A slipping front jack', release: 'An unsafe release and a 5-second penalty', tyres: "Tyres that weren't ready" }[pe.kind] + ` cost ${pe.team} ${pe.lost.toFixed(1)} s.`);
@@ -1265,7 +1291,8 @@ function raceView(G) {
 function compView(G, c) {
   const sc = seatComp(G, c);
   if (!sc) return null;
-  return { e: Math.round(sc.eng[sc.e].w), g: Math.round(sc.gb[sc.g].w), mode: sc.mode, risk: +compHazard(G, c).toFixed(2) };
+  const w = Object.fromEntries(PART_KEYS.map((k) => [k, Math.round(fitted(sc, k).w)]));
+  return { w, max: Math.max(...Object.values(w)), mode: sc.mode, risk: +compHazard(G, c).toFixed(2), up: PART_KEYS.filter((k) => fitted(sc, k).up).length, power: +compPower(G, c).toFixed(1) };
 }
 function adviceFor(G, c) {
   const R = G.race;
@@ -1348,6 +1375,7 @@ function finishRace(G) {
   G.history.push({ ti: R.ti, round: G.round, winner: rows[0].code, wteam: rows[0].team, events: R.events.filter((e) => ['piterr', 'gridpen', 'failure', 'contact', 'doublednf', 'mistake', 'puncture'].includes(e.k)).length,
     rows: rows.map((r) => ({ id: r.id, ti: r.ti, di: r.di, code: r.code, pos: r.pos, pts: r.pts + (sp[r.code] || 0), st: r.dsq ? 2 : r.dnf ? 1 : 0, g: r.grid, q: r.qpos, s: r.stops, pa: r.passes, inc: r.inc, pit: r.pits, pen: r.pen, fl: r.fl ? 1 : 0, comp: r.comp ? 1 : 0 })) });
   for (const r of rows) { const d = G.teams[r.ti].drivers[r.di]; if (d) { d.starts = (d.starts || 0) + 1; d.careerPts = (d.careerPts || 0) + r.pts; if (r.pos === 1 && !r.dnf) d.careerWins = (d.careerWins || 0) + 1; if (r.pos <= 3 && !r.dnf) d.careerPod = (d.careerPod || 0) + 1; } }
+  rateDrivers(G, rows);
   makePress(G, R, rows);
   makeDotd(G, rows);
   G.phase = 'results';
@@ -1401,7 +1429,7 @@ function aiSpend(G, t) {
   for (let n = 0; n < 2; n++) {
     if (Math.random() < 0.25) return;
     if (G.calendar.length && G.round >= G.calendar.length * 0.6 && Math.random() < 0.35 && investNext(G, t.i)) continue;
-    const opts = Object.keys(UPGRADES).filter((k) => (UPGRADES[k].max == null || t.lv[k] < UPGRADES[k].max) && t.money >= upgradeCost(k, t.lv[k], t));
+    const opts = Object.keys(UPGRADES).filter((k) => (UPGRADES[k].max == null || t.lv[k] < UPGRADES[k].max) && t.money >= upgradeCost(k, t.lv[k], t) && (t.capCar || 0) + upgradeCost(k, t.lv[k], t) <= capCar(G) - 8);   // keeps ~$8M of the cap for upgraded engine parts
     if (!opts.length) return;
     const main = opts.filter((k) => UPGRADES[k].fx.aero || UPGRADES[k].fx.power);
     buy(G, t.i, main.length && Math.random() < 0.75 ? pick(main) : pick(opts));
@@ -1604,6 +1632,37 @@ function makeAwards(G, teams, drivers) {
     awards: A.filter((a) => !['wdc', 'wcc'].includes(a.k)).map((a) => ({ title: a.title, who: a.who, owner: a.owner })),
     players: G.players.map((p) => { const t = G.teams.find((x) => x.owners && x.owners.includes(p.id)); return { name: p.name, team: t ? t.name : '-', pos: t ? teams.indexOf(t) + 1 : null, pts: t ? t.points : 0 }; }) });
   G.hall = G.hall.slice(0, 40);
+}
+
+/* ---------------- driver ratings move with results (like F1 25) ---------------- */
+// beat what the car should do, beat your teammate, qualify well: form builds up and nudges a skill up; the opposite drags one down
+function rateDrivers(G, rows) {
+  const carRank = G.teams.slice().sort((a, b) => (b.aero + b.power) - (a.aero + a.power)).map((t) => t.i);
+  const out = [];
+  for (const r of rows) {
+    const t = G.teams[r.ti], d = t.drivers[r.di];
+    if (!d) continue;
+    const exp = carRank.indexOf(r.ti) * 2 + 1.5, mate = rows.find((x) => x.ti === r.ti && x.di !== r.di);
+    const fault = r.dnf && /crash|spin|collision/.test(r.cause || '');
+    if (r.dnf && !fault) continue;                                  // a broken car says nothing about the driver
+    const race = fault ? -3 : clamp(exp - r.pos, -6, 6) * 0.5, quali = clamp(exp - (r.qpos || r.grid), -6, 6) * 0.25;
+    const vsMate = mate && !mate.dnf ? (r.pos < mate.pos ? 0.8 : -0.8) : 0;
+    d.rform = +((d.rform || 0) * 0.8 + race + quali + vsMate).toFixed(2);
+    const before = ovrOf(d);
+    if (d.rform >= 5 && (d.gainS || 0) < 3) {
+      const k = quali > race && quali > 0.5 ? 'quali' : pick(['pace', 'craft', 'cons', 'tyre']);
+      d[k] = Math.min(98, d[k] + 1); d.gainS = (d.gainS || 0) + 1; d.rform -= 5;
+      (d.rateLog = d.rateLog || []).push({ r: G.round + 1, k, v: 1 });
+    } else if (d.rform <= -5 && (d.lossS || 0) < 3) {
+      const k = pick(['cons', 'pace', 'craft']);
+      d[k] = Math.max(60, d[k] - 1); d.lossS = (d.lossS || 0) + 1; d.rform += 5;
+      (d.rateLog = d.rateLog || []).push({ r: G.round + 1, k, v: -1 });
+    }
+    const after = ovrOf(d);
+    if (after !== before) out.push({ d, t, before, after });
+  }
+  for (const x of out) G.news = [{ r: G.round + 1, gp: TRACKS[G.calendar[G.round]].gp, tag: 'RATING', title: `${x.d.name} ${x.after > x.before ? 'rated up' : 'rated down'}: OVR ${x.before} → ${x.after}`,
+    body: x.after > x.before ? `${x.t.name}'s driver keeps beating what the car should do.` : `A rough run of form for ${x.t.name}'s driver.`, at: Date.now() }, ...(G.news || [])].slice(0, 80);
 }
 
 /* ---------------- press conferences ---------------- */
@@ -1904,9 +1963,9 @@ function teamStandings(G) { return G.teams.slice().sort((a, b) => b.points - a.p
 const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd, pick, gauss, wetLoss, wearLoss, wetClass, wetness,
   makeWeather, newGame, startSeason, newRace, startRace, advance, process, requestBox, cancelBox, raceView, progress, finishRace,
   buy, nextRound, driverStandings, teamStandings, fmtLap, feed, upgradeCost, getDriver, getTeam, engineerCall, wearRate,
-  COMP_MODES, compAlloc, compPerRace, initComps, fitComp, newComp, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
+  COMP_MODES, PARTS, PART_KEYS, PART_LIFE, compPower, okComps, compAlloc, compPerRace, initComps, fitComp, newComp, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
   answerPress, resolvePress, voteDotd, dotdShares, resolveDotd, ageAndRetire, proposeDeal, answerDeal, makeAwards, AGES, ownerOf,
-  needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
+  rateDrivers, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
   refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, salaryOf, withSkills };
 if (typeof module !== 'undefined') module.exports = Sim;
 if (typeof window !== 'undefined') window.Sim = Sim;
