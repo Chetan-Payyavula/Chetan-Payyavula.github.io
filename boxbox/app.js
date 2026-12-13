@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261213225950';
+const BUILD = '20261213231426';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -439,6 +439,24 @@ function advancePhase() {
 
 /* ===================== track geometry ===================== */
 const pathCache = {};
+const drsCache = {};
+function drsZones(ti) {
+  if (drsCache[ti]) return drsCache[ti];
+  const P = trackPath(ti), n = P.n, straight = P.turn.map((d) => Math.abs(d) < 0.06);
+  let s0 = straight.findIndex((x) => !x); if (s0 < 0) s0 = 0;          // start scanning at a corner so runs don't wrap
+  const runs = []; let st = null;
+  for (let k = 1; k <= n; k++) {
+    const i = (s0 + k) % n;
+    if (straight[i] && st == null) st = k;
+    if ((!straight[i] || k === n) && st != null) { runs.push({ a: (s0 + st) % n, len: k - st }); st = null; }
+  }
+  if (!runs.some((r) => r.len / n >= 0.05) && runs.length) runs.sort((a, b) => b.len - a.len).splice(1).forEach(() => 0);   // twisty tracks: the longest straight still gets a zone
+  const z = runs.filter((r, i, all) => r.len / n >= 0.05 || all.every((x) => x.len / n < 0.05) && r === all.reduce((m, x) => (x.len > m.len ? x : m), all[0])).sort((a, b) => b.len - a.len).slice(0, 3).filter((r, i) => i < 2 || r.len / n >= 0.07)
+    .map((r) => { const f0 = P.cum[r.a] / P.len, fl = r.len / n; return [f0 + fl * 0.15, f0 + fl * 0.97]; });
+  return (drsCache[ti] = z);
+}
+const inDrs = (ti, fr) => { const f = ((fr % 1) + 1) % 1; return drsZones(ti).some(([a, b]) => (f >= a % 1 && f <= (b > 1 ? 1 : b)) || (b > 1 && f <= b - 1)); };
+const drsOpen = (c, t, ti) => !!c.drs && c.st === 'run' && inDrs(ti, vProgress(c, t) % 1);   // DRS only opens in the zones
 function trackPath(ti) {
   if (pathCache[ti]) return pathCache[ti];
   const T = TRACKS[ti], n = T.x.length;
@@ -896,7 +914,7 @@ function drawMap(cv, ti, cars, opts = {}) {
       if (!ah) continue;
       const x1 = SX(it.x), y1 = SY(it.y), x2 = SX(ah.x), y2 = SY(ah.y);
       if (Math.hypot(x2 - x1, y2 - y1) > Lpx * 4) continue;
-      ctx.strokeStyle = c.drs ? 'rgba(60,255,120,.55)' : 'rgba(255,170,40,.45)'; ctx.lineWidth = Math.max(1.5, Lpx * 0.06); ctx.setLineDash([Lpx * 0.15, Lpx * 0.12]);
+      ctx.strokeStyle = c.drs && inDrs(ti, it.fr) ? 'rgba(60,255,120,.55)' : 'rgba(255,170,40,.45)'; ctx.lineWidth = Math.max(1.5, Lpx * 0.06); ctx.setLineDash([Lpx * 0.15, Lpx * 0.12]);
       ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); ctx.setLineDash([]);
     }
   }
@@ -914,7 +932,7 @@ function drawMap(cv, ti, cars, opts = {}) {
       if (!opts.mini) labels.push({ c, x, y, me: false, team: { color: '#ffcc00' }, prio: 0, sc: true });
       continue;
     }
-    if (big) drawCarShape(ctx, x, y, it.ang, Lpx, team, me, { tyre: opts.quali ? c.tyre : c.tyre, drs: c.drs, dmg: c.damage, wet: (opts.wet || 0) > 0.25 });
+    if (big) drawCarShape(ctx, x, y, it.ang, Lpx, team, me, { tyre: opts.quali ? c.tyre : c.tyre, drs: !opts.quali && c.drs && inDrs(ti, it.fr), dmg: c.damage, wet: (opts.wet || 0) > 0.25 });
     else {
       const r = opts.mini ? (me ? 3.6 : 2.6) : me ? 6.5 : human ? 5.5 : 4.5;
       ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = team.color; ctx.fill();
@@ -924,7 +942,7 @@ function drawMap(cv, ti, cars, opts = {}) {
     if (!opts.mini && (big || human || c.pos <= 3)) labels.push({ c, x, y, me, team, prio: me ? 0 : interactive && Cam.mode !== 'fit' && c.id === Cam.target ? 1 : human ? 2 : c.pos <= 3 ? 3 : 4, inPit: it.inPit, dnf: c.st === 'dnf' });
   }
   if (!opts.mini && fxOn.length) drawFx(ctx, fxOn, where, SX, SY, Lpx, big, fxT, fxDur);
-  if (!opts.mini && big && !opts.quali) for (const it of items) if (it.c.drs && it.c.st === 'run') {   // DRS tag
+  if (!opts.mini && big && !opts.quali) for (const it of items) if (it.c.drs && it.c.st === 'run' && inDrs(ti, it.fr)) {   // DRS tag, only in the zones
     const x = SX(it.x), y = SY(it.y); if (x < 0 || y < 0 || x > W || y > H) continue;
     ctx.font = `900 ${Math.max(9, Math.min(12, Lpx * 0.3))}px Montserrat, system-ui, sans-serif`;
     ctx.fillStyle = '#16c25a'; const w2 = ctx.measureText('DRS').width + 6; ctx.fillRect(x - w2 / 2, y + Lpx * 0.42, w2, 13); ctx.fillStyle = '#fff'; ctx.fillText('DRS', x - w2 / 2 + 3, y + Lpx * 0.42 + 10.5);
@@ -1697,7 +1715,7 @@ function renderLive() {
       const gtxt = c.st === 'dnf' ? 'OUT' : c.st === 'fin' ? (c.pos === 1 ? 'WINNER' : '🏁') : App.gapMode === 'behind' ? (g.behind || '') : c.pos === 1 ? (App.gapMode === 'leader' ? 'LEADER' : 'INTERVAL') : App.gapMode === 'ahead' ? (g.ahead || '') : (g.leader || '');
       return `<div class="tr ${mineIds.has(c.id) ? 'me' : own ? 'hum' : ''} ${c.st === 'dnf' ? 'out' : ''} ${App.watch === c.id ? 'watch' : ''}" data-follow="${c.id}"><span class="p">${c.pos}</span><span class="cb" style="background:${tm.color}"></span><b class="cd">${c.code}</b>
         <span class="gp">${inPit ? '<em class="pitb">PIT</em>' : esc(gtxt)}${c.pen ? `<em class="penb">+${c.pen}s</em>` : ''}${c.damage >= 10 ? '<em class="dmgb">⚠</em>' : ''}</span>
-        <span class="ty"><i style="color:${TYRES[c.tyre].color}">${c.tyre}</i> ${c.st === 'dnf' ? '' : health + '%'}</span><span class="md">${c.drs ? '<em class="drs">D</em>' : c.st === 'run' ? { push: 'P', normal: 'B', save: 'C' }[c.mode] : ''}</span></div>`;
+        <span class="ty"><i style="color:${TYRES[c.tyre].color}">${c.tyre}</i> ${c.st === 'dnf' ? '' : health + '%'}</span><span class="md">${drsOpen(c, t, v.ti) ? '<em class="drs">D</em>' : c.st === 'run' ? { push: 'P', normal: 'B', save: 'C' }[c.mode] : ''}</span></div>`;
     }).join('') + (v.fastest && v.fastest.car != null ? `<div class="flap">FASTEST LAP ${esc(v.cars.find((c) => c.id === v.fastest.car)?.code || '')} ${Sim.fmtLap(v.fastest.t)}</div>` : ''));
     const cars = myCars().sort((a, b) => a.ti - b.ti || a.di - b.di);
     document.querySelectorAll('[data-side]').forEach((b) => b.classList.toggle('on', b.dataset.side === (App.sideTab || 'controls')));
@@ -1792,7 +1810,7 @@ function mfdHTML(c, tm, v, t) {
       <div class="kv"><span>FUEL</span><b class="${c.fuelLeft != null && c.fuelLeft < (v.laps - v.lap + 1) * 1.5 ? 'gold' : ''}">${c.fuelLeft != null ? `${c.fuelLeft.toFixed(1)} kg · NEED ${((v.laps - v.lap + 1) * 1.5).toFixed(1)} kg` : '-'}</b></div>
       <div class="kv"><span>MORALE</span><b class="${(MOR[c.morale || 'med'])[1]}">${MOR[c.morale || 'med'][0]}</b></div>
       ${c.comp && c.comp.w ? `<div class="kv"><span>ICE · TC · MGU-K · ES · GB</span><b class="${c.comp.max >= 95 ? 'bad' : c.comp.max >= 75 ? 'gold' : ''}">${PK().map((k) => c.comp.w[k]).join(' · ')}%${c.comp.risk > 0.02 ? ` · ${Math.round(c.comp.risk * 100)}% RISK` : ''}</b></div>` : ''}
-      <div class="kv"><span>${c.drs ? 'DRS' : 'DRS'}</span><b class="${c.drs ? 'good' : ''}">${c.drs ? 'OPEN (WITHIN 1s)' : 'CLOSED'}</b></div>
+      <div class="kv"><span>DRS</span><b class="${drsOpen(c, t, v.ti) ? 'good' : c.drs ? 'gold' : ''}">${drsOpen(c, t, v.ti) ? 'OPEN' : c.drs ? 'ENABLED: OPENS IN THE NEXT ZONE (WITHIN 1s)' : 'CLOSED'}</b></div>
     </div>
     <h4 class="mh">RIVAL</h4>${rival}
     <h4 class="mh">WEATHER</h4><div class="fcl">${[1, 2, 3, 4, 5, 6, 7, 8].map((k) => { const lap = v.lap + k, rainy = W && W.pct >= 45 && lap >= W.around - 1; return `<span><small>L${lap}</small>${rainy ? (W.heavy ? '🌧️' : '🌦️') : v.w > 0.15 ? '🌦️' : '☀️'}</span>`; }).join('')}</div>
@@ -1834,7 +1852,7 @@ function racePanel(c, tm, v, t, g) {
   const curLap = c.st === 'run' && c.s != null && t >= c.s ? t - c.s : null;
   const needStop = v.minStops !== 0 && !c.wetUsed && (c.stops < (v.minStops ?? 1) || new Set((c.used || []).filter((x) => TYRES[x].slick)).size < 2);
   return `<div class="dp" style="--c:${tm.color}">
-    <div class="dp-h"><span class="pos">P${c.pos}</span><b>${esc(c.name)}</b><span class="dfb">OVR ${c.ovr} · ${(c.df || 'med').toUpperCase()} DF</span>${c.home ? '<span class="dfb">🏠</span>' : ''}${c.morale && c.morale !== 'med' ? `<span class="mor ${c.morale}">${c.morale === 'high' ? '▲' : '▼'} MORALE</span>` : ''}${c.drs ? '<span class="drsb">DRS</span>' : ''}<button class="follow" data-follow="${c.id}" title="Follow on track">🎥</button></div>
+    <div class="dp-h"><span class="pos">P${c.pos}</span><b>${esc(c.name)}</b><span class="dfb">OVR ${c.ovr} · ${(c.df || 'med').toUpperCase()} DF</span>${c.home ? '<span class="dfb">🏠</span>' : ''}${c.morale && c.morale !== 'med' ? `<span class="mor ${c.morale}">${c.morale === 'high' ? '▲' : '▼'} MORALE</span>` : ''}${drsOpen(c, t, v.ti) ? '<span class="drsb">DRS</span>' : ''}<button class="follow" data-follow="${c.id}" title="Follow on track">🎥</button></div>
     <div class="laps"><div><small>BEST</small><b class="${v.fastest && v.fastest.car === c.id ? 'purple' : ''}">${Sim.fmtLap(c.best)}</b></div><div><small>LAST</small><b>${Sim.fmtLap(c.last)}</b></div><div><small>THIS LAP</small><b>${curLap != null ? lapClock(curLap) : '-'}</b></div></div>
     ${sectorBoxes(c.sec, c.s, t, c.bsec || [], v.bsec || [], false)}
     <div class="gaps"><span>AHEAD <b>${c.pos === 1 ? 'LEADER' : esc(g.ahead || '-')}</b></span><span>BEHIND <b>${esc(g.behind || '-')}</b></span></div>
@@ -2162,6 +2180,6 @@ render();
 requestAnimationFrame(frame);
 if (!/^__/.test(BUILD)) checkVersion();
 window.App = App;
-window.__dbg = { vProgress, lapFrac, viewT, qProgressCar, act, render, changed, drawCarShape };
+window.__dbg = { vProgress, lapFrac, viewT, qProgressCar, act, render, changed, drawCarShape, drsZones, inDrs };
 window.Cam = Cam;
 })();
