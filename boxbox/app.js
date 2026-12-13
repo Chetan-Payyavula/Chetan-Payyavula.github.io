@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261213221624';
+const BUILD = '20261213223203';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -156,12 +156,15 @@ function broadcast() {
     const round = (k, v) => (typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 1000) / 1000 : v);
     const parts = {};
     for (const k of STICKY) parts[k] = JSON.stringify(s[k] ?? null);
+    const feedFor = new Map();                                   // team radio only goes to that team
+    const feedPart = (ti) => { if (!feedFor.has(ti)) feedFor.set(ti, JSON.stringify((s.feed || []).filter((f) => f.to == null || f.to === ti))); return feedFor.get(ti); };
     const live = JSON.stringify({ ...Object.fromEntries(Object.entries(s).filter(([k]) => !STICKY.includes(k))) }, round);
     for (const c of App.conns.values()) {
       if (!c.open) continue;
       c.__last = c.__last || {};
-      const extra = STICKY.filter((k) => c.__last[k] !== parts[k]).map((k) => `"${k}":${parts[k]}`);
-      STICKY.forEach((k) => { c.__last[k] = parts[k]; });
+      const me = App.G.players.find((p) => App.conns.get(p.id) === c), mine = { ...parts, feed: feedPart(me && me.team != null ? me.team : -1) };
+      const extra = STICKY.filter((k) => c.__last[k] !== mine[k]).map((k) => `"${k}":${mine[k]}`);
+      STICKY.forEach((k) => { c.__last[k] = mine[k]; });
       c.send({ t: 'state', j: extra.length ? `${live.slice(0, -1)}${live.length > 2 ? ',' : ''}${extra.join(',')}}` : live });
     }
   }
@@ -316,7 +319,7 @@ function handleCmd(cmd, origin) {
       const g = G.race.cars[+cmd.giver], tk = G.race.cars.find((x) => x.ti === team.i && x.id !== +cmd.giver);
       if (!g || g.ti !== team.i || !tk) return;
       Q.tow[team.i] = { giver: g.id, taker: tk.id };
-      Sim.feed(G, `📻 ${team.name}: ${Sim.getDriver(G, g).code} will tow ${Sim.getDriver(G, tk).code} on the next run.`, 'chat');
+      Sim.feed(G, `📻 ${team.name}: ${Sim.getDriver(G, g).code} will tow ${Sim.getDriver(G, tk).code} on the next run.`, 'chat', null, team.i);
       break;
     }
     case 'qmode': { const c = myCar(); if (c && G.phase === 'quali' && ['banker', 'send'].includes(cmd.mode)) c.qs.mode = cmd.mode; break; }
@@ -352,7 +355,7 @@ function handleCmd(cmd, origin) {
       if (!c || G.phase !== 'race' || ![null, 'hold', 'letby', 'attack', 'defend', 'insist'].includes(cmd.o)) return;
       c.order = cmd.o;
       const msg = { hold: 'hold position behind your teammate', letby: 'let your teammate through', attack: 'pick up the pace, everything you have', defend: 'defend, cover the inside', insist: 'this is not a request. Let him through. NOW.' }[cmd.o];
-      if (msg) Sim.feed(G, `📻 ${team.name} to ${team.drivers[c.di].code}: ${msg}.`, 'chat');
+      if (msg) Sim.feed(G, `📻 ${team.name} to ${team.drivers[c.di].code}: ${msg}.`, 'chat', null, team.i);
       break;
     }
     case 'fuel': { const c = myCar(); if (c && G.phase === 'prerace' && isFinite(cmd.kg)) { const need = R.laps * 1.5; c.fuel = +Sim.clamp(cmd.kg, need - 6, need + 4).toFixed(1); } break; }
@@ -1686,8 +1689,9 @@ function renderLive() {
     document.querySelectorAll('[data-side]').forEach((b) => b.classList.toggle('on', b.dataset.side === (App.sideTab || 'controls')));
     setHTML($('#mine'), (cars.length ? cars.map((c) => (App.sideTab === 'mfd' ? mfdHTML(c, s.teams[c.ti], v, t) : App.sideTab === 'radio' ? radioHTML(c, s.teams[c.ti], v, t, G2.get(c.id) || {}) : racePanel(c, s.teams[c.ti], v, t, G2.get(c.id) || {}))).join('') : `<div class="dp"><p class="hint">Spectating. Click any driver in the tower to follow them.</p></div>`) + objectivesHTML());
   }
-  setHTML($('#feed'), s.feed.slice().reverse().slice(0, 12).map((f) => `<li class="k-${f.k}">${f.lap ? `<small>${esc(f.lap)}</small>` : ''}${esc(f.txt)}</li>`).join(''));
-  setHTML($('#ticker'), s.feed.slice(-2).reverse().map((f) => `<div class="k-${f.k}">${esc(f.txt)}</div>`).join(''));
+  const myT = new Set(seatsHere().map((p) => p.team).filter((x) => x != null)), vis = s.feed.filter((f) => f.to == null || myT.has(f.to));
+  setHTML($('#feed'), vis.slice().reverse().slice(0, 12).map((f) => `<li class="k-${f.k}">${f.lap ? `<small>${esc(f.lap)}</small>` : ''}${esc(f.txt)}</li>`).join(''));
+  setHTML($('#ticker'), vis.slice(-2).reverse().map((f) => `<div class="k-${f.k}">${esc(f.txt)}</div>`).join(''));
 }
 
 const lapClock = (x) => { x = Math.max(0, x); const m = Math.floor(x / 60); return `${m}:${(x - m * 60).toFixed(1).padStart(4, '0')}`; };

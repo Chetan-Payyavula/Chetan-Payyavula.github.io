@@ -399,11 +399,12 @@ function startSeason(G, carry) {
   G.phase = 'hq'; G.ready = {};
 }
 
-function feed(G, txt, k = 'info', at = null) {
+// to: a team index for team radio only that team sees (null = everyone)
+function feed(G, txt, k = 'info', at = null, to = null) {
   const R = G.race;
-  if (at != null && R && G.phase === 'race' && at > R.t) { (R.pendingFeed = R.pendingFeed || []).push({ at, txt, k }); return; }
+  if (at != null && R && G.phase === 'race' && at > R.t) { (R.pendingFeed = R.pendingFeed || []).push({ at, txt, k, to }); return; }
   const lap = R && G.phase === 'race' ? 'L' + Math.min(R.laps, R.leaderLap + 1) : R && G.phase === 'quali' && R.Q ? G.race.qseg[R.Q.seg].n : '';
-  G.feed.push({ id: ++G.feedId, txt, k, lap });
+  G.feed.push(to == null ? { id: ++G.feedId, txt, k, lap } : { id: ++G.feedId, txt, k, lap, to });
   if (G.feed.length > 80) G.feed.splice(0, G.feed.length - 80);
 }
 
@@ -582,7 +583,7 @@ function qLap(G, c) {
   t += q.mode === 'send' ? -0.2 : 0.15;
   const tr = qTraffic(G, c, q.e, t);                            // tow, dirty air, traffic, impeding
   t += tr.dt; q.tnote = tr.notes.length ? tr.notes.join(' · ') : 'Clear lap, nobody around.';
-  if (tr.notes.length && getTeam(G, c).owner !== null && Math.abs(tr.dt) > 0.05) feed(G, `${qName(G, c)}: ${tr.notes[0]}.`, 'pit');
+  if (tr.notes.length && getTeam(G, c).owner !== null && Math.abs(tr.dt) > 0.05) feed(G, `📻 ${qName(G, c)}: ${tr.notes[0]}.`, 'pit', null, c.ti);
   t += wearLoss(q.wear || 0);                                   // a used tyre is slower
   let del = false, mis = false;
   if (Math.random() < ((q.mode === 'send' ? 0.13 : 0.04) + w * 0.08) * (1 + (88 - d.cons) * 0.04)) {
@@ -932,7 +933,7 @@ function computeLap(G, car, L) {
   if (car.fuelLeft != null) {
     const needRest = 1.5 * (R.laps - L + 1);
     let burn = sc ? 0.7 : vsc ? 1.0 : 1.5;
-    if (!sc && !vsc && car.fuelLeft < needRest - 0.01) { raw += 0.45; burn = 1.0; if (!car.lico) { car.lico = true; if (team.owner) feed(G, `📻 ${d.code}: lift and coast, we're short on fuel.`, 'radio'); } }
+    if (!sc && !vsc && car.fuelLeft < needRest - 0.01) { raw += 0.45; burn = 1.0; if (!car.lico) { car.lico = true; if (team.owner) feed(G, `📻 ${d.code}: lift and coast, we're short on fuel.`, 'radio', null, car.ti); } }
     car.fuelLeft = +(car.fuelLeft - burn).toFixed(2);
   }
   let pit = null;
@@ -963,11 +964,11 @@ function computeLap(G, car, L) {
         const dA = getDriver(G, A), faster = (A.pure[L] || 99) < raw - 0.05;
         if (A.order === 'letby' && faster && Math.random() < 0.65) {                   // "I'm faster, why should I?"
           A.order = 'refused';
-          feed(G, `📻 ${dA.code}: ${pick(["No way, I'm faster than him!", 'Are you serious? I have the pace!', "Let me race him, I'm quicker.", 'Why? Tell him to get closer first.'])} (${dA.name} refuses to move over)`, 'radio', start + raw * 0.4);
+          feed(G, `📻 ${dA.code}: ${pick(["No way, I'm faster than him!", 'Are you serious? I have the pace!', "Let me race him, I'm quicker.", 'Why? Tell him to get closer first.'])} (${dA.name} refuses to move over)`, 'radio', start + raw * 0.4, A.ti);
           R.events.push({ k: 'refuse', who: dA.name, team: team.name });
         } else {
           arr = Math.min(arr, aEnd - 0.1);
-          if (A.order === 'insist' && faster) { dA.morale = 'low'; dA.moraleRaces = 2; feed(G, `📻 ${dA.code}: ${pick(['Fine. But we will talk about this later.', 'Unbelievable. Unbelievable.', 'OK, OK... I am letting him by.'])} (${dA.name}'s morale drops)`, 'radio', start + raw * 0.5); R.events.push({ k: 'forced', who: dA.name, mate: d.name, team: team.name }); }
+          if (A.order === 'insist' && faster) { dA.morale = 'low'; dA.moraleRaces = 2; feed(G, `📻 ${dA.code}: ${pick(['Fine. But we will talk about this later.', 'Unbelievable. Unbelievable.', 'OK, OK... I am letting him by.'])} (${dA.name}'s morale drops)`, 'radio', start + raw * 0.5, A.ti); R.events.push({ k: 'forced', who: dA.name, mate: d.name, team: team.name }); }
           A.order = null;
           feed(G, `Team orders at ${team.name}: ${dA.name} lets ${d.name} through.`, 'pass', start + raw * 0.5);
           A = aheadOf(R, car, L, A.cross[L - 1] - 1e-6);
@@ -1061,7 +1062,7 @@ function computeLap(G, car, L) {
     if (L === 2) { const r = perfRank(G, team.i); if (r <= 3 && Math.random() < 0.5) radio(G, car, 'good', start + raw * 0.5); else if (r >= 7 && Math.random() < 0.5) radio(G, car, 'bad', start + raw * 0.5); }
     if (1 - car.wear < 0.35 && Math.random() < 0.3) radio(G, car, 'tyres', start + raw * 0.6);
     if ((car.damage || 0) >= 10 && Math.random() < 0.35) radio(G, car, 'damage', start + raw * 0.5);
-    if ((car.damage || 0) >= 55 && !car.retireMsg) { car.retireMsg = true; feed(G, `📻 Engineer to ${d.code}: Box, box. Box to retire the car. (${car.damage}% damage)`, 'radio', start + raw * 0.3); }
+    if ((car.damage || 0) >= 55 && !car.retireMsg) { car.retireMsg = true; feed(G, `📻 Engineer to ${d.code}: Box, box. Box to retire the car. (${car.damage}% damage)`, 'radio', start + raw * 0.3, car.ti); }
   }
   car.w0 = car.wear - wearRate(G, car, car.tyre, sc ? 'save' : car.mode) * (sc ? 0.5 : 1);   // wear when the lap began
   if (isFinite(arr)) {
@@ -1143,7 +1144,7 @@ function advance(G, dtReal) {
   process(G);
   if (R.pendingFeed && R.pendingFeed.length) {               // news is told when it happens on track, not when it's worked out
     R.pendingFeed.sort((a, b) => a.at - b.at);
-    while (R.pendingFeed.length && R.pendingFeed[0].at <= R.t) { const f = R.pendingFeed.shift(); feed(G, f.txt, f.k); }
+    while (R.pendingFeed.length && R.pendingFeed[0].at <= R.t) { const f = R.pendingFeed.shift(); feed(G, f.txt, f.k, null, f.to ?? null); }
   }
 }
 
@@ -1318,7 +1319,7 @@ function radio(G, car, kind, at) {
   car.radioAt = now;
   const msg = pick(RADIO[kind]);
   car.radioMsg = msg;
-  feed(G, `📻 ${d.code}: ${msg}`, 'radio', at);
+  feed(G, `📻 ${d.code}: ${msg}`, 'radio', at, car.ti);
 }
 
 /* ---------------- what everyone sees ---------------- */
