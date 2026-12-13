@@ -18,9 +18,12 @@ const T = (name, short, color, body, accent, accent2, aero, power, rel, drivers)
 const D = (name, code, pace, craft, tyre, wet) => ({ name, code, pace, craft, tyre, wet });
 const hash = (str) => { let h = 7; for (const ch of str) h = (h * 31 + ch.charCodeAt(0)) % 9973; return h; };
 // the skills beyond the original four, filled in from the driver's profile (with a small personal spread)
+const AGES = { NOR: 27, PIA: 25, RUS: 28, ANT: 20, VER: 29, HAD: 22, LEC: 29, HAM: 41, SAI: 32, ALB: 30, LAW: 24, LIN: 19, GAS: 30, COL: 23, OCO: 30, BEA: 21, ALO: 45, STR: 28, HUL: 39, BOR: 22, PER: 36, BOT: 37,
+  ZHO: 27, MSC: 27, DOO: 23, DRU: 26, OWA: 27, ARO: 22, VTI: 24, FOR: 21, VSR: 25, BRO: 24, HIR: 32, BEG: 22,
+  DUN: 20, CRA: 21, MAR: 25, MIN: 21, MRT: 20, STA: 22, MON: 21, MAI: 25, DUR: 22, CAM: 21, UGO: 19, TSO: 20, TAP: 19, SLA: 17, STE: 20, LEO: 17, TRA: 21, WUR: 21 };
 function withSkills(d) {
   const j = (k) => ((hash(d.name + k) % 5) - 2);
-  return { quali: d.pace + j('q'), cons: Math.round((d.craft + d.tyre) / 2) + j('c'), starts: d.craft - 2 + j('s'), fit: 88 + j('f') * 2,
+  return { age: AGES[d.code] || 24, quali: d.pace + j('q'), cons: Math.round((d.craft + d.tyre) / 2) + j('c'), starts: d.craft - 2 + j('s'), fit: 88 + j('f') * 2,
     brake: Math.round((d.pace + d.craft) / 2) + j('b'), ...d };
 }
 const SKILL_KEYS = ['pace', 'quali', 'craft', 'brake', 'tyre', 'cons', 'wet', 'starts', 'fit'];
@@ -77,6 +80,163 @@ function dmgLoss(p) { return p <= 20 ? p * 0.0125 : p <= 50 ? 0.25 + (p - 20) * 
 const repairTime = (p) => (p <= 0 ? 0 : 3.5 + Math.max(0, (p - 5) / 5) * 1.0);   // 5% = 3.5 s, 25% = 7.5 s; over 50% can't be fixed
 const MORALE_FX = { low: { pace: 0.2, cons: -3 }, med: { pace: 0, cons: 0 }, high: { pace: -0.15, cons: 2 } };
 const zeroLv = () => Object.fromEntries(Object.keys(UPGRADES).map((k) => [k, 0]));
+/* ---------------- rule changes between seasons ---------------- */
+const rule = (G, k, def) => (G && G.rules && G.rules[k] != null ? G.rules[k] : def);
+const RULE_CHANGES = [
+  { k: 'aero', title: 'New aero rules', body: 'Aero advantages are cut back: the whole field gets squeezed together, and someone always finds a loophole.', apply: (G) => G.teams.forEach((t) => { t.aero = Math.min(99, +(87 + (t.aero - 87) * 0.4 + rnd(-1.5, 1.5)).toFixed(1)); }) },
+  { k: 'engine', title: 'New engine formula', body: 'Power units start from scratch: some manufacturers nail it, some do not.', apply: (G) => G.teams.forEach((t) => { t.power = Math.min(99, +(87 + (t.power - 87) * 0.35 + rnd(-2.5, 2.5)).toFixed(1)); }) },
+  { k: 'capdown', title: 'Budget cap cut', body: 'Car upgrades are capped at $42M this season.', set: { capCar: 42 } },
+  { k: 'capup', title: 'Budget cap raised', body: 'Car upgrades can take up to $58M this season.', set: { capCar: 58 } },
+  { k: 'soft', title: 'Softer tyres', body: 'Pirelli brings softer compounds: 15% more tyre wear, more pit stops.', set: { wear: 1.15 } },
+  { k: 'hard', title: 'Harder tyres', body: 'Pirelli plays it safe: 12% less tyre wear.', set: { wear: 0.88 } },
+  { k: 'nofl', title: 'Fastest lap point scrapped', body: 'No bonus point for the fastest lap any more.', set: { noFL: true } },
+  { k: 'comps', title: 'One engine fewer', body: 'Every car gets one engine and one gearbox fewer this season. Look after them.', set: { compDelta: -1 } },
+  { k: 'drs', title: 'Bigger DRS', body: 'A bigger DRS opening: worth 0.45 s a lap instead of 0.3 s.', set: { drs: 0.45 } },
+  { k: 'drvcap', title: 'Driver development cap raised', body: 'Teams can now spend $18M on driver training.', set: { capDrv: 18 } },
+];
+function applyRuleChanges(G) {
+  G.rules = {}; G.ruleChanges = [];
+  if ((G.season || 1) <= 1) return;
+  const major = G.season % 3 === 1;                              // every third season: brand new regulations
+  const picks = major ? [RULE_CHANGES[0], RULE_CHANGES[1], pick(RULE_CHANGES.slice(2))]
+    : shuffle(RULE_CHANGES.filter((r, i) => i >= 2 || Math.random() < 0.25)).slice(0, Math.random() < 0.5 ? 1 : 2);
+  const seen = new Set();
+  for (const r of picks) {
+    if (seen.has(r.set ? Object.keys(r.set)[0] : r.k)) continue;
+    seen.add(r.set ? Object.keys(r.set)[0] : r.k);
+    if (r.apply) r.apply(G);
+    if (r.set) Object.assign(G.rules, r.set);
+    G.ruleChanges.push({ k: r.k, title: r.title, body: r.body });
+  }
+  if (major) G.ruleChanges.unshift({ k: 'major', title: `${2025 + G.season} REGULATIONS RESET`, body: 'All-new cars: the pecking order is up for grabs.' });
+  G.news = [...G.ruleChanges.map((r) => ({ r: 0, gp: `Season ${G.season}`, tag: 'RULES', title: r.title, body: r.body, at: Date.now() })), ...(G.news || [])].slice(0, 80);
+}
+const capCar = (G) => rule(G, 'capCar', CAP_CAR), capDrv = (G) => rule(G, 'capDrv', CAP_DRV);
+
+/* ---------------- power unit components ---------------- */
+// each car gets a few engines and gearboxes per season; worn ones are slower and fail more, extra ones cost grid places
+const COMP_MODES = { save: { name: 'Save', pace: 0.08, wear: 0.8 }, std: { name: 'Standard', pace: 0, wear: 1 }, push: { name: 'Push', pace: -0.08, wear: 1.2 } };
+const compAlloc = (G) => Math.max(2, Math.round(((G.calendar && G.calendar.length) || G.settings.races || 6) * 4 / 24) + rule(G, 'compDelta', 0));
+// % wear per race weekend at standard: the allocation covers the season (sprints included) with a little margin
+const compPerRace = (G) => { const cal = G.calendar || [], n = Math.max(1, cal.length || 6), sp = cal.filter((i) => TRACKS[i] && SPRINT_GPS.includes(TRACKS[i].gp)).length;
+  return Math.min(28, (100 * compAlloc(G)) / (n + 0.3 * sp) * 0.85); };
+function initComps(G) {
+  for (const t of G.teams) {
+    t.comp = [0, 1].map(() => ({ eng: [{ w: 0 }], gb: [{ w: 0 }], e: 0, g: 0, mode: 'std', pen: 0, pitlane: false, notes: [] }));
+    if (t.compAuto == null) t.compAuto = !t.owner;
+  }
+}
+const seatComp = (G, car) => { const t = getTeam(G, car); return t.comp && t.comp[car.di]; };
+function compLoss(G, car) {
+  const c = seatComp(G, car);
+  if (!c) return 0;
+  const e = c.eng[c.e].w, g = c.gb[c.g].w;
+  return Math.max(0, e - 60) / 40 * 0.25 + Math.max(0, g - 70) / 30 * 0.1 + COMP_MODES[c.mode || 'std'].pace;
+}
+function wearComps(G, car, frac) {                                 // frac: share of a race weekend's wear
+  const c = seatComp(G, car);
+  if (!c) return;
+  const w = compPerRace(G) * COMP_MODES[c.mode || 'std'].wear * frac;
+  c.eng[c.e].w = +Math.min(130, c.eng[c.e].w + w).toFixed(2);
+  c.gb[c.g].w = +Math.min(130, c.gb[c.g].w + w * 0.9).toFixed(2);
+}
+function compHazard(G, car) {                                      // chance of a failure over a full race at the current wear
+  const c = seatComp(G, car);
+  if (!c) return 0;
+  const e = c.eng[c.e].w, g = c.gb[c.g].w;
+  return ((Math.max(0, e - 80) / 20) ** 2 * 0.4 + (Math.max(0, g - 85) / 15) ** 2 * 0.25) * (c.mode === 'push' ? 1.15 : 1);
+}
+// fit a used component, or a new one (free while within the allocation, a grid penalty beyond it)
+function fitComp(G, ti, di, kind, idx) {
+  const t = G.teams[ti], c = t.comp && t.comp[di];
+  if (!c || (kind !== 'eng' && kind !== 'gb')) return false;
+  const arr = c[kind], k = kind === 'eng' ? 'e' : 'g';
+  if (!arr[idx] || arr[idx].dead) return false;
+  c[k] = idx;
+  return true;
+}
+function newComp(G, ti, di, kind) {
+  const t = G.teams[ti], c = t.comp && t.comp[di], d = t.drivers[di];
+  if (!c || !['eng', 'gb', 'pkg'].includes(kind)) return false;
+  const alloc = compAlloc(G), over = (k) => c[k].length >= alloc;
+  if (kind === 'pkg') {
+    const oe = over('eng'), og = over('gb');
+    c.eng.push({ w: 0 }); c.e = c.eng.length - 1; c.gb.push({ w: 0 }); c.g = c.gb.length - 1;
+    if (oe && og) { c.pitlane = true; c.notes.push('new power unit package'); }
+    else if (oe || og) { c.pen += 5; c.notes.push(`new ${oe ? 'engine' : 'gearbox'}`); }
+    if (oe || og) feed(G, `${d.name} (${t.short}) takes a ${oe && og ? 'whole new power unit package: PIT LANE START' : `new ${oe ? 'engine' : 'gearbox'}: 5-PLACE GRID PENALTY`}.`, 'dnf');
+    return { pen: oe && og ? 'pitlane' : oe || og ? 5 : 0 };
+  }
+  const o = over(kind);
+  c[kind].push({ w: 0 }); c[kind === 'eng' ? 'e' : 'g'] = c[kind].length - 1;
+  if (o) { c.pen += 5; c.notes.push(`new ${kind === 'eng' ? 'engine' : 'gearbox'}`); feed(G, `${d.name} (${t.short}) takes a new ${kind === 'eng' ? 'engine' : 'gearbox'}: 5-PLACE GRID PENALTY.`, 'dnf'); }
+  return { pen: o ? 5 : 0 };
+}
+function setCompMode(G, ti, di, mode) {
+  const c = G.teams[ti].comp && G.teams[ti].comp[di];
+  if (!c || !COMP_MODES[mode]) return false;
+  c.mode = mode; return true;
+}
+// what's left: life in the fitted and spare parts plus unused allocation, against the races still to come
+function compBudget(G, t, di, kind) {
+  const c = t.comp[di], alloc = compAlloc(G), arr = c[kind];
+  const life = arr.filter((x) => !x.dead).reduce((a, x) => a + Math.max(0, 100 - x.w), 0) + Math.max(0, alloc - arr.length) * 100;
+  const rem = Math.max(1, G.calendar.length - G.round);
+  return { life, need: rem * compPerRace(G) * (kind === 'gb' ? 0.9 : 1), rem };
+}
+// the engineers' call: used by AI teams (and players who hand it over); also replaces broken parts for everyone
+function manageComps(G, t, force) {
+  const alloc = compAlloc(G);
+  t.comp.forEach((c, di) => {
+    const auto = force || t.compAuto || !t.owner;
+    for (const kind of ['eng', 'gb']) {
+      const k = kind === 'eng' ? 'e' : 'g', arr = c[kind];
+      if (arr[c[k]].dead) {                                         // broken: something has to go in
+        const spare = arr.map((x, i) => ({ x, i })).filter((o) => !o.x.dead).sort((a, b) => a.x.w - b.x.w)[0];
+        if (spare && (spare.x.w < 85 || arr.length >= alloc)) c[k] = spare.i; else newComp(G, t.i, di, kind);
+      }
+    }
+    if (!auto) return;
+    const b = compBudget(G, t, di, 'eng');
+    c.mode = b.life < b.need * 0.95 ? 'save' : b.life > b.need * 1.3 ? 'push' : 'std';
+    const want = (kind) => {
+      const k = kind === 'eng' ? 'e' : 'g', arr = c[kind], cur = arr[c[k]];
+      const lim = kind === 'eng' ? 76 : 82;
+      if (cur.w <= lim) return null;
+      if (arr.length < alloc) return 'new';
+      const spare = arr.map((x, i) => ({ x, i })).filter((o) => !o.x.dead && o.i !== c[k] && o.x.w < cur.w - 8).sort((a, b2) => a.x.w - b2.x.w)[0];
+      if (spare) { c[k] = spare.i; return null; }
+      const rem = G.calendar.length - G.round;
+      return cur.w > (kind === 'eng' ? 88 : 93) && rem >= 2 ? 'pen' : null;
+    };
+    const we = want('eng'), wg = want('gb');
+    if (we === 'new') newComp(G, t.i, di, 'eng');
+    if (wg === 'new') newComp(G, t.i, di, 'gb');
+    if (we === 'pen' && wg === 'pen') newComp(G, t.i, di, 'pkg');
+    else if (we === 'pen') newComp(G, t.i, di, 'eng');
+    else if (wg === 'pen') newComp(G, t.i, di, 'gb');
+  });
+}
+// grid penalties for the grand prix: new parts beyond the allocation
+function applyGridPenalties(G) {
+  const R = G.race;
+  const ord = R.cars.slice().sort((a, b) => a.grid - b.grid);
+  const key = new Map();
+  for (const c of ord) {
+    const sc = seatComp(G, c);
+    c.gridPen = sc ? sc.pen : 0; c.pitlane = !!(sc && sc.pitlane);
+    key.set(c.id, c.pitlane ? 1000 + c.grid : c.grid + c.gridPen + (c.gridPen ? 0.5 : 0));
+    if (sc && (sc.pen || sc.pitlane)) {
+      const d = getDriver(G, c), t = getTeam(G, c);
+      feed(G, `GRID PENALTY: ${d.name} (${t.short}) ${sc.pitlane ? 'starts from the PIT LANE' : `drops ${sc.pen} places`} for ${sc.notes.join(' and ') || 'new parts'}.`, 'dnf');
+      R.events.push({ k: 'gridpen', who: d.name, team: t.name, pen: sc.pitlane ? 'pit lane' : sc.pen });
+      (t.stats = t.stats || {}).gridPens = (t.stats.gridPens || 0) + 1;
+      sc.pen = 0; sc.pitlane = false; sc.notes = [];
+    }
+  }
+  ord.sort((a, b) => key.get(a.id) - key.get(b.id)).forEach((c, i) => { c.grid = i + 1; });
+}
+
 const QSEG = [{ n: 'Q1', len: 900, keep: 16 }, { n: 'Q2', len: 720, keep: 10 }, { n: 'Q3', len: 600, keep: 0 }];   // long enough for three runs
 
 /* ---------------- helpers ---------------- */
@@ -161,7 +321,7 @@ function wetness(W, L) {
 /* ---------------- game state ---------------- */
 function newGame(code) {
   return {
-    phase: 'lobby', code, round: 0, calendar: [],
+    phase: 'lobby', code, round: 0, calendar: [], created: Date.now(), rules: {}, deals: [],
     settings: { races: 6, len: 'short', dist: 45, equal: true, mode: 'versus', catchup: true }, season: 1, seasonPrize: null,
     players: [], teams: TEAMS.map((t, i) => ({
       i, name: t.name, short: t.short, color: t.color, body: t.body, accent: t.accent, accent2: t.accent2, aero: t.aero, power: t.power, rel: t.rel,
@@ -178,7 +338,8 @@ function startSeason(G, carry) {
   const n = Math.min(G.settings.races, TRACKS.length);
   G.calendar = shuffle(TRACKS.map((_, i) => i)).slice(0, n).sort((a, b) => a - b);
   G.round = 0;
-  if (carry) { G.season = (G.season || 1) + 1; contractsSeasonEnd(G); } else { G.season = 1; G.seasonPrize = null; G.news = []; }
+  if (carry) { G.season = (G.season || 1) + 1; contractsSeasonEnd(G); ageAndRetire(G); } else { G.season = 1; G.seasonPrize = null; G.news = []; G.hall = G.hall || []; }
+  G.awards = null; G.dotd = null; G.press = null; G.deals = []; G.retired = carry ? G.retired || [] : [];
   for (const t of G.teams) {
     const base = TEAMS[t.i], eq = G.settings.equal && t.owner;
     const b0 = eq ? { aero: 90, power: 90, rel: 88 } : base;
@@ -196,9 +357,13 @@ function startSeason(G, carry) {
     Object.assign(t, { points: 0, lv: zeroLv(), on: zeroLv(), pending: [], obj: null, nextCar: 0, bought: 0, offers: [], capCar: 0, capDrv: 0 });
     t.drivers.forEach((d) => { if (!d.contract) d.contract = { years: 1 + (hash(d.name) % 3), salary: baseSalary(d) }; d.morale = d.morale || 'med'; });
   }
+  if (carry) applyRuleChanges(G); else { G.rules = {}; G.ruleChanges = []; }
+  initComps(G);
+  for (const t of G.teams) { t.stats = {}; t.drivers.forEach((d) => { d.dotdS = 0; }); }
   // catch-up budgets: the slower the car, the bigger the starting budget (and the bigger the payment after every race)
   for (const t of G.teams) {
     const r = perfRank(G, t.i);
+    t.startRank = r;
     t.tier = G.settings.catchup ? r : 5;
     if (!carry) t.money = G.settings.catchup ? +(12 + r * 3.5).toFixed(1) : 20;      // ~3.5M more for each place down the order
     else if (G.settings.catchup) t.money = +(t.money + r * 2).toFixed(1);
@@ -219,13 +384,15 @@ function feed(G, txt, k = 'info', at = null) {
 }
 
 function newRace(G, kindIn) {
+  resolvePress(G);                                 // unanswered press questions: "no comment"
   const track = TRACKS[G.calendar[G.round]];
   const kind = kindIn || (SPRINT_GPS.includes(track.gp) && G.sprintRound !== G.round ? 'sprint' : 'gp');
   if (kind === 'sprint') G.sprintRound = G.round;
   const laps = kind === 'sprint' ? Math.max(4, Math.round(raceLaps(track, G.settings.dist) / 3)) : raceLaps(track, G.settings.dist);
   const W = makeWeather(track, laps);
   const R = {
-    track, ti: G.calendar[G.round], laps, W, t: 0, speed: 1, wearScale: (G.settings.dist || 45) <= 45 ? 1 : 1 - (((G.settings.dist || 45) - 45) / 55) * 0.4, paused: false, countdown: 4, sc: null, finishT: Infinity,
+    track, ti: G.calendar[G.round], laps, W, t: 0, speed: 1, wearScale: Math.min(1, 45 / (G.settings.dist || 45)),   // longer races, gentler wear per lap: about the same number of stops at any distance
+    paused: false, countdown: 4, sc: null, finishT: Infinity,
     fastest: { t: Infinity, car: null, lap: 0 }, finishOrder: [], over: false, leaderLap: 0, cars: [], overAt: null, Q: null,
     kind, minStops: kind === 'gp' && TWO_STOP_GPS.includes(track.gp) ? 2 : 1, qseg: kind === 'sprint' ? [{ n: 'SQ', len: 900, keep: 0 }] : QSEG, vsc: null, events: [],
   };
@@ -248,6 +415,10 @@ function newRace(G, kindIn) {
     });
   }
   for (const c of R.cars) c.minStops = R.minStops;
+  if (!G.teams[0].comp) initComps(G);
+  if (kind === 'sprint' || G.sprintRound !== G.round) for (const t of G.teams) manageComps(G, t);
+  for (const c of R.cars) wearComps(G, c, 0.12);
+  R.fx = [];
   startQuali(G);
   feed(G, kind === 'sprint' ? `Round ${G.round + 1}: SPRINT WEEKEND at ${track.name}! One 15-minute sprint qualifying, then the top 10 start the sprint in reverse order.`
     : `Round ${G.round + 1}: ${track.gp} at ${track.name}. Qualifying is about to start: Q1 knocks out the slowest 6.${R.minStops === 2 ? ' Two pit stops are mandatory here.' : ''}`);
@@ -282,6 +453,7 @@ function qStartRun(G, c) {
 function qLap(G, c) {
   const R = G.race, Q = R.Q, q = c.qs, d = getDriver(G, c), w = Q.w;
   let t = R.track.base - 2.8 + carPerf(G, c) + dfLoss(R.track, c.df) + MORALE_FX[d.morale || 'med'].pace + (isHome(getTeam(G, c), d, R.track.gp) ? -0.2 : 0) + (96 - (d.pace + d.quali) / 2) * 0.045 + (90 - d.brake) * R.track.pw * 0.02 + TYRES[q.tyre].pace + wetLoss(q.tyre, w) * (1.25 - d.wet / 200) + w * 3;
+  t += compLoss(G, c);                                            // worn engine or gearbox, engine mode
   t += 0.9 * (1 - qProgress(Q, R));                               // the track gets faster as rubber goes down
   t += gauss() * 0.16;
   for (const o of R.cars) if (o !== c && o.qs && o.qs.st === 'fly' && Math.abs(o.qs.s - q.e) < 10) t += rnd(0, 0.22);   // traffic
@@ -368,7 +540,7 @@ function endQSeg(G) {
     for (const c of order.slice(0, seg.keep)) resetQ(G, c, false);
     feed(G, `${R.qseg[Q.seg].n} starts in a moment: ${R.qseg[Q.seg].keep ? `the slowest ${seg.keep - R.qseg[Q.seg].keep} are out after it` : 'the top 10 fight for pole'}.`);
   } else {
-    order.forEach((c, i) => { c.grid = i + 1; c.q = c.qs.best; });
+    order.forEach((c, i) => { c.grid = i + 1; c.q = c.qs.best; c.qpos = i + 1; });
     Q.done = true;
     const pole = order[0];
     feed(G, `${R.kind === 'sprint' ? 'SPRINT QUALIFYING' : 'POLE POSITION'}: ${getDriver(G, pole).name} (${getTeam(G, pole).name}) ${fmtLap(pole.qs.best)}!`, 'sc');
@@ -377,6 +549,7 @@ function endQSeg(G) {
       const p1 = R.cars.find((c) => c.grid === 1);
       feed(G, `REVERSE GRID! ${getDriver(G, p1).name} starts the sprint from pole, the fastest qualifier from 10th.`, 'sc');
     }
+    if (R.kind === 'gp') applyGridPenalties(G);
     const start = wetClass(R.W.w0);
     for (const c of R.cars) {
       c.tyre = start === 'D' ? (c.auto ? pick(R.kind === 'sprint' ? ['S', 'M', 'M'] : ['S', 'M', 'M', 'H']) : 'M') : start;
@@ -456,7 +629,7 @@ function wearRate(G, car, c, mode) {
   if (TYRES[c].slick && w > 0.2) r *= 0.8;
   r *= 1 - 0.06 * ((getTeam(G, car).on || {}).suspension || 0) - 0.04 * ((getTeam(G, car).staff || {}).engineer || 0);
   if (car.order === 'attack') r *= 1.25;
-  return r * MODES[mode || car.mode].wear * (R.wearScale || 1);
+  return r * MODES[mode || car.mode].wear * (R.wearScale || 1) * rule(G, 'wear', 1);
 }
 
 function startRace(G) {
@@ -464,7 +637,7 @@ function startRace(G) {
   G.phase = 'race';
   G.ready = {};
   for (const c of R.cars) {
-    c.cross[0] = (c.grid - 1) * 0.28;
+    c.cross[0] = c.pitlane ? R.cars.length * 0.28 + 4 : (c.grid - 1) * 0.28;     // pit lane starters wait for the field to pass
     c.used = [c.tyre];
     if (c.fuel == null) c.fuel = R.laps * 1.5 + 0.5;
     c.fuelLeft = c.fuel;
@@ -491,7 +664,7 @@ function lapTime(G, car, L, w) {
   const prof = wetProfile(R.W, L), wf = (1.25 - d.wet / 200) * (car.df === 'high' ? 0.9 : car.df === 'low' ? 1.08 : 1);
   t += prof.reduce((a, x) => a + wetLoss(car.tyre, x) * wf + x * 3, 0) / prof.length;      // part-wet laps: slicks lose time in the wet bits, inters in the dry bits
   t += Math.max(0, car.fuelLeft ?? (R.laps - L + 1) * 1.5) * 0.035;                         // fuel load: 1.5 kg a lap, 0.035 s per kg
-  t += dmgLoss(car.damage || 0) + MORALE_FX[d.morale || 'med'].pace;
+  t += dmgLoss(car.damage || 0) + MORALE_FX[d.morale || 'med'].pace + compLoss(G, car);
   if (isHome(getTeam(G, car), d, R.track.gp)) t -= 0.2;      // home crowd
   t += MODES[car.mode].pace + dfLoss(R.track, car.df);
   t += (90 - d.brake) * R.track.pw * 0.02;                     // late braking pays on stop-start tracks
@@ -515,15 +688,17 @@ function aheadOf(R, car, L, before) {
 // (lifted if the car ran inters or wets). Break it and you're disqualified.
 const needsStop = (car) => !car.wetUsed && (car.stops < (car.minStops || 1) || new Set(car.used.filter((c) => TYRES[c].slick)).size < 2);
 function dryChoice(G, car, left) {
-  const opts = ['S', 'M', 'H'].map((c) => ({ c, life: 0.6 / wearRate(G, car, c, 'normal') })).filter((o) => o.life >= left);
+  // the fewest further stops first (a stint runs to ~62% wear), then the fastest compound that gets there
+  const stopsLeft = Math.max(0, (car.minStops || 1) - car.stops - 1);
+  const all = ['S', 'M', 'H'].map((c) => { const life = 0.6 / wearRate(G, car, c, 'normal'); return { c, life, stints: Math.max(1 + stopsLeft, Math.ceil(left / life)) }; });
   const wetUsed = car.wetUsed, needNew = !wetUsed && new Set(car.used.filter((c) => TYRES[c].slick)).size < 2;
-  let pool = opts;
-  if (needNew) { const p2 = opts.filter((o) => !car.used.includes(o.c)); if (p2.length) pool = p2; }
-  if (!pool.length) {
-    const alt = needNew ? ['M', 'H', 'S'].filter((c) => !car.used.includes(c)) : ['M'];
-    return alt[0] || 'M';
-  }
-  return pool.reduce((a, b) => (TYRES[b.c].pace < TYRES[a.c].pace ? b : a)).c;
+  let pool = all;
+  if (needNew) { const p2 = all.filter((o) => !car.used.includes(o.c)); if (p2.length) pool = p2; }
+  const fewest = Math.min(...pool.map((o) => o.stints));
+  const best = pool.filter((o) => o.stints === fewest);
+  // with the stints spread out evenly, pick the quickest compound that still lasts its share
+  const share = left / fewest, ok = best.filter((o) => o.life >= share * 0.95);
+  return (ok.length ? ok : best).reduce((a, b) => (TYRES[b.c].pace < TYRES[a.c].pace ? b : a)).c;
 }
 
 // what a race engineer would do now (AI teams, and player cars with the engineer switched on)
@@ -539,10 +714,10 @@ function engineerCall(G, car, L) {
   }
   const sc = scActive(R) || vscActive(R);
   if ((car.damage || 0) >= 15 && car.damage < 50 && left > 3) return { box: mine === 'D' ? dryChoice(G, car, left) : car.tyre, why: 'damage' };
-  car.thr = car.thr || rnd(0.5, 0.6);
+  car.thr = car.thr || rnd(0.56, 0.66);
   const endWear = car.wear + wearRate(G, car, car.tyre, 'normal') * left;
   if (mine === 'D') {
-    if ((car.wear > car.thr && left > 2) || (sc && car.wear > 0.3 && left > 4) || (endWear > 0.75 && car.wear > 0.4 && left > 3))
+    if ((car.wear > car.thr && left > 2 && endWear > 0.74) || (sc && car.wear > 0.3 && left > 4) || (endWear > 0.78 && car.wear > 0.45 && left > 3))
       return { box: dryChoice(G, car, left), why: sc ? 'sc' : 'tyres' };
     if (needsStop(car) && left > 1 && left <= 4 + Math.max(0, (car.minStops || 1) - car.stops - 1) * Math.max(4, Math.round(R.laps / 3))) return { box: dryChoice(G, car, left), why: 'rule' };
   } else if (car.wear > 0.8 && left > 3) return { box: car.tyre, why: 'tyres' };
@@ -552,7 +727,7 @@ function engineerCall(G, car, L) {
 function aiDecide(G, car, L) {
   if (car.box || car.pitAt) return;
   const call = engineerCall(G, car, L);
-  if (call && (call.why !== 'weather' || Math.random() < 0.8)) car.box = call.box;
+  if (call && (call.why !== 'weather' || Math.random() < 0.8)) { car.box = call.box; (car.whys = car.whys || []).push(call.why); }
   const R = G.race, left = R.laps - L + 1;
   const ahead = aheadOf(R, car, L, car.cross[L - 1]);
   const gap = ahead ? car.cross[L - 1] - ahead.cross[L - 1] : 99;
@@ -582,9 +757,16 @@ function pitTime(G, car) {
   const R = G.race, t = getTeam(G, car);
   const on = t.on || {};
   let stat = 2.5 - (on.crew || 0) * 0.25 - (on.pitgear || 0) * 0.15 - ((t.staff || {}).pitchief || 0) * 0.1 + Math.abs(gauss()) * 0.25;
-  let slow = false;
-  if (Math.random() < 0.06 * (1 - 0.25 * (on.pitgear || 0)) * (1 - 0.08 * ((t.staff || {}).pitchief || 0))) { stat += rnd(2, 6); slow = true; }
-  return { loss: R.track.pitLoss * (scActive(R) ? 0.55 : vscActive(R) ? 0.65 : 1) + stat, stat, slow };
+  // pit crew errors: better equipment and a better pit chief make them rarer
+  const crew = Math.max(0.3, (1 - 0.25 * (on.pitgear || 0)) * (1 - 0.08 * ((t.staff || {}).pitchief || 0)) * (R.sc ? 1.3 : 1));
+  const r = Math.random();
+  let err = null, lost = 0;
+  if (r < 0.011 * crew) { err = 'wheel'; lost = rnd(3, 8); }          // cross-threaded wheel nut
+  else if (r < 0.021 * crew) { err = 'jack'; lost = rnd(1.5, 3); }    // front jack slips, car dropped late
+  else if (r < 0.026 * crew) { err = 'release'; lost = rnd(0.3, 1); }  // unsafe release: 5 s penalty
+  else if (r < 0.028 * crew) { err = 'tyres'; lost = rnd(4, 7); }     // tyres not ready
+  stat += lost;
+  return { loss: R.track.pitLoss * (scActive(R) ? 0.55 : vscActive(R) ? 0.65 : 1) + stat, stat, slow: !!err, err, lost };
 }
 
 function computeLap(G, car, L) {
@@ -604,6 +786,7 @@ function computeLap(G, car, L) {
     car.box = TYRES[car.tyre].slick ? dryChoice(G, car, R.laps - L) : car.tyre;
     feed(G, `PUNCTURE for ${d.name} (${team.short})! ${life <= 0 ? 'The tyre is completely gone.' : 'The worn tyre has given up.'} Limping back to the pits.`, 'dnf', start + raw * 0.5);
     R.events.push({ k: 'puncture', who: d.name, team: team.name, lap: L });
+    (R.fx || (R.fx = [])).push({ k: 'puncture', id: car.id, t: start + raw * 0.5 });
   }
   // driver mistakes: rare, more likely when pushing, on worn tyres, in the wet or with low morale
   if (!sc && !vsc && L > 1) {
@@ -611,8 +794,10 @@ function computeLap(G, car, L) {
     if (Math.random() < pm) {
       const kind = pick(['lock', 'lock', 'wide', 'wide', 'spin']), lost = kind === 'spin' ? rnd(3, 7) : kind === 'wide' ? rnd(1, 2.5) : rnd(0.6, 1.6);
       raw += lost; if (kind === 'lock') car.wear += 0.03;
+      car.inc = (car.inc || 0) + (kind === 'spin' ? 1 : 0);
       feed(G, `${{ lock: 'LOCK-UP!', wide: 'OFF TRACK!', spin: 'SPIN!' }[kind]} ${d.name} (${team.short}) ${{ lock: 'flat-spots the tyres into the hairpin', wide: 'runs wide and loses time', spin: 'spins but keeps it off the wall' }[kind]}: ${lost.toFixed(1)} s lost.`, 'dnf', start + raw * rnd(0.2, 0.8));
       R.events.push({ k: 'mistake', who: d.name, team: team.name, kind, lost, lap: L });
+      (R.fx || (R.fx = [])).push({ k: kind, id: car.id, t: start + raw * 0.5 });
     }
   }
   // fuel: 1.5 kg a lap; short on fuel means lifting and coasting at the end
@@ -626,12 +811,12 @@ function computeLap(G, car, L) {
   if (car.box && L < R.laps) {
     pit = pitTime(G, car);
     if ((car.damage || 0) > 0 && car.damage < 50) { const fix = repairTime(car.damage); pit.stat += fix; pit.loss += fix; pit.repair = car.damage; }   // fix the damage while it's in the box
-    car.pitAt = L; car.nextTyre = car.box; car.box = null; car.pitInfo = pit;
+    car.pitAt = L; car.nextTyre = car.box; car.box = null; car.pitInfo = pit; (car.pitLaps = car.pitLaps || []).push(L);
   }
   else if (car.box && L >= R.laps) car.box = null;
   const ahead0 = !pit ? aheadOf(R, car, L, start) : null, gapAhead = ahead0 ? start - ahead0.cross[L - 1] : 99;
   car.drs = !sc && !vsc && !pit && L >= 3 && w < 0.3 && gapAhead < 1.0;       // DRS: within a second of the car ahead
-  if (car.drs) raw -= 0.3;
+  if (car.drs) raw -= rule(G, 'drs', 0.3);
   if (!sc && car.order === 'attack') raw -= 0.25;                      // radio: pick up the pace (tyres pay for it)
   if (!sc && car.order === 'defend') raw += 0.1;                       // defensive lines cost a little time
   let arr = start + raw + (pit ? pit.loss : 0);
@@ -693,6 +878,8 @@ function computeLap(G, car, L) {
             R.events.push({ k: 'contact', who: d.name, vs: dA.name, pen: pen ? 5 : 0, heavy: true, divebomb });
           }
           feed(G, txt, 'dnf', at);
+          (R.fx || (R.fx = [])).push({ k: 'contact', id: car.id, vs: A.id, t: at });
+          car.inc = (car.inc || 0) + 1;
           if (car.dnf) { arr = Infinity; break; }
           if (Math.random() < 0.5) { arr = aEnd + rnd(0.5, 2); break; }      // lost the move in the chaos
         }
@@ -703,6 +890,8 @@ function computeLap(G, car, L) {
           const sA = A.cross[L - 1], eA = aEnd, sB = start, eB = arr, lenA = eA - sA, lenB = eB - sB;
           const at = lenA !== lenB ? (sB * lenA - sA * lenB) / (lenA - lenB) : (sB + eB) / 2;
           passEvent(G, car, A, clamp(at, sB, eB));
+          car.passes = (car.passes || 0) + 1;
+          (R.fx || (R.fx = [])).push({ k: divebomb ? 'divebomb' : 'pass', id: car.id, vs: A.id, t: clamp(at, sB, eB) });
           A = aheadOf(R, car, L, A.cross[L - 1] - 1e-6);
           continue;
         }
@@ -713,13 +902,26 @@ function computeLap(G, car, L) {
     }
   }
   // incidents
-  const pFail = ((100 - team.rel) / 100) * 0.006 * (car.mode === 'push' ? 1.3 : 1) * (1 - 0.12 * ((team.staff || {}).reliability || 0));
+  wearComps(G, car, (R.kind === 'sprint' ? 0.3 : 0.88) / R.laps);
+  const compP = !sc && !car.dnf ? compHazard(G, car) / R.laps * (1 - 0.08 * ((team.staff || {}).reliability || 0)) : 0;
+  if (Math.random() < compP && isFinite(arr)) {                      // a worn engine or gearbox lets go
+    const sc2 = seatComp(G, car), e = sc2.eng[sc2.e].w, g = sc2.gb[sc2.g].w;
+    const pe = (Math.max(0, e - 80) / 20) ** 2 * 0.4, pg = (Math.max(0, g - 85) / 15) ** 2 * 0.25, engine = Math.random() < pe / Math.max(1e-9, pe + pg);
+    (engine ? sc2.eng[sc2.e] : sc2.gb[sc2.g]).dead = true;
+    const f = rnd(0.1, 0.9);
+    car.dnf = { t: start + raw * f, f, cause: engine ? 'engine failure' : 'gearbox failure', comp: true };
+    R.events.push({ k: 'failure', who: d.name, team: team.name, part: engine ? 'engine' : 'gearbox', wear: Math.round(engine ? e : g) });
+    (R.fx || (R.fx = [])).push({ k: 'fail', id: car.id, t: car.dnf.t });
+    arr = Infinity;
+  }
+  const pFail = ((100 - team.rel) / 100) * 0.0045 * (car.mode === 'push' ? 1.3 : 1) * (1 - 0.12 * ((team.staff || {}).reliability || 0));
   const pCrash = sc || vsc ? 0 : 0.0006 + Math.max(0, 90 - d.cons) * 0.00008 + w * 0.006 * (1.2 - d.wet / 100) + (car.mode === 'push' ? 0.0008 : 0) + (L === 1 ? 0.006 : 0)
     + (TYRES[car.tyre].slick && w > 0.35 ? 0.02 : 0);
   const roll = Math.random();
-  if (!car.dnf && roll < pFail + pCrash) {
+  if (!car.dnf && isFinite(arr) && roll < pFail + pCrash) {
     const f = rnd(0.1, 0.9);
-    car.dnf = { t: start + raw * f, f, cause: roll < pFail ? pick(['engine failure', 'gearbox failure', 'hydraulics issue', 'brake failure']) : pick(['crash', 'spin into the wall', 'collision damage']) };
+    car.dnf = { t: start + raw * f, f, cause: roll < pFail ? pick(['hydraulics issue', 'brake failure', 'electrical problem', 'water leak', 'power loss']) : pick(['crash', 'spin into the wall', 'collision damage']) };
+    (R.fx || (R.fx = [])).push({ k: roll < pFail ? 'fail' : 'crash', id: car.id, t: car.dnf.t });
     arr = Infinity;
   }
   if (car.dnf && car.dnf.t < arr) arr = Infinity;
@@ -875,8 +1077,15 @@ function completeLap(G, car) {
     if (!car.used.includes(car.tyre)) car.used.push(car.tyre);
     if (!TYRES[car.tyre].slick) car.wetUsed = true;
     car.pitAt = null; car.nextTyre = null;
-    if (team.owner !== null || p.slow)
-      feed(G, `${d.code} (${team.short}) pits for ${TYRES[car.tyre].name}s: ${(p.stat || 2.5).toFixed(1)} s stop${p.slow ? '. SLOW STOP, that hurts!' : '.'}`, 'pit');
+    (car.pitTimes = car.pitTimes || []).push(+(p.stat || 2.5).toFixed(2));
+    if (p.err) {
+      const T = { wheel: `a stuck wheel nut! The rear-left won't come off`, jack: 'the front jack slips and the car is dropped late', release: 'UNSAFE RELEASE into the path of another car. 5-SECOND PENALTY', tyres: "the tyres aren't ready! The crew scramble" };
+      if (p.err === 'release') car.pen += 5;
+      feed(G, `PIT DRAMA for ${d.name} (${team.short}): ${T[p.err]}. ${(p.stat || 2.5).toFixed(1)} s stop.`, 'dnf');
+      R.events.push({ k: 'piterr', who: d.name, team: team.name, kind: p.err, lost: +(p.lost || 0).toFixed(1) });
+      (R.fx || (R.fx = [])).push({ k: 'piterr', id: car.id, t: car.cross[L] - (p.loss || 20) * 0.5 });
+    } else if (team.owner !== null)
+      feed(G, `${d.code} (${team.short}) pits for ${TYRES[car.tyre].name}s: ${(p.stat || 2.5).toFixed(1)} s stop.`, 'pit');
   }
   const lead = leaderLap(R);
   if (lead > R.leaderLap) {
@@ -943,6 +1152,10 @@ function makeNews(G, R, rows) {
   if (ev.some((e) => e.k === 'sc' || e.k === 'vsc')) add('RACE', 'Safety car shakes things up', 'Cheap pit stops under caution reshuffled the order.');
   const mistakes = ev.filter((e) => e.k === 'mistake' && e.kind === 'spin');
   if (mistakes.length) add('HIGHLIGHT', `Spin for ${mistakes[0].who}`, `${mistakes[0].who} looped it on lap ${mistakes[0].lap} and lost ${mistakes[0].lost.toFixed(1)} s.`);
+  for (const e of ev.filter((e) => e.k === 'failure').slice(0, 2)) add('DNF', `${e.part === 'engine' ? 'Engine' : 'Gearbox'} failure for ${e.who}`, `${e.team}'s ${e.part} gave up at ${e.wear}% worn. Somebody should have swapped it.`);
+  for (const e of ev.filter((e) => e.k === 'gridpen').slice(0, 2)) add('PENALTY', `${e.who}: ${e.pen === 'pit lane' ? 'pit lane start' : `${e.pen}-place grid penalty`}`, `${e.team} went over the engine allocation.`);
+  const pe = ev.filter((e) => e.k === 'piterr').sort((a, b) => b.lost - a.lost)[0];
+  if (pe) add('HIGHLIGHT', `Pit stop nightmare for ${pe.who}`, { wheel: 'A stuck wheel nut', jack: 'A slipping front jack', release: 'An unsafe release and a 5-second penalty', tyres: "Tyres that weren't ready" }[pe.kind] + ` cost ${pe.team} ${pe.lost.toFixed(1)} s.`);
   if (Math.random() < 0.6) { const [tag, body] = pick(NEWS_FUN)(G, w); add('FUN', tag, body); }
   return out;
 }
@@ -1018,7 +1231,7 @@ function raceView(G) {
     return {
       ti: R.ti, laps: R.laps, lap: 0, t: 0, speed: R.speed, paused: false, countdown: R.countdown, over: false, sc: false, kind: R.kind, minStops: R.minStops,
       w: +R.W.w0.toFixed(2), forecast: R.W.forecast, fastest: null,
-      cars: grid.map((c) => { const d = getDriver(G, c); return { id: c.id, ti: c.ti, di: c.di, code: d.code, name: d.name, pos: c.grid, grid: c.grid, tyre: c.tyre, fuel: c.fuel, auto: c.auto, ovr: ovrOf(d), home: isHome(getTeam(G, c), d, R.track.gp), q: c.q, qElim: c.qElim, qgap: c.q != null && grid[0].q != null ? +(c.q - grid[0].q).toFixed(3) : null }; }),
+      cars: grid.map((c) => { const d = getDriver(G, c); return { id: c.id, ti: c.ti, di: c.di, code: d.code, name: d.name, pos: c.grid, grid: c.grid, qpos: c.qpos, gridPen: c.gridPen || 0, pitlane: !!c.pitlane, comp: compView(G, c), tyre: c.tyre, fuel: c.fuel, auto: c.auto, ovr: ovrOf(d), home: isHome(getTeam(G, c), d, R.track.gp), q: c.q, qElim: c.qElim, qgap: c.q != null && grid[0].q != null ? +(c.q - grid[0].q).toFixed(3) : null }; }),
     };
   }
   const { order, pr } = standingOrder(R, t);
@@ -1030,7 +1243,7 @@ function raceView(G) {
       id: c.id, ti: c.ti, di: c.di, code: d.code, name: d.name, pos: i + 1, grid: c.grid, lap: c.lap, st: c.status,
       s: c.cross[L - 1], e: isFinite(c.cross[L]) ? c.cross[L] : null, p: c.pure[L] || null, pit: !!c.pitArr[L],
       dnfT: c.dnf ? c.dnf.t : null, dnfF: c.dnf ? c.dnf.f : null, dnfCause: c.dnf ? c.dnf.cause : null,
-      drs: !!c.drs && c.status === 'run', order: c.order || null, damage: c.damage || 0, pen: c.pen || 0, fuelLeft: c.fuelLeft, morale: d.morale || 'med', ovr: ovrOf(d), home: isHome(tm, d, R.track.gp), radioMsg: c.radioMsg || null, tyre: c.tyre, wear: +c.wear.toFixed(3), w0: +(c.w0 ?? 0).toFixed(3), age: c.age, stops: c.stops, mode: c.mode, auto: c.auto, df: c.df,
+      drs: !!c.drs && c.status === 'run', order: c.order || null, comp: compView(G, c), pitlane: !!c.pitlane, gridPen: c.gridPen || 0, damage: c.damage || 0, pen: c.pen || 0, fuelLeft: c.fuelLeft, morale: d.morale || 'med', ovr: ovrOf(d), home: isHome(tm, d, R.track.gp), radioMsg: c.radioMsg || null, tyre: c.tyre, wear: +c.wear.toFixed(3), w0: +(c.w0 ?? 0).toFixed(3), age: c.age, stops: c.stops, mode: c.mode, auto: c.auto, df: c.df,
       sec: c.sec[L] || null, lsec: c.sec[L - 1] || null, bsec: c.bsec, pst: c.pitArr[L] && c.pitInfo ? +c.pitInfo.stat.toFixed(2) : null, po: !!c.pitArr[L - 1],
       box: c.pitAt === L ? c.nextTyre : c.box, boxLap: c.pitAt === L ? L : c.box ? L + 1 : null,
       last: c.last, best: c.best, used: c.used, wetUsed: c.wetUsed,
@@ -1044,9 +1257,15 @@ function raceView(G) {
     ti: R.ti, laps: R.laps, lap: lead, t, speed: R.speed, paused: R.paused, countdown: R.countdown, over: R.over,
     sc: !!R.sc, vsc: !!R.vsc, kind: R.kind, minStops: R.minStops, wprof: wetProfile(R.W, Math.max(1, lead)).map((x) => +x.toFixed(2)), wnext: wetProfile(R.W, Math.max(1, lead) + 3).map((x) => +x.toFixed(2)), cell: R.W.cell && R.W.rain ? { c: +((R.W.cell.c + R.W.cell.drift * Math.max(1, lead) + 10) % 1).toFixed(3), width: R.W.cell.width, full: R.W.cell.full } : null,
     w: +wetness(R.W, Math.max(1, lead)).toFixed(2), forecast: R.W.forecast, fastest: R.fastest, bsec: R.bsec || [null, null, null], cars,
+    fx: (R.fx || []).filter((f) => f.t > t - 12).slice(-40).map((f) => ({ ...f, t: +f.t.toFixed(2) })),
   };
 }
 
+function compView(G, c) {
+  const sc = seatComp(G, c);
+  if (!sc) return null;
+  return { e: Math.round(sc.eng[sc.e].w), g: Math.round(sc.gb[sc.g].w), mode: sc.mode, risk: +compHazard(G, c).toFixed(2) };
+}
 function adviceFor(G, c) {
   const R = G.race;
   if (c.status === 'fin') return 'Chequered flag. Car home.';
@@ -1089,7 +1308,7 @@ function finishRace(G) {
   const rows = cls.map((c, i) => {
     const d = getDriver(G, c), t = getTeam(G, c), classified = c.status === 'fin' && !c.dsq;
     let pts = classified ? (sprint ? SPRINT_PTS[i] || 0 : i < 10 ? PTS[i] : 0) : 0;
-    const fl = !sprint && R.fastest.car === c.id && i < 10 && classified;
+    const fl = !sprint && R.fastest.car === c.id && i < 10 && classified && !rule(G, 'noFL', false);
     if (fl) pts += 1;
     d.points += pts; t.points += pts;
     if (!sprint && i === 0) d.wins++;
@@ -1097,10 +1316,12 @@ function finishRace(G) {
     const gap = c.dsq ? 'DSQ (no pit stop)' : i === 0 ? fmtLap(c.total) : c.status === 'dnf' ? `DNF (${c.dnf.cause})`
       : c.lap < winner.lap ? `+${winner.lap - c.lap} lap${winner.lap - c.lap > 1 ? 's' : ''}` : `+${(c.total + c.pen - winner.total - winner.pen).toFixed(3)}`;
     return { pos: i + 1, id: c.id, ti: c.ti, di: c.di, code: d.code, name: d.name, team: t.name, color: t.color, grid: c.grid,
-      gap, pts, fl, stops: c.stops, pen: c.pen, best: c.best, dnf: c.status === 'dnf' || !!c.dsq, dsq: !!c.dsq, damage: c.damage || 0 };
+      gap, pts, fl, stops: c.stops, pen: c.pen, best: c.best, dnf: c.status === 'dnf' || !!c.dsq, dsq: !!c.dsq, damage: c.damage || 0,
+      passes: c.passes || 0, inc: c.inc || 0, qpos: c.qpos || c.grid, pits: c.pitTimes || [], cause: c.dnf ? c.dnf.cause : null, comp: !!(c.dnf && c.dnf.comp) };
   });
   if (sprint) {                                           // sprint: points only, then on to the grand prix qualifying
     G.results = { round: G.round, ti: R.ti, rows, money: {}, sprint: true, fastest: null };
+    G.lastSprint = { round: G.round, pts: Object.fromEntries(rows.map((r) => [r.code, r.pts])) };
     G.news = [...makeNews(G, R, rows), ...(G.news || [])].slice(0, 80);
     G.phase = 'results'; G.ready = {};
     return;
@@ -1122,7 +1343,12 @@ function finishRace(G) {
   for (const t of G.teams) if (t.obj) money[t.i].obj = { txt: t.obj.txt, done: t.obj.done, reward: t.obj.reward };
   G.results = { round: G.round, ti: R.ti, rows, money, fastest: R.fastest.car != null ? { code: getDriver(G, R.cars[R.fastest.car]).code, t: R.fastest.t } : null };
   G.news = [...makeNews(G, R, rows), ...(G.news || [])].slice(0, 80);
-  G.history.push({ ti: R.ti, winner: rows[0].code, wteam: rows[0].team, rows: rows.map((r) => [r.id, r.pos, r.pts, r.dsq ? 2 : r.dnf ? 1 : 0]) });
+  const sp = G.lastSprint && G.lastSprint.round === G.round ? G.lastSprint.pts : {};
+  G.history.push({ ti: R.ti, round: G.round, winner: rows[0].code, wteam: rows[0].team, events: R.events.filter((e) => ['piterr', 'gridpen', 'failure', 'contact', 'doublednf', 'mistake', 'puncture'].includes(e.k)).length,
+    rows: rows.map((r) => ({ id: r.id, ti: r.ti, di: r.di, code: r.code, pos: r.pos, pts: r.pts + (sp[r.code] || 0), st: r.dsq ? 2 : r.dnf ? 1 : 0, g: r.grid, q: r.qpos, s: r.stops, pa: r.passes, inc: r.inc, pit: r.pits, pen: r.pen, fl: r.fl ? 1 : 0, comp: r.comp ? 1 : 0 })) });
+  for (const r of rows) { const d = G.teams[r.ti].drivers[r.di]; if (d) { d.starts = (d.starts || 0) + 1; d.careerPts = (d.careerPts || 0) + r.pts; if (r.pos === 1 && !r.dnf) d.careerWins = (d.careerWins || 0) + 1; if (r.pos <= 3 && !r.dnf) d.careerPod = (d.careerPod || 0) + 1; } }
+  makePress(G, R, rows);
+  makeDotd(G, rows);
   G.phase = 'results';
   G.ready = {};
 }
@@ -1132,7 +1358,7 @@ function buy(G, ti, k) {
   if (!u) return false;
   if (u.max != null && t.lv[k] >= u.max) return false;
   const cost = upgradeCost(k, t.lv[k], t);
-  if (t.money < cost || (t.capCar || 0) + cost > CAP_CAR) return false;
+  if (t.money < cost || (t.capCar || 0) + cost > capCar(G)) return false;
   t.capCar = +((t.capCar || 0) + cost).toFixed(1);
   t.money = +(t.money - cost).toFixed(1);
   t.spentRound = +((t.spentRound || 0) + cost).toFixed(1);
@@ -1182,13 +1408,14 @@ function aiSpend(G, t) {
 }
 
 function nextRound(G) {
+  resolveDotd(G);
   G.round++;
   G.race = null; G.ready = {};
   deliverUpgrades(G);
   growYoung(G);
   if (G.round % 2 === 0 || !G.staffMarket) refreshStaffMarket(G);
   G.phase = G.round >= G.calendar.length ? 'final' : 'hq';
-  if (G.phase === 'final') seasonPrizes(G);
+  if (G.phase === 'final') { resolvePress(G); seasonPrizes(G); }
   else for (const t of G.teams) if (t.owner) refreshOffers(G, t);
 }
 
@@ -1202,7 +1429,7 @@ function train(G, ti, di, stat) {
   const t = G.teams[ti], d = t && t.drivers[di];
   if (!d || !TRAIN[stat] || d[stat] >= 99) return false;
   const cost = trainCost(d, t);
-  if (t.money < cost || (t.capDrv || 0) + cost > CAP_DRV) return false;
+  if (t.money < cost || (t.capDrv || 0) + cost > capDrv(G)) return false;
   t.capDrv = +((t.capDrv || 0) + cost).toFixed(1);
   t.money = +(t.money - cost).toFixed(1);
   t.spentRound = +((t.spentRound || 0) + cost).toFixed(1);
@@ -1328,7 +1555,205 @@ function seasonPrizes(G) {
   drivers.slice(0, 3).forEach((x, i) => { const o = out.find((y) => y.ti === x.t.i); o.drv += DRIVER_PRIZE[i]; o.drvNames.push(`P${i + 1} ${x.d.name}`); });
   for (const o of out) G.teams[o.ti].money = +(G.teams[o.ti].money + o.prize + o.drv).toFixed(1);
   G.seasonPrize = out;
+  makeAwards(G, teams, drivers);
 }
+const ownerOf = (G, t) => { const p = G.players.find((x) => x.id === t.owner); return p ? p.name : null; };
+// season awards, and this career's entry in the hall of fame
+function makeAwards(G, teams, drivers) {
+  const agg = {};                                                  // per driver code over the season's grands prix
+  for (const h of G.history || []) for (const r of h.rows || []) {
+    if (!r || typeof r !== 'object') continue;
+    const a = (agg[r.code] = agg[r.code] || { code: r.code, ti: r.ti, pa: 0, inc: 0, dnf: 0, races: 0, gained: 0, pts: 0 });
+    a.ti = r.ti; a.pa += r.pa || 0; a.inc += r.inc || 0; a.dnf += r.st ? 1 : 0; a.races++; a.pts += r.pts || 0; if (!r.st) a.gained += (r.g || 0) - r.pos;
+  }
+  const dByCode = (c) => { for (const t of G.teams) for (const d of t.drivers) if (d.code === c) return { d, t }; return null; };
+  const A = [];
+  const add = (k, title, who, t, txt) => { if (who) A.push({ k, title, who, team: t ? t.name : '', color: t ? t.color : '#888', owner: t ? ownerOf(G, t) : null, txt }); };
+  const champ = drivers[0], cons = teams[0];
+  add('wdc', "Drivers' Champion", champ.d.name, champ.t, `${champ.d.points} points, ${champ.d.wins} win${champ.d.wins === 1 ? '' : 's'}`);
+  add('wcc', "Constructors' Champion", cons.name, cons, `${cons.points} points`);
+  const list = Object.values(agg);
+  const best = (f, min = 1) => list.filter((a) => f(a) >= min).sort((a, b) => f(b) - f(a))[0];
+  const ov = best((a) => a.pa); if (ov) { const x = dByCode(ov.code); if (x) add('ovt', 'Overtaker of the Year', x.d.name, x.t, `${ov.pa} overtakes`); }
+  const fan = G.teams.flatMap((t) => t.drivers.map((d) => ({ d, t }))).filter((x) => x.d.dotdS).sort((a, b) => b.d.dotdS - a.d.dotdS)[0];
+  if (fan) add('fan', 'Fan Favourite', fan.d.name, fan.t, `Driver of the Day ${fan.d.dotdS} time${fan.d.dotdS > 1 ? 's' : ''}`);
+  const young = drivers.filter((x) => (x.d.age || 30) <= 23).sort((a, b) => b.d.points - a.d.points)[0];
+  if (young) add('young', 'Young Driver of the Year', young.d.name, young.t, `${young.d.points} points at ${young.d.age}`);
+  const ch = best((a) => a.gained, 1); if (ch) { const x = dByCode(ch.code); if (x) add('charge', 'Charger of the Year', x.d.name, x.t, `${ch.gained} places gained from the grid`); }
+  const pit = G.teams.map((t) => { const ps = (G.history || []).flatMap((h) => (h.rows || []).filter((r) => r && r.ti === t.i).flatMap((r) => r.pit || [])); return { t, n: ps.length, avg: ps.length ? ps.reduce((a, b) => a + b, 0) / ps.length : 99 }; })
+    .filter((x) => x.n >= 3).sort((a, b) => a.avg - b.avg)[0];
+  if (pit) add('pit', 'Pit Crew of the Year', pit.t.name, pit.t, `${pit.avg.toFixed(2)} s average stop`);
+  const over = teams.map((t, i) => ({ t, d: (t.startRank ?? i) - i })).sort((a, b) => b.d - a.d)[0];
+  if (over && over.d > 0) add('over', 'Overachievers', over.t.name, over.t, `${over.d} place${over.d > 1 ? 's' : ''} above where their car started the year`);
+  const wreck = best((a) => a.inc, 2); if (wreck) { const x = dByCode(wreck.code); if (x) add('wreck', 'Wrecking Ball', x.d.name, x.t, `${wreck.inc} incidents. The marshals know him by name`); }
+  const iron = list.filter((a) => a.races >= Math.max(2, (G.history || []).length * 0.8)).sort((a, b) => a.dnf - b.dnf || b.pts - a.pts)[0];
+  if (iron) { const x = dByCode(iron.code); if (x) add('iron', 'Mr Reliable', x.d.name, x.t, `${iron.dnf} DNF${iron.dnf === 1 ? '' : 's'} all year`); }
+  G.awards = A;
+  for (const x of drivers.slice(0, 1)) x.d.titles = (x.d.titles || 0) + 1;
+  for (const t of G.teams) {
+    t.career = t.career || { seasons: 0, wins: 0, podiums: 0, points: 0, titles: 0, ctitles: 0, best: 99 };
+    const pos = teams.indexOf(t) + 1;
+    Object.assign(t.career, { seasons: t.career.seasons + 1, wins: t.career.wins + t.drivers.reduce((a, d) => a + d.wins, 0), podiums: t.career.podiums + t.drivers.reduce((a, d) => a + d.podiums, 0),
+      points: t.career.points + t.points, ctitles: t.career.ctitles + (pos === 1 ? 1 : 0), titles: t.career.titles + (champ.t === t ? 1 : 0), best: Math.min(t.career.best, pos) });
+  }
+  G.hall = G.hall || [];
+  G.hall.unshift({ key: `${G.code || 'G'}-${G.created || 0}-${G.season}`, season: G.season, year: 2025 + (G.season || 1), at: Date.now(),
+    champ: { name: champ.d.name, team: champ.t.name, color: champ.t.color, owner: ownerOf(G, champ.t), pts: champ.d.points },
+    cons: { team: cons.name, color: cons.color, owner: ownerOf(G, cons), pts: cons.points },
+    awards: A.filter((a) => !['wdc', 'wcc'].includes(a.k)).map((a) => ({ title: a.title, who: a.who, owner: a.owner })),
+    players: G.players.map((p) => { const t = G.teams.find((x) => x.owners && x.owners.includes(p.id)); return { name: p.name, team: t ? t.name : '-', pos: t ? teams.indexOf(t) + 1 : null, pts: t ? t.points : 0 }; }) });
+  G.hall = G.hall.slice(0, 40);
+}
+
+/* ---------------- press conferences ---------------- */
+// after every grand prix each team faces one question; the answer moves morale and the sponsors
+function setMorale(d, m, races = 2) { if (!d) return; d.morale = m; d.moraleRaces = m === 'med' ? 0 : races; }
+function makePress(G, R, rows) {
+  G.press = {};
+  for (const t of G.teams) {
+    const mine = rows.filter((r) => r.ti === t.i).sort((a, b) => a.pos - b.pos), [a, b] = mine;
+    if (!a) continue;
+    const d1 = t.drivers[a.di], d2 = b ? t.drivers[b.di] : null, ev = R.events;
+    const clash = ev.some((e) => (e.k === 'forced' || e.k === 'refuse') && e.team === t.name);
+    const rivalHit = ev.find((e) => (e.k === 'contact' || e.k === 'doublednf') && (e.who === d1.name || (d2 && e.who === d2.name)) && G.teams.some((o) => o !== t && o.owner && o.drivers.some((x) => x.name === e.vs)));
+    const fail = mine.find((r) => r.comp);
+    const pitErr = ev.find((e) => e.k === 'piterr' && e.team === t.name);
+    let q;
+    if (a.pos === 1 && !a.dnf) q = { k: 'win', q: `A brilliant win for ${d1.name}. What made the difference today?`, o: [
+      { txt: 'The car was a rocket. Credit to everyone back at the factory.', fx: { money: 0.8 }, eff: 'Sponsors love it: +$0.8M' },
+      { txt: `${d1.name} drove like a champion. Nobody else wins that race.`, fx: { mor: [[a.di, 'high']], ...(d2 ? { mor2: [[b.di, 'med']] } : {}) }, eff: `${d1.code} morale HIGH${d2 ? `, ${d2.code} feels a bit ignored` : ''}` },
+      { txt: 'We were lucky. There is still a lot of work to do.', fx: { rel: 1 }, eff: 'The factory gets the message: +1 reliability' }] };
+    else if (clash && d2) q = { k: 'clash', q: 'Your drivers were fighting each other on the radio today. Who is your number one?', o: [
+      { txt: `${d1.name}. He delivers when it matters.`, fx: { mor: [[a.di, 'high'], [b.di, 'low']] }, eff: `${d1.code} morale HIGH, ${d2.code} LOW` },
+      { txt: 'They are equal. They can race each other.', fx: {}, eff: 'Nothing changes' },
+      { txt: `${d2.name} is the future of this team.`, fx: { mor: [[b.di, 'high'], [a.di, 'low']] }, eff: `${d2.code} morale HIGH, ${d1.code} LOW` }] };
+    else if (rivalHit) q = { k: 'rival', q: `${rivalHit.who} and ${rivalHit.vs} came together today. Whose fault was it?`, o: [
+      { txt: 'Clearly theirs. That was shocking driving.', fx: { mor: [[mine.find((r) => t.drivers[r.di] && t.drivers[r.di].name === rivalHit.who)?.di ?? a.di, 'high']], drama: rivalHit.vs }, eff: 'Your driver feels backed (morale HIGH). The other team will read this.' },
+      { txt: 'A racing incident. These things happen.', fx: {}, eff: 'Nothing changes' },
+      { txt: 'Ours. We will apologise to them.', fx: { money: 0.6 }, eff: 'Fair play: +$0.6M from the sponsors' }] };
+    else if (fail) q = { k: 'fail', q: `Another ${fail.cause}. Are you worried about reliability?`, o: [
+      { txt: 'Yes. We are pushing our engine people very hard.', fx: { rel: 1 }, eff: '+1 reliability' },
+      { txt: 'No. Bad luck, that is racing.', fx: {}, eff: 'Nothing changes' },
+      { txt: 'Our engine supplier has some explaining to do.', fx: { rel: 2, money: -0.6 }, eff: '+2 reliability, but it costs $0.6M to sort out' }] };
+    else if (pitErr) q = { k: 'pit', q: 'That pit stop cost you dearly. What happened?', o: [
+      { txt: 'Human error. We win and lose as a team.', fx: { mor: [[a.di, 'med']] }, eff: 'The crew appreciates it' },
+      { txt: 'Unacceptable. Heads will roll.', fx: { money: -0.3 }, eff: '-$0.3M in extra pit stop practice' },
+      { txt: 'Honestly? The wheel gun has a mind of its own.', fx: { money: 0.3 }, eff: 'The internet loves it: +$0.3M' }] };
+    else if (mine.every((r) => r.dnf || r.pos > 10)) q = { k: 'bad', q: `A tough day for ${t.name}. Where did it go wrong?`, o: [
+      { txt: 'We let our drivers down. That is on the team.', fx: { mor: [[a.di, d1.morale === 'low' ? 'med' : d1.morale], ...(d2 ? [[b.di, d2.morale === 'low' ? 'med' : d2.morale]] : [])] }, eff: 'Drivers feel backed (low morale lifted)' },
+      { txt: `${(d2 && b.pos < 99 ? d2 : d1).name} has to do better.`, fx: { mor: [[(d2 ? b : a).di, 'low']] }, eff: `${(d2 || d1).code} morale LOW` },
+      { txt: 'The car is just not quick enough. We need upgrades.', fx: { money: -0.8 }, eff: 'Sponsors get nervous: -$0.8M' }] };
+    else q = { k: 'mid', q: a.pos <= 3 ? `A podium for ${d1.name}. Happy?` : 'Points on the board today. Happy with that?', o: [
+      { txt: 'Solid. We take it and move on.', fx: {}, eff: 'Nothing changes' },
+      { txt: 'Not good enough. We are here to win.', fx: { mor: [[a.di, 'high']], money: -0.3 }, eff: `${d1.code} fired up (morale HIGH), -$0.3M on extra testing` },
+      { txt: 'The car is getting better every week.', fx: { money: 0.5 }, eff: 'Sponsors like that: +$0.5M' }] };
+    G.press[t.i] = { ...q, ans: null, gp: R.track.gp, r: G.round + 1 };
+    if (!t.owner) answerPress(G, t.i, Math.floor(Math.random() * 3), true);   // AI principals answer on the spot
+  }
+}
+function answerPress(G, ti, i, ai) {
+  const P = G.press && G.press[ti], t = G.teams[ti];
+  if (!P || P.ans != null || !P.o[i]) return false;
+  P.ans = i;
+  const o = P.o[i], fx = o.fx || {};
+  for (const [di, m] of fx.mor || []) setMorale(t.drivers[di], m);
+  for (const [di, m] of fx.mor2 || []) if (t.drivers[di] && t.drivers[di].morale === 'high') setMorale(t.drivers[di], m);
+  if (fx.money) t.money = +(t.money + fx.money).toFixed(1);
+  if (fx.rel) t.rel = Math.min(99, t.rel + fx.rel);
+  if (!ai || P.k === 'win' || P.k === 'clash' || Math.random() < 0.2) {
+    const who = ownerOf(G, t) || `${t.short} boss`;
+    G.news = [{ r: P.r || G.round + 1, gp: P.gp || '', tag: 'PRESS', title: `${who} (${t.name}): "${o.txt}"`,
+      body: fx.drama ? `Asked about ${fx.drama}. That will not go down well in the other garage.` : P.q, at: Date.now() }, ...(G.news || [])].slice(0, 80);
+  }
+  return true;
+}
+function resolvePress(G) { for (const k of Object.keys(G.press || {})) if (G.press[k].ans == null) G.press[k].ans = -1; }   // skipped: "no comment", nothing changes
+
+/* ---------------- driver of the day ---------------- */
+function makeDotd(G, rows) {
+  const sc = rows.map((r) => ({ r, s: (r.dnf ? -10 : 0) + Math.max(0, (r.grid || 0) - r.pos) * 1 + (r.pos === 1 ? 4 : r.pos <= 3 ? 2 : r.pos <= 10 ? 0.8 : 0) + (r.passes || 0) * 0.35 + gauss() * 1.2 }))
+    .sort((a, b) => b.s - a.s).slice(0, 5);
+  const ex = sc.map((x) => Math.exp(x.s / 2.5)), tot = ex.reduce((a, b) => a + b, 0);
+  G.dotd = { round: G.round, cands: sc.map((x, i) => ({ id: x.r.id, ti: x.r.ti, di: x.r.di, code: x.r.code, name: x.r.name, team: x.r.team, color: x.r.color, grid: x.r.grid, pos: x.r.pos, fan: +(ex[i] / tot).toFixed(3) })), votes: {}, winner: null };
+}
+function voteDotd(G, pid, id) {
+  const D = G.dotd;
+  if (!D || D.winner || !D.cands.some((c) => c.id === id)) return false;
+  D.votes[pid] = id; return true;
+}
+function dotdShares(G) {
+  const D = G.dotd; if (!D) return [];
+  const n = Object.keys(D.votes).length, np = Math.max(1, G.players.length);
+  return D.cands.map((c) => { const v = Object.values(D.votes).filter((x) => x === c.id).length; return { ...c, votes: v, share: n ? c.fan * 0.55 + (v / np) * 0.45 : c.fan }; });
+}
+function resolveDotd(G) {
+  const D = G.dotd;
+  if (!D || D.winner) return;
+  const sh = dotdShares(G).sort((a, b) => b.share - a.share), w = sh[0];
+  if (!w) return;
+  D.winner = w.id;
+  const t = G.teams[w.ti], d = t.drivers[w.di];
+  if (d) { d.dotdS = (d.dotdS || 0) + 1; d.dotd = (d.dotd || 0) + 1; setMorale(d, d.morale === 'low' ? 'med' : 'high'); }
+  (t.stats = t.stats || {}).dotd = (t.stats.dotd || 0) + 1;
+  G.news = [{ r: G.round + 1, gp: TRACKS[G.calendar[G.round]].gp, tag: 'DOTD', title: `Driver of the Day: ${w.name}`, body: `${Math.round(w.share * 100)}% of the vote for ${w.name} (${w.team}), P${w.grid} to P${w.pos}.`, at: Date.now() }, ...(G.news || [])].slice(0, 80);
+}
+
+/* ---------------- aging and retirement ---------------- */
+function ageAndRetire(G) {
+  const all = [...G.teams.flatMap((t) => t.drivers), ...(G.market || [])];
+  for (const d of all) {
+    d.age = (d.age || 24) + 1;
+    const fade = d.age >= 37 ? 3 : d.age >= 34 ? 2 : d.age >= 31 ? 1 : 0;      // reflexes and stamina go first
+    for (let k = 0; k < fade; k++) if (Math.random() < 0.7) { const s = pick(['pace', 'quali', 'fit', 'starts', 'brake']); d[s] = Math.max(60, d[s] - 1); }
+    if (d.age <= 24 && !d.pot && Math.random() < 0.6) { const s = pick(SKILL_KEYS); d[s] = Math.min(97, d[s] + 1); }   // still learning
+  }
+  const gone = [];
+  for (const t of G.teams) t.drivers.forEach((d, i) => {
+    const ovr = ovrOf(d), p = d.age >= 35 ? 0.18 + (d.age - 35) * 0.13 + (ovr < 86 ? 0.15 : 0) : d.age >= 32 && ovr < 83 ? 0.25 : 0;
+    if (Math.random() >= p) return;
+    G.market = G.market || [];
+    G.market.sort((a, b) => (b.tier === 'F1') - (a.tier === 'F1') || ovrOf(b) - ovrOf(a));
+    const nd = G.market.shift() || { ...withSkills(D(`${pick(FIRST)} ${pick(LAST)}`, 'NEW', 80, 80, 80, 80)), age: 21, points: 0, wins: 0, podiums: 0, trained: 0 };
+    t.drivers[i] = { ...nd, points: 0, wins: 0, podiums: 0, contract: { years: 2, salary: baseSalary(nd) }, morale: 'med' };
+    gone.push({ name: d.name, age: d.age, team: t.name, wins: d.careerWins || 0, pts: d.careerPts || 0, titles: d.titles || 0, by: nd.name });
+  });
+  G.market = (G.market || []).filter((d) => !(d.age >= 36 && Math.random() < 0.5));
+  G.retired = [...gone, ...(G.retired || [])].slice(0, 40);
+  G.retiredNow = gone;
+  for (const x of gone) G.news = [{ r: 0, gp: `Season ${G.season}`, tag: 'RETIRED', title: `${x.name} retires at ${x.age}`, body: `${x.team} bring in ${x.by}. ${x.wins ? `${x.wins} wins in this career. ` : ''}Thanks for the memories.`, at: Date.now() }, ...(G.news || [])].slice(0, 80);
+}
+
+/* ---------------- deals between players ---------------- */
+// swap drivers (with cash either way) or just send money; the other player has to accept
+function proposeDeal(G, from, to, offer) {
+  const A = G.teams[from], B = G.teams[to];
+  if (!A || !B || from === to || !A.owner || !B.owner) return { ok: false, why: 'Deals are between two players.' };
+  const give = offer.give == null ? null : +offer.give, get = offer.get == null ? null : +offer.get, cash = clamp(+offer.cash || 0, -80, 80);
+  if ((give == null) !== (get == null)) return { ok: false, why: 'Drivers move as a swap: pick one of yours and one of theirs.' };
+  if (give != null && (!A.drivers[give] || !B.drivers[get])) return { ok: false };
+  if (give == null && !cash) return { ok: false, why: 'An empty deal.' };
+  G.deals = (G.deals || []).filter((x) => x.status === 'open' || G.round - x.round < 3);
+  if (G.deals.filter((x) => x.status === 'open' && x.from === from).length >= 3) return { ok: false, why: 'You have 3 open offers already.' };
+  const id = (G.dealId = (G.dealId || 0) + 1);
+  G.deals.push({ id, from, to, give, get, giveName: give != null ? A.drivers[give].name : null, getName: get != null ? B.drivers[get].name : null, cash, note: String(offer.note || '').slice(0, 80), status: 'open', round: G.round });
+  return { ok: true, id };
+}
+function answerDeal(G, id, yes) {
+  const x = (G.deals || []).find((y) => y.id === id && y.status === 'open');
+  if (!x) return { ok: false };
+  const A = G.teams[x.from], B = G.teams[x.to];
+  if (!yes) { x.status = 'declined'; return { ok: true, msg: `${B.name} turn down ${A.name}'s offer.` }; }
+  if (x.give != null && (A.drivers[x.give]?.name !== x.giveName || B.drivers[x.get]?.name !== x.getName)) { x.status = 'void'; return { ok: false, why: 'The drivers have moved since the offer was made.' }; }
+  const payer = x.cash > 0 ? A : B, amt = Math.abs(x.cash);
+  if (amt && payer.money < amt) return { ok: false, why: `${payer.name} can't afford it.` };
+  if (amt) { payer.money = +(payer.money - amt).toFixed(1); const rec = payer === A ? B : A; rec.money = +(rec.money + amt).toFixed(1); }
+  if (x.give != null) { const dA = A.drivers[x.give], dB = B.drivers[x.get]; A.drivers[x.give] = dB; B.drivers[x.get] = dA; }
+  x.status = 'accepted';
+  const body = x.give != null ? `${x.giveName} joins ${B.name}, ${x.getName} goes to ${A.name}${amt ? `, with ${'$'}${amt}M going to ${payer === A ? B.name : A.name}` : ''}.` : `${A.name} ${x.cash > 0 ? 'send' : 'receive'} ${'$'}${amt}M ${x.cash > 0 ? 'to' : 'from'} ${B.name}.`;
+  G.news = [{ r: G.round + 1, gp: 'Paddock', tag: 'DEAL', title: x.give != null ? `SWAP DEAL: ${x.giveName} for ${x.getName}` : `${A.name} and ${B.name} do a deal`, body: body + (x.note ? ` "${x.note}"` : ''), at: Date.now() }, ...(G.news || [])].slice(0, 80);
+  return { ok: true, msg: body };
+}
+
 
 /* ---------------- contracts ---------------- */
 // the season runs ~280 days; the contract window opens on day 60
@@ -1354,6 +1779,7 @@ function offerContract(G, ti, target, offer) {
   if (!windowOpen(G)) return { ok: false, why: 'The contract window opens on day 60.' };
   const src = G.teams[target.team], d = src && src.drivers[target.di];
   if (!d) return { ok: false };
+  if (src.owner && src.i !== ti) return { ok: false, why: `${d.name} drives for another player: make them a deal instead.` };
   if (t.money < offer.bonus) return { ok: false, why: 'Not enough money for the signing bonus.' };
   if (src.i !== ti && (t.incoming || []).some((x) => x.seat === offer.seat)) return { ok: false, why: 'You already signed someone for that seat next season.' };
   const p = acceptChance(G, ti, d, offer, src.i);
@@ -1477,6 +1903,8 @@ function teamStandings(G) { return G.teams.slice().sort((a, b) => b.points - a.p
 const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd, pick, gauss, wetLoss, wearLoss, wetClass, wetness,
   makeWeather, newGame, startSeason, newRace, startRace, advance, process, requestBox, cancelBox, raceView, progress, finishRace,
   buy, nextRound, driverStandings, teamStandings, fmtLap, feed, upgradeCost, getDriver, getTeam, engineerCall, wearRate,
+  COMP_MODES, compAlloc, compPerRace, initComps, fitComp, newComp, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
+  answerPress, resolvePress, voteDotd, dotdShares, resolveDotd, ageAndRetire, proposeDeal, answerDeal, makeAwards, AGES, ownerOf,
   needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
   refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, salaryOf, withSkills };
 if (typeof module !== 'undefined') module.exports = Sim;
