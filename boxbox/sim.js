@@ -84,11 +84,12 @@ function wetLoss(c, w) {
 }
 function wearLoss(x) {
   const h = 1 - x;                                   // tyre life left
-  return 0.5 * x + (h < 0.5 ? 12 * (0.5 - h) ** 2 + 3 * (0.5 - h) : 0) + (h < 0 ? 4 : 0);
+  return 1.1 * x + (h < 0.5 ? 12 * (0.5 - h) ** 2 + 3 * (0.5 - h) : 0) + (h < 0 ? 4 : 0);   // worn tyres cost real time: ~0.8 s at 45% life
 }
 // low / medium / high degradation tracks: 6% / 8% / 10% a lap on mediums at balanced pace
 const degClass = (track) => (track.deg >= 1.12 ? 'high' : track.deg >= 0.92 ? 'med' : 'low');
 const DEG_BASE = { low: 0.06, med: 0.08, high: 0.10 };
+const WARMUP = { S: 0.2, M: 0.45, H: 0.8 }, PEAK = { S: 0.25, M: 0.2, H: 0.1 };   // hards are slow to warm up, softs bite straight away
 const MODES = { push: { pace: 0, wear: 1.15 }, normal: { pace: 0.15, wear: 1 }, save: { pace: 0.35, wear: 0.85 } };
 const degFrac = (track) => clamp((track.deg - 0.7) / 0.6, 0, 1);
 const tyreRate = (track, c) => TYRES[c].wr[0] + (TYRES[c].wr[1] - TYRES[c].wr[0]) * degFrac(track);
@@ -440,6 +441,10 @@ function lapTime(G, car, L, w) {
   const R = G.race, d = getDriver(G, car);
   let t = R.track.base + carPerf(G, car) + driverPace(G, car);
   t += TYRES[car.tyre].pace + wearLoss(car.wear);
+  if (car.stops > 0 && TYRES[car.tyre].slick) {               // after a stop: cold tyres on the out-lap, then a lap at peak grip
+    if (car.age === 0) t += WARMUP[car.tyre];
+    else if (car.age === 1) t -= PEAK[car.tyre];
+  }
   t += wetLoss(car.tyre, w) * (1.25 - d.wet / 200) * (car.df === 'high' ? 0.9 : car.df === 'low' ? 1.08 : 1) + w * 3;
   t += 1.6 * (1 - (L - 1) / R.laps);                         // fuel burn
   t += MODES[car.mode].pace + dfLoss(R.track, car.df);
