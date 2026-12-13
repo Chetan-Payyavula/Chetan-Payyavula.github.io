@@ -79,7 +79,7 @@ button.tile:hover { background: #0e0e10; }
 .bal small { display: block; font-size: .62rem; font-weight: 800; color: #fff; letter-spacing: .06em; }
 .bal b { color: var(--green); font-size: 1.15rem; }
 .season { text-align: right; } .season b { display: block; font-weight: 900; } .season small { font-weight: 700; color: #fff; }
-.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; background: #0a0a0b; display: grid; grid-template-columns: repeat(9, minmax(92px, 1fr)); gap: 6px; padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); overflow-x: auto; border-top: 1px solid #1d1e23; }
+.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; background: #0a0a0b; display: grid; grid-template-columns: repeat(13, minmax(92px, 1fr)); gap: 6px; padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); overflow-x: auto; border-top: 1px solid #1d1e23; }
 .tabbar button { background: #121215; border: 1px solid #222; padding: 13px 4px; font-weight: 800; letter-spacing: .04em; font-size: .85rem; }
 .tabbar button.on { background: var(--red); border-color: var(--red); }
 .page { max-width: 1500px; margin: 0 auto; padding: 18px 18px 110px; display: grid; gap: 18px; }
@@ -194,6 +194,29 @@ td.bad { color: #ff5a5a; }
 .slot .btn.sm { padding: 6px 8px; font-size: .66rem; }
 .dfstats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; font-size: .64rem; font-weight: 800; color: var(--muted); }
 .dfstats > div { background: #18181c; padding: 6px; display: grid; gap: 3px; } .dfstats b { color: #fff; } .dfstats span { display: flex; gap: 4px; align-items: center; } .dfstats .mbar { min-width: 30px; height: 6px; }
+
+/* news, contracts, livery, damage */
+.badges { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; } .bdg { font-size: .66rem; font-weight: 900; padding: 3px 8px; border-radius: 2px; letter-spacing: .06em; }
+.bdg.spr { background: #6b2fa3; } .bdg.two { background: #b80f18; } .bdg.home { background: #0f5d2c; }
+.news { background: #121215; border-left: 4px solid #555; padding: 10px 12px; margin-bottom: 8px; } .news b { display: block; font-size: 1rem; margin: 3px 0; } .news p { margin: 0; color: #c9ccd2; font-size: .84rem; line-height: 1.45; }
+.news .nh { display: flex; gap: 8px; align-items: center; } .news .tag { font-size: .62rem; font-weight: 900; background: #333; padding: 2px 6px; letter-spacing: .08em; }
+.news.t-result { border-color: var(--gold); } .news.t-highlight { border-color: #3b8cff; } .news.t-upset { border-color: #b56cff; } .news.t-drama, .news.t-penalty { border-color: var(--red); } .news.t-dnf { border-color: #ff8080; } .news.t-fun { border-color: var(--green); } .news.t-transfer { border-color: #f0b429; }
+.ctr { background: #121215; padding: 10px 12px; margin-bottom: 8px; display: grid; gap: 6px; } .ctr.own { border-left: 4px solid var(--green); }
+.cth { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; } .cth b { font-size: 1rem; } .cth small { font-weight: 600; }
+.dem { font-size: .72rem; font-weight: 800; color: var(--gold); }
+.ofrow { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-weight: 800; font-size: .8rem; } .ofl { font-size: .62rem; color: var(--muted); font-weight: 900; margin-left: 6px; } .ofrow .chip { padding: 4px 9px; }
+.odds { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center; font-size: .76rem; } .odds .mbar { height: 10px; }
+.livprev { width: 100%; max-height: 200px; object-fit: contain; background: #2c3036; border-radius: 4px; margin-bottom: 12px; }
+.preset { display: grid; grid-template-columns: 120px 1fr; gap: 10px; align-items: center; width: 100%; background: #121215; border: 1px solid #222; padding: 8px; margin-bottom: 6px; text-align: left; font-weight: 800; }
+.preset img { width: 120px; height: 46px; object-fit: contain; } .preset:hover { background: #1a1a1f; }
+.col { display: inline-flex; gap: 6px; align-items: center; font-size: .72rem; font-weight: 800; margin-right: 10px; } .col input { width: 46px; height: 32px; padding: 0; border: 0; background: none; }
+.fuel { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 8px; font-weight: 800; } .fuel > span { font-size: .66rem; color: var(--muted); } .fuel small { width: 100%; font-weight: 600; }
+.penb { font-style: normal; color: #ff8080; font-size: .66rem; margin-left: 4px; } .dmgb { font-style: normal; color: var(--gold); margin-left: 3px; }
+.mor { font-size: .6rem; font-weight: 900; padding: 2px 5px; border-radius: 2px; } .mor.high { background: #0f5d2c; color: #8ff0b0; } .mor.low { background: #5d0f14; color: #ff9a9a; }
+.ord.warn { border-color: var(--gold); background: #2b2004; } .ord.danger { border-color: #5d0f14; background: #1c0a0c; } .ord.danger b { color: #ff8080; }
+.radio.drv { background: #1a1424; color: #e3cfff; } .tyreinfo.dmg { color: #ffcf7a; }
+.radar { display: flex; gap: 3px; align-items: center; } .radar small { font-size: .56rem; margin-right: 2px; } .radar i { font-style: normal; font-size: .62rem; font-weight: 900; padding: 2px 4px; background: #2a2b31; border-radius: 2px; }
+.radar i.lt { background: #2a6fb5; } .radar i.hv { background: #2438c9; }
 
 /* radio */
 .ord { display: grid; gap: 2px; text-align: left; background: #141418; border: 1px solid #2a2b31; padding: 10px 12px; }
@@ -399,7 +422,7 @@ button.pitbox:hover { background: #151518; } button.pitbox:disabled { opacity: .
   .ib { width: 38px; height: 38px; }
   .lobby, .grid2, .grid21, .grid3, .pre { grid-template-columns: 1fr; }
   .tabbar { gap: 4px; padding-left: 6px; padding-right: 6px; }
-  .tabbar { grid-template-columns: repeat(9, 84px); }
+  .tabbar { grid-template-columns: repeat(13, 84px); }
   .tabbar button { font-size: .64rem; padding: 12px 1px; letter-spacing: 0; }
   .st.sk { grid-template-columns: 1fr 60px 30px 44px; } .part.staff { grid-template-columns: 1fr 130px; } .spgrid { grid-template-columns: 1fr; }
   .cal { font-size: .72rem; } .cal td, .cal th { padding: 8px 5px; }
@@ -418,8 +441,8 @@ button.pitbox:hover { background: #151518; } button.pitbox:disabled { opacity: .
 <div id="busy" hidden></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script>if (typeof Peer === 'undefined') document.write('<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"><\/script>');</script>
-<script src="tracks.js?v=20261213024602"></script>
-<script src="sim.js?v=20261213024602"></script>
-<script src="app.js?v=20261213024602"></script>
+<script src="tracks.js?v=20261213062530"></script>
+<script src="sim.js?v=20261213062530"></script>
+<script src="app.js?v=20261213062530"></script>
 </body>
 </html>
