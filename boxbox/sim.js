@@ -85,14 +85,14 @@ const rule = (G, k, def) => (G && G.rules && G.rules[k] != null ? G.rules[k] : d
 const RULE_CHANGES = [
   { k: 'aero', title: 'New aero rules', body: 'Aero advantages are cut back: the whole field gets squeezed together, and someone always finds a loophole.', apply: (G) => G.teams.forEach((t) => { t.aero = Math.min(99, +(87 + (t.aero - 87) * 0.4 + rnd(-1.5, 1.5)).toFixed(1)); }) },
   { k: 'engine', title: 'New engine formula', body: 'Power units start from scratch: some manufacturers nail it, some do not.', apply: (G) => G.teams.forEach((t) => { t.power = Math.min(99, +(87 + (t.power - 87) * 0.35 + rnd(-2.5, 2.5)).toFixed(1)); }) },
-  { k: 'capdown', title: 'Budget cap cut', body: 'Car upgrades are capped at $42M this season.', set: { capCar: 42 } },
-  { k: 'capup', title: 'Budget cap raised', body: 'Car upgrades can take up to $58M this season.', set: { capCar: 58 } },
+  { k: 'capdown', title: 'Budget cap cut', body: 'Car upgrades are capped at $68M this season.', set: { capCar: 68 } },
+  { k: 'capup', title: 'Budget cap raised', body: 'Car upgrades can take up to $95M this season.', set: { capCar: 95 } },
   { k: 'soft', title: 'Softer tyres', body: 'Pirelli brings softer compounds: 15% more tyre wear, more pit stops.', set: { wear: 1.15 } },
   { k: 'hard', title: 'Harder tyres', body: 'Pirelli plays it safe: 12% less tyre wear.', set: { wear: 0.88 } },
   { k: 'nofl', title: 'Fastest lap point scrapped', body: 'No bonus point for the fastest lap any more.', set: { noFL: true } },
   { k: 'comps', title: 'One engine fewer', body: 'Every car gets one engine and one gearbox fewer this season. Look after them.', set: { compDelta: -1 } },
   { k: 'drs', title: 'Bigger DRS', body: 'A bigger DRS opening: worth 0.45 s a lap instead of 0.3 s.', set: { drs: 0.45 } },
-  { k: 'drvcap', title: 'Driver development cap raised', body: 'Teams can now spend $18M on driver training.', set: { capDrv: 18 } },
+  { k: 'drvcap', title: 'Driver development cap raised', body: 'Teams can now spend $52M on driver training.', set: { capDrv: 52 } },
 ];
 function applyRuleChanges(G) {
   G.rules = {}; G.ruleChanges = [];
@@ -1420,7 +1420,7 @@ function nextRound(G) {
 }
 
 // driver training between races: +1 to one skill, a little more expensive each time
-const CAP_CAR = 50, CAP_DRV = 14;   // budget cap per season: car upgrades, driver training
+const CAP_CAR = 80, CAP_DRV = 42;   // budget cap per season: car upgrades, driver training
 const TRAIN = { pace: 'Race pace', quali: 'One-lap pace', craft: 'Racecraft', brake: 'Braking', tyre: 'Tyre management', cons: 'Consistency', wet: 'Wet weather', starts: 'Starts', fit: 'Fitness' };
 const TRAIN_DESC = { pace: 'Lap time in the race', quali: 'Lap time in qualifying', craft: 'Overtaking and defending', brake: 'Time on stop-start tracks',
   tyre: 'Slower tyre wear', cons: 'Fewer mistakes, steadier laps', wet: 'Speed in the rain', starts: 'Places gained off the line', fit: 'Less fade late in races' };
