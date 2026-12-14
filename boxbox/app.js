@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261214014429';
+const BUILD = '20261214031201';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -229,7 +229,9 @@ function hostTick() {
 
 const SLOTS = [1, 2, 3, 4];
 const slotKey = (n) => `boxbox.slot.${n}`;
-function readSlot(n) { try { const j = store.get(slotKey(n)); return j ? JSON.parse(j) : null; } catch (e) { return null; } }
+// JSON has no Infinity (it becomes null), but the race uses it ("no finish time yet"), so saves spell it out
+const INF_OUT = (k, v) => (v === Infinity ? '∞' : v === -Infinity ? '-∞' : v), INF_IN = (k, v) => (v === '∞' ? Infinity : v === '-∞' ? -Infinity : v);
+function readSlot(n) { try { const j = store.get(slotKey(n)); return j ? JSON.parse(j, INF_IN) : null; } catch (e) { return null; } }
 (function migrate() {                         // the single save from before slots becomes slot 1
   const old = store.get('boxbox.save3');
   if (old && !store.get(slotKey(1))) store.set(slotKey(1), old);
@@ -241,12 +243,18 @@ function save() {
   const G = App.G;
   if (!G || App.role !== 'host' || !['results', 'hq', 'final', 'prerace'].includes(G.phase) || G.phase === 'hq' && G.round === 0 && !G.history.length) return;
   const race = G.phase === 'prerace' && G.race ? { ...G.race, trail: null, hlq: null, highlights: null } : null;
-  store.set(slotKey(App.slot || 1), JSON.stringify({ ...G, race, savedAt: Date.now() }));
+  store.set(slotKey(App.slot || 1), JSON.stringify({ ...G, race, savedAt: Date.now() }, INF_OUT));
 }
 // a save picked back up: carry on from the last finished session
 function resumeState(g) {
   if (g.phase === 'quali' || g.phase === 'race' || (g.phase === 'prerace' && !g.race)) { g.phase = 'hq'; g.race = null; }   // older saves
-  if (g.phase === 'prerace' && g.race) { g.race.paused = false; g.race.countdown = null; }
+  if (g.phase === 'prerace' && g.race) {
+    const R = g.race;
+    R.paused = false; R.countdown = null;
+    if (R.finishT == null) R.finishT = Infinity;                       // saves from before the fix lost these
+    if (R.fastest && R.fastest.t == null) R.fastest.t = Infinity;
+    R.over = false; R.overAt = null; R.finishOrder = [];
+  }
   g.ready = {};
   return g;
 }
