@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261214004536';
+const BUILD = '20261214014429';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -1769,7 +1769,7 @@ function renderLive() {
       <div class="hbox gpb"><b>${esc(tr.gp)}</b><small>QUALIFYING · ${esc(tr.name)} · ROUND ${s.round + 1}/${s.calendar.length}</small></div>${wx}${speeds}`);
   } else {
     const lapPct = Sim.clamp((v.lap - 1 + (v.cars[0] ? (vProgress(v.cars[0], t) % 1) : 0)) / v.laps, 0, 1);
-    const flag = v.over ? ['chq', 'CHEQUERED FLAG'] : v.sc ? ['sc', 'SAFETY CAR'] : v.vsc ? ['sc', 'VIRTUAL SAFETY CAR'] : v.lap >= v.laps ? ['final', 'FINAL LAP'] : v.countdown > 0 ? ['wait', 'FORMATION'] : ['green', 'GREEN FLAG'];
+    const flag = v.over ? ['chq', 'CHEQUERED FLAG'] : v.sc ? ['sc', v.scCar === false ? 'SAFETY CAR DEPLOYED' : 'SAFETY CAR'] : v.vsc ? ['sc', 'VIRTUAL SAFETY CAR'] : v.lap >= v.laps ? ['final', 'FINAL LAP'] : v.countdown > 0 ? ['wait', 'FORMATION'] : ['green', 'GREEN FLAG'];
     setHTML($('#hud'), `<div class="hbox lapbox"><small>LAP</small><b>${Math.max(1, v.lap)}<span>/${v.laps}</span></b><i class="pbar"><i style="width:${(lapPct * 100).toFixed(1)}%"></i></i></div>
       <div class="hbox flag ${flag[0]}">${flag[1]}</div>
       <div class="hbox gpb"><b>${esc(tr.gp)}</b><small>${esc(tr.name)} · ROUND ${s.round + 1}/${s.calendar.length} · ${Sim.degClass(tr).toUpperCase()} TYRE WEAR</small></div>${wx}${speeds}`);
@@ -2249,7 +2249,7 @@ function frame(now) {
       const tc = v.cars.find((c) => c.id === (Cam.mode === 'me' ? (myCars()[0] || {}).id : Cam.target));
       if (tc) { const pr = s.phase === 'quali' ? qProgressCar(tc, viewT()) : vProgress(tc, viewT()); if (pr != null) wet = v.wprof[Math.floor((((pr % 1) + 1) % 1) * 8)] ?? v.w; }
     }
-    const opts = { wet, phase: s.phase, quali: s.phase === 'quali', sc: !!v.sc, wprof: v.wprof, cell: v.cell, fx: v.fx, t: viewT(), speed: v.speed };
+    const opts = { wet, phase: s.phase, quali: s.phase === 'quali', sc: !!(v.scCar ?? v.sc), wprof: v.wprof, cell: v.cell, fx: v.fx, t: viewT(), speed: v.speed };
     if (cv) drawMap(cv, v.ti, v.cars, { ...opts, interactive: true });
     const mini = $('#mini');
     if (mini) drawMap(mini, v.ti, v.cars, { ...opts, mini: true });
@@ -2264,9 +2264,9 @@ function frame(now) {
     } else if (L) L.hidden = true;
     const B = $('#banner');
     if (B) {
-      const txt = v.paused ? 'PAUSED' : s.phase === 'quali' ? (v.brk > 0 ? `${v.segName} STARTS IN ${Math.ceil(v.brk)}` : v.flag - viewT() <= 0 ? 'CHEQUERED FLAG' : '') : v.sc ? 'SAFETY CAR' : v.over ? 'CHEQUERED FLAG' : '';
+      const txt = v.paused ? 'PAUSED' : s.phase === 'quali' ? (v.brk > 0 ? `${v.segName} STARTS IN ${Math.ceil(v.brk)}` : v.flag - viewT() <= 0 ? 'CHEQUERED FLAG' : '') : v.sc ? (v.scCar === false ? 'SAFETY CAR DEPLOYED · NO OVERTAKING' : 'SAFETY CAR') : v.vsc ? 'VIRTUAL SAFETY CAR' : v.over ? 'CHEQUERED FLAG' : '';
       if (B.textContent !== txt) B.textContent = txt;
-      B.className = 'banner' + (txt ? ' show' + (v.sc ? ' sc' : '') : '');
+      B.className = 'banner' + (txt ? ' show' + (v.sc || v.vsc ? ' sc' : '') : '');
     }
     if (now - lastUi > 250) { lastUi = now; renderLive(); }
   }

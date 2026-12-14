@@ -816,7 +816,37 @@ function startRace(G) {
 }
 
 function leaderLap(R) { return Math.max(0, ...R.cars.filter((c) => c.status !== 'dnf').map((c) => c.lap)); }
-const scActive = (R) => !!R.sc;
+const scActive = (R) => !!R.sc;                                     // deployed (announced or already on track)
+const scLap = (R, L) => !!R.sc && L >= R.sc.from;                    // laps run behind the safety car itself
+// the moment a safety car or VSC is called: no more overtaking. Passes already worked out for after that moment are
+// cancelled and everyone reaches the line in the order they were in when the flag came out.
+function freezeOrder(G, tI) {
+  const R = G.race, run = R.cars.filter((c) => c.status === 'run' && !c.dnf);
+  const prog = new Map(run.map((c) => [c.id, carProg(R, c, tI)]));
+  R.fx = (R.fx || []).filter((f) => !((f.k === 'pass' || f.k === 'divebomb') && f.t > tI));
+  R.pendingFeed = (R.pendingFeed || []).filter((f) => !(f.at > tI && /overtakes|passes|DIVEBOMB|lunges|sweeps past|goes past|undercut|overcut/i.test(f.txt)));
+  const order = run.slice().sort((a, b) => prog.get(b.id) - prog.get(a.id));
+  for (let i = 1; i < order.length; i++) {
+    const a = order[i - 1], c = order[i], L = Math.floor(prog.get(c.id));
+    if (Math.floor(prog.get(a.id)) !== L || c.pitAt === L + 1 || a.pitAt === L + 1) continue;
+    const ea = a.cross[L + 1], ec = c.cross[L + 1];
+    if (isFinite(ea) && isFinite(ec) && ec < ea + 0.3) c.cross[L + 1] = ea + 0.3 + rnd(0, 0.2);
+  }
+}
+function deploySC(G, reason) {
+  const R = G.race, lead = leaderLap(R), from = lead + 2;              // incident on lap N: the safety car picks up the leader on lap N+1
+  R.sc = { from, until: from + (Math.random() < 0.5 ? 2 : 3), at: R.t };  // 3-4 laps behind it while the debris is cleared
+  freezeOrder(G, R.t);
+  feed(G, `SAFETY CAR DEPLOYED${reason ? `: ${reason}` : ''}. No overtaking. The safety car will pick up the leader on lap ${from}.`, 'sc');
+  R.events.push({ k: 'sc' });
+}
+function deployVSC(G, reason, laps = 2) {
+  const R = G.race;
+  R.vsc = { until: leaderLap(R) + laps };
+  freezeOrder(G, R.t);
+  feed(G, `VIRTUAL SAFETY CAR${reason ? `: ${reason}` : ''}. Everyone slows to a set delta, no overtaking. Pit stops are cheaper.`, 'sc');
+  R.events.push({ k: 'vsc' });
+}
 const vscActive = (R) => !!R.vsc;
 
 /* ---------------- lap model ---------------- */
@@ -941,8 +971,13 @@ function computeLap(G, car, L) {
   const start = car.cross[L - 1];
   const w = wetness(R.W, L);
   if (car.auto) aiDecide(G, car, L);
-  const sc = scActive(R), vsc = vscActive(R);
-  let raw = sc ? R.track.base * 1.35 + rnd(0, 0.4) : vsc ? R.track.base * 1.3 + rnd(0, 0.15) : lapTime(G, car, L, w);
+  const sc = scLap(R, L), vsc = vscActive(R) || (!!R.sc && !sc);      // announced but not out yet: no overtaking, like a VSC
+  let raw = sc ? R.track.base * 1.4 + rnd(0, 0.3) : vsc && R.vsc ? R.track.base * 1.3 + rnd(0, 0.15) : lapTime(G, car, L, w);
+  if (sc) {                                                          // behind the safety car the field closes up nose to tail
+    let A = aheadOf(R, car, L, start), k2 = 0;
+    while (A && (A.pitAt === L || !isFinite(A.cross[L])) && k2++ < 6) A = aheadOf(R, car, L, A.cross[L - 1] - 1e-6);
+    if (A && isFinite(A.cross[L])) raw = Math.max(R.track.base * 1.12, A.cross[L] + 0.6 + rnd(0, 0.25) - start);
+  }
   // tyre wear this lap
   car.wear += wearRate(G, car, car.tyre, sc || vsc ? 'save' : car.mode) * (sc || vsc ? 0.5 : 1);
   car.age += 1;
@@ -982,7 +1017,7 @@ function computeLap(G, car, L) {
   }
   else if (car.box && L >= R.laps) car.box = null;
   const ahead0 = !pit ? aheadOf(R, car, L, start) : null, gapAhead = ahead0 ? start - ahead0.cross[L - 1] : 99;
-  car.drs = !sc && !vsc && !pit && L >= 3 && w < 0.3 && gapAhead < 1.0;       // DRS: within a second of the car ahead
+  car.drs = !sc && !vsc && !pit && L >= 3 && w < 0.3 && gapAhead < 1.0 && !(R.scEnd != null && L <= R.scEnd + 2);   // DRS: within a second; off for 2 laps after a restart
   if (car.drs) raw -= rule(G, 'drs', 0.3);
   if (!sc && car.order === 'attack') raw -= 0.25;                      // radio: pick up the pace (tyres pay for it)
   if (!sc && car.order === 'defend') raw += 0.1;                       // defensive lines cost a little time
@@ -995,7 +1030,7 @@ function computeLap(G, car, L) {
       const aEnd = A.cross[L], gap0 = start - A.cross[L - 1];
       if (A.pitAt === L || !isFinite(aEnd)) { A = aheadOf(R, car, L, A.cross[L - 1] - 1e-6); continue; }
       if (sc) { arr = Math.max(arr, aEnd + 0.7); break; }
-      if (vsc) { arr = Math.max(arr, aEnd + 0.2); break; }
+      if (vsc) { arr = Math.max(arr, aEnd + 0.3); break; }                      // no overtaking under a VSC either
       const mate = A.ti === car.ti;
       if (mate && car.order === 'hold') { arr = Math.max(arr, aEnd + 0.4); break; }      // radio: hold position behind the teammate
       if (mate && (A.order === 'letby' || A.order === 'insist') && gap0 < 2.5) {        // radio: teammate moves over
@@ -1324,8 +1359,8 @@ function retire(G, car) {
   R.events.push({ k: 'dnf', who: d.name, team: t.name, cause: car.dnf.cause, lap: car.lap + 1 });
   if (!R.sc && !R.vsc && leaderLap(R) < R.laps - 2) {
     const r = Math.random(), base = 0.5 + R.track.sc * 0.6;
-    if (r < (crash ? 0.38 : 0.08) * base) { R.sc = { until: leaderLap(R) + 3 }; feed(G, 'SAFETY CAR deployed! Cheap pit stops are on the table.', 'sc'); R.events.push({ k: 'sc' }); }
-    else if (r < (crash ? 0.7 : 0.4) * base) { R.vsc = { until: leaderLap(R) + 2 }; feed(G, 'VIRTUAL SAFETY CAR: everyone slows to a set delta. Gaps stay the same, pit stops are cheaper.', 'sc'); R.events.push({ k: 'vsc' }); }
+    if (r < (crash ? 0.38 : 0.08) * base) deploySC(G, `${d.name}'s car needs recovering`);
+    else if (r < (crash ? 0.7 : 0.4) * base) deployVSC(G, `${d.name}'s car is being recovered`);
   }
 }
 
@@ -1372,14 +1407,16 @@ function completeLap(G, car) {
   if (lead > R.leaderLap) {
     R.leaderLap = lead;
     if (!R.sc && !R.vsc && lead >= 2 && lead < R.laps - 3 && Math.random() < 0.002 + R.track.sc * 0.004) {
-      if (Math.random() < 0.5) { R.vsc = { until: lead + 2 }; feed(G, `VIRTUAL SAFETY CAR: ${pick(['debris on the racing line', 'a marshal recovering a bollard', 'a loose piece of bodywork'])}.`, 'sc'); }
-      else { R.sc = { until: lead + 3 }; feed(G, `SAFETY CAR! ${pick(['Debris on the track', 'A stranded car in a dangerous spot', 'Barrier repairs needed'])}. Cheap pit stops are on the table.`, 'sc'); }
+      if (Math.random() < 0.5) deployVSC(G, pick(['debris on the racing line', 'a marshal recovering a bollard', 'a loose piece of bodywork']));
+      else deploySC(G, pick(['debris on the track', 'a stranded car in a dangerous spot', 'barrier repairs needed']));
     }
     if (R.vsc && lead >= R.vsc.until) { R.vsc = null; feed(G, 'VSC ending. GREEN FLAG!', 'sc'); }
     const w = wetness(R.W, lead + 1), wPrev = wetness(R.W, lead);
     if (w > 0.15 && wPrev <= 0.15) feed(G, 'RAIN is falling! The track is getting wet.', 'rain');
     if (w <= 0.15 && wPrev > 0.15) feed(G, 'The rain has stopped and a dry line is appearing.', 'rain');
-    if (R.sc && lead >= R.sc.until) { R.sc = null; feed(G, 'Safety car is in. GREEN FLAG, racing resumes!', 'sc'); }
+    if (R.sc && lead + 1 === R.sc.from) feed(G, 'The safety car is out and has picked up the leader. The field is bunching up behind it.', 'sc');
+    if (R.sc && lead + 1 === R.sc.until && R.sc.until > R.sc.from) feed(G, 'SAFETY CAR IN THIS LAP. Get ready for the restart!', 'sc');
+    if (R.sc && lead >= R.sc.until) { R.sc = null; R.scEnd = lead; feed(G, 'Safety car is in. GREEN FLAG, racing resumes!', 'sc'); }
     if (lead === R.laps - 1) feed(G, 'FINAL LAP!', 'sc');
   }
   if (L >= R.laps || car.cross[L] >= R.finishT) {
@@ -1537,7 +1574,7 @@ function raceView(G) {
   const lead = Math.min(R.laps, R.leaderLap + (R.finishOrder.length ? 0 : 1));
   return {
     ti: R.ti, laps: R.laps, lap: lead, t, speed: R.speed, paused: R.paused, countdown: R.countdown, over: R.over,
-    sc: !!R.sc, vsc: !!R.vsc, kind: R.kind, minStops: R.minStops, wprof: wetProfile(R.W, Math.max(1, lead)).map((x) => +x.toFixed(2)), wnext: wetProfile(R.W, Math.max(1, lead) + 3).map((x) => +x.toFixed(2)), cell: R.W.cell && R.W.rain ? { c: +((R.W.cell.c + R.W.cell.drift * Math.max(1, lead) + 10) % 1).toFixed(3), width: R.W.cell.width, full: R.W.cell.full } : null,
+    sc: !!R.sc, scCar: !!R.sc && leaderLap(R) + 1 >= R.sc.from, scFrom: R.sc ? R.sc.from : null, vsc: !!R.vsc, kind: R.kind, minStops: R.minStops, wprof: wetProfile(R.W, Math.max(1, lead)).map((x) => +x.toFixed(2)), wnext: wetProfile(R.W, Math.max(1, lead) + 3).map((x) => +x.toFixed(2)), cell: R.W.cell && R.W.rain ? { c: +((R.W.cell.c + R.W.cell.drift * Math.max(1, lead) + 10) % 1).toFixed(3), width: R.W.cell.width, full: R.W.cell.full } : null,
     w: +wetness(R.W, Math.max(1, lead)).toFixed(2), forecast: R.W.forecast, fastest: R.fastest, bsec: R.bsec || [null, null, null], cars,
     fx: (R.fx || []).filter((f) => f.t > t - 12).slice(-40).map((f) => ({ ...f, t: +f.t.toFixed(2) })),
   };
@@ -2221,7 +2258,7 @@ const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd
   buy, nextRound, driverStandings, teamStandings, fmtLap, feed, upgradeCost, getDriver, getTeam, engineerCall, wearRate,
   COMP_MODES, PARTS, PART_KEYS, PART_LIFE, compPower, okComps, compAlloc, compPerRace, initComps, fitComp, newComp, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
   answerPress, resolvePress, voteDotd, dotdShares, resolveDotd, ageAndRetire, proposeDeal, answerDeal, makeAwards, AGES, ownerOf,
-  rateDrivers, carProg, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
+  rateDrivers, carProg, deploySC, deployVSC, scLap, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
   refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, salaryOf, withSkills };
 if (typeof module !== 'undefined') module.exports = Sim;
 if (typeof window !== 'undefined') window.Sim = Sim;
