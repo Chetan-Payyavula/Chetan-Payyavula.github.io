@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261214082934';
+const BUILD = '20261214085933';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -1815,6 +1815,7 @@ function renderLive() {
         <canvas id="mini"></canvas>
         <div class="lights" id="lights" hidden></div><div class="banner" id="banner"></div>
         <div class="ticker" id="ticker"></div>
+        <div class="battles" id="battles"></div>
       </main>
       <aside class="side">${quali ? '<div class="sidetabs"><button data-side="controls">CONTROLS</button><button data-side="radio">📻 RADIO</button><button data-side="times">⏱ TIMES</button></div>' : '<div class="sidetabs"><button data-side="controls">CONTROLS</button><button data-side="mfd">MFD</button><button data-side="radio">📻 RADIO</button></div>'}<div id="mine"></div>
         <div class="feedbox"><div class="emotes">${['🔥', '😂', '😤', '🏁', '🐢', '👑'].map((e) => `<button data-emote="${e}">${e}</button>`).join('')}<input id="chat" maxlength="100" placeholder="Talk trash…"></div><ul id="feed"></ul></div>
@@ -1875,6 +1876,7 @@ function renderLive() {
         <span class="gp">${inPit ? '<em class="pitb">PIT</em>' : esc(gtxt)}${c.pen ? `<em class="penb">+${c.pen}s</em>` : ''}${c.damage >= 10 ? '<em class="dmgb">⚠</em>' : ''}</span>
         <span class="ty"><i style="color:${TYRES[c.tyre].color}">${c.tyre}</i> ${c.st === 'dnf' ? '' : health + '%'}</span><span class="md">${drsOpen(c, t, v.ti) ? '<em class="drs">D</em>' : c.st === 'run' ? { push: 'P', normal: 'B', save: 'C' }[c.mode] : ''}</span></div>`;
     }).join('') + (v.fastest && v.fastest.car != null ? `<div class="flap">FASTEST LAP ${esc(v.cars.find((c) => c.id === v.fastest.car)?.code || '')} ${Sim.fmtLap(v.fastest.t)}</div>` : ''));
+    setHTML($('#battles'), battlesHTML(v, t, mineIds));
     const cars = myCars().sort((a, b) => a.ti - b.ti || a.di - b.di);
     document.querySelectorAll('[data-side]').forEach((b) => b.classList.toggle('on', b.dataset.side === (App.sideTab || 'controls')));
     setHTML($('#mine'), (cars.length ? cars.map((c) => (App.sideTab === 'mfd' ? mfdHTML(c, s.teams[c.ti], v, t) : App.sideTab === 'radio' ? radioHTML(c, s.teams[c.ti], v, t, G2.get(c.id) || {}) : racePanel(c, s.teams[c.ti], v, t, G2.get(c.id) || {}))).join('') : `<div class="dp"><p class="hint">Spectating. Click any driver in the tower to follow them.</p></div>`) + objectivesHTML());
@@ -1884,6 +1886,33 @@ function renderLive() {
   setHTML($('#ticker'), vis.slice(-2).reverse().map((f) => `<div class="k-${f.k} ${f.to != null ? 'priv' : ''}">${f.to != null ? '🔒 ' : ''}${esc(f.txt)}</div>`).join(''));
 }
 
+// live battle tracker: the closest fights on track right now (cars within 1.2 s on the same lap), with the trend
+const BT = { at: 0, prev: {}, trend: {}, html: '' };
+function battlesHTML(v, t, mineIds) {
+  const now = performance.now();
+  if (now - BT.at < 1000 && BT.html) return BT.html;
+  BT.at = now;
+  if (v.sc || v.vsc || v.lap < 1) return (BT.html = '');
+  const run = v.cars.filter((c) => c.st === 'run' && !(c.pit && lapFrac(c, t) > PIT_IN)).sort((a, b) => a.pos - b.pos);
+  const pr = new Map(run.map((c) => [c.id, vProgress(c, t)])), dur = (c) => c.p || (c.e != null ? c.e - c.s : 90) || 90;
+  const list = [];
+  for (let i = 1; i < run.length; i++) {
+    const a = run[i - 1], b = run[i], d = pr.get(a.id) - pr.get(b.id);
+    if (d <= 0 || d >= 0.5) continue;
+    const g = d * dur(b);
+    if (g < 1.2) list.push({ a, b, g, key: `${a.id}-${b.id}` });
+  }
+  const trend = {};
+  for (const x of list) { const p = BT.prev[x.key]; trend[x.key] = p == null ? (BT.trend[x.key] || 0) : x.g < p - 0.02 ? -1 : x.g > p + 0.02 ? 1 : 0; }
+  BT.prev = Object.fromEntries(list.map((x) => [x.key, x.g])); BT.trend = trend;
+  const top = list.sort((x, y) => (x.b.pos <= 3 ? -1 : 0) - (y.b.pos <= 3 ? -1 : 0) || x.g - y.g).slice(0, 4);
+  if (!top.length) return (BT.html = '');
+  const tm = (c) => S().teams[c.ti];
+  return (BT.html = `<h5>⚔ BATTLES</h5>${top.map((x) => {
+    const tr = trend[x.key], mine = mineIds.has(x.a.id) || mineIds.has(x.b.id);
+    return `<div class="bt ${mine ? 'me' : ''}" data-follow="${x.b.id}"><span class="bp">P${x.b.pos}</span><i style="background:${tm(x.b).color}"></i><b>${esc(x.b.code)}</b><span class="bg ${tr < 0 ? 'cl' : tr > 0 ? 'op' : ''}">${tr < 0 ? '▲' : tr > 0 ? '▼' : '•'} ${x.g.toFixed(1)}s</span><b>${esc(x.a.code)}</b><i style="background:${tm(x.a).color}"></i>${drsOpen(x.b, t, v.ti) ? '<em class="drs">DRS</em>' : ''}</div>`;
+  }).join('')}`);
+}
 const lapClock = (x) => { x = Math.max(0, x); const m = Math.floor(x / 60); return `${m}:${(x - m * 60).toFixed(1).padStart(4, '0')}`; };
 const fmtGap = (x) => `+${Math.max(0, x).toFixed(3)}`;
 // live gaps from where every car is right now (refreshed once a second, three decimals)
@@ -2135,10 +2164,22 @@ function playersTable(compact) {
   return `<ol class="plist">${ps.map((x, i) => `<li style="--c:${x.t.color}"><span class="pp">${i + 1}</span><b>${esc(x.p.name)}</b><small>${esc(x.t.name)}${x.p.car != null ? ` · ${esc(x.t.drivers[x.p.car].name)}` : ''}</small><span class="pts">${x.pts} PTS</span></li>`).join('')}</ol>`;
 }
 
+// podium ceremony: the top three rise onto the steps, confetti, champagne, then on to the results
+function ceremonyHTML(tr, pod, key) {
+  const conf = Array.from({ length: 70 }, (_, i) => `<i style="left:${(i * 37) % 100}%;background:${['#e10600', '#ffd400', '#fff', '#00d2be', '#ff8000', pod[0].color][i % 6]};animation-delay:${((i * 0.13) % 3).toFixed(2)}s;animation-duration:${(2.6 + (i % 7) * 0.35).toFixed(2)}s"></i>`).join('');
+  const step = (i) => `<div class="cs s${i + 1}" style="--c:${pod[i].color}"><div class="cd"><img src="${carImg(pod[i].ti)}" alt=""><b>${esc(pod[i].name)}</b><small>${esc(pod[i].team)}</small>${i === 0 ? '<span class="bub">🍾</span>' : ''}</div><div class="blk"><span>${i + 1}</span></div></div>`;
+  return `<div class="cere" data-pod="${key}"><div class="conf">${conf}</div>
+    <div class="cbox"><h2>🏆 ${esc(tr.gp).toUpperCase()} PODIUM</h2>
+      <p class="anth">🎵 The anthem plays for <b>${esc(pod[0].name)}</b> and <b>${esc(pod[0].team)}</b></p>
+      <div class="steps">${step(1)}${step(0)}${step(2)}</div>
+      <button class="btn" data-act="podclose">CONTINUE TO RESULTS</button></div></div>`;
+}
 function renderResults() {
   const s = S(), r = s.results, tr = TRACKS[r.ti];
   const pod = r.rows.slice(0, 3), mine = myTeams(), seen = new Set();
-  return `${topbar(`<b class="tname">${esc(tr.gp).toUpperCase()} · ${r.sprint ? 'SPRINT RESULT' : 'RESULT'}</b>`)}
+  const podKey = `${s.season || 0}-${r.round}-${r.sprint ? 's' : 'g'}`;
+  const cere = !r.sprint && pod.length === 3 && App.podSeen !== podKey ? ceremonyHTML(tr, pod, podKey) : '';
+  return `${cere}${topbar(`<b class="tname">${esc(tr.gp).toUpperCase()} · ${r.sprint ? 'SPRINT RESULT' : 'RESULT'}</b>`)}
   <div class="page">
     <div class="podium">${[1, 0, 2].map((i) => pod[i] ? `<div class="pd p${i + 1}" style="--c:${pod[i].color}"><span class="pp">${i + 1}</span><img src="${carImg(pod[i].ti)}" alt=""><b>${esc(pod[i].name)}</b><small>${esc(pod[i].team)}</small></div>` : '').join('')}</div>
     <div class="grid21">
@@ -2180,7 +2221,7 @@ function renderFinal() {
 /* ===================== input ===================== */
 // Race controls react on pointer-down: the panels redraw several times a second, and a click (down + up) can land
 // on a button that was just replaced. The change also shows immediately instead of after the host's next update.
-const FAST = '[data-cmpref],[data-cmpmine],[data-cmpclear],[data-qtow],[data-order],[data-side],[data-qstay],[data-mode],[data-next],[data-box],[data-cancel],[data-qrun],[data-qtyre],[data-qmode],[data-speed],[data-act="pause"],[data-cam],[data-gapmode],.tr[data-follow],.follow';
+const FAST = '[data-cmpref],[data-cmpmine],[data-cmpclear],[data-qtow],[data-order],[data-side],[data-qstay],[data-mode],[data-next],[data-box],[data-cancel],[data-qrun],[data-qtyre],[data-qmode],[data-speed],[data-act="pause"],[data-cam],[data-gapmode],.tr[data-follow],.bt[data-follow],.follow';
 let fastPress = { el: null, at: 0 };
 document.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
@@ -2203,7 +2244,7 @@ function optimistic(d) {
   if (d.order != null) c.order = d.order || null;
 }
 document.addEventListener('click', (e) => {
-  const b = e.target.closest('button, input[type=checkbox], .tr[data-follow], .mback');
+  const b = e.target.closest('button, input[type=checkbox], .tr[data-follow], .bt[data-follow], .mback');
   if (!b) return;
   if (b.matches(FAST) && b.closest('.live') && fastPress.key === fastKey(b) && performance.now() - fastPress.at < 1500) return;   // already handled on press
   handlePress(b, e);
@@ -2299,6 +2340,7 @@ function handlePress(b, e) {
     case 'ready': return act({ t: 'ready', seat });
     case 'addlocal': { const n = $('#lname').value.trim(); act({ t: 'addlocal', name: n || undefined }); return; }
     case 'standings': App.modal = App.modal ? null : 'standings'; renderModal(); return;
+    case 'podclose': { const el = document.querySelector('.cere'); App.podSeen = el ? el.dataset.pod : App.podSeen; if (el) el.remove(); return; }
     case 'closemodal': App.modal = null; renderModal(); return;
     case 'menu': {
       const ph = S() && S().phase, mid = ph === 'quali' || ph === 'race';

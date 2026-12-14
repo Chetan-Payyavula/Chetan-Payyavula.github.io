@@ -276,9 +276,9 @@ function upgradeCost(k, lv, t) {
 const nextCarCost = (t) => +(6 * Math.pow(1.35, t.nextCar || 0) * (1 - 0.05 * ((t.staff && t.staff.td) || 0))).toFixed(1);
 
 function wetLoss(c, w) {
-  if (TYRES[c].slick) return 14 * w + (w > 0.45 ? 10 * (w - 0.45) : 0);
-  if (c === 'I') return 1.8 + 9 * Math.max(0, 0.3 - w) + 9 * Math.max(0, w - 0.7);
-  return 3.2 + 9 * Math.max(0, 0.65 - w);
+  if (TYRES[c].slick) return 18 * w + (w > 0.3 ? 30 * (w - 0.3) : 0);          // damp: a few seconds; properly wet: 10-20 s a lap
+  if (c === 'I') return 1.5 + 14 * Math.max(0, 0.3 - w) + 12 * Math.max(0, w - 0.7);   // dry track: ~5.7 s slower than slicks
+  return 3.0 + 12 * Math.max(0, 0.65 - w);
 }
 function wearLoss(x) {
   const h = 1 - x;                                   // tyre life left
@@ -305,9 +305,9 @@ function wetClass(w) {                    // which tyre family is fastest at wet
 
 /* ---------------- weather ---------------- */
 function makeWeather(track, laps) {
-  const w0 = Math.random() < track.rain * 0.35 ? rnd(0.35, 0.85) : 0;
+  const w0 = Math.random() < track.rain * 0.2 ? rnd(0.35, 0.85) : 0;
   let rain = null;
-  if (Math.random() < track.rain) {
+  if (Math.random() < track.rain * 0.6) {
     const s = 3 + Math.floor(Math.random() * Math.max(1, laps * 0.6));
     rain = { s, e: Math.min(laps + 2, s + 5 + Math.floor(Math.random() * laps * 0.35)), peak: Math.random() < 0.3 ? rnd(0.2, 0.35) : rnd(0.4, 0.95), ramp: 4 + Math.floor(Math.random() * 4) };
   }
@@ -315,7 +315,7 @@ function makeWeather(track, laps) {
   const pct = rain ? Math.round(rnd(45, 90)) : Math.round(Math.random() < 0.25 ? rnd(35, 60) : rnd(0, 25));
   const around = rain ? clamp(rain.s + Math.round(rnd(-2, 2)), 1, laps) : Math.round(rnd(4, laps));
   // where on the lap the rain falls: a cell covering part of the track, drifting a little each lap
-  const cell = { c: Math.random(), width: rnd(0.18, 0.45), drift: rnd(-0.04, 0.04), full: Math.random() < 0.3 };
+  const cell = { c: Math.random(), width: rnd(0.3, 0.55), drift: rnd(-0.04, 0.04), full: !rain || rain.peak > 0.4 || Math.random() < 0.6 };   // real rain soaks the whole lap; only light showers hit one part
   return { w0, rain, cell, forecast: { pct, around, heavy: !!rain && rain.peak > 0.65, wetStart: w0 > 0 } };
 }
 // wetness along the lap in 8 parts: heavy rain in one part can leave another part dry
@@ -325,7 +325,7 @@ function wetProfile(W, L) {
   const c = (cell.c + cell.drift * L + 10) % 1;
   return Array.from({ length: 8 }, (_, k) => {
     const f = (k + 0.5) / 8, d = Math.min(Math.abs(f - c), 1 - Math.abs(f - c));
-    return clamp(w * (0.15 + 1.25 * Math.exp(-((d / cell.width) ** 2) * 2.2)), 0, 1);
+    return clamp(w * (0.45 + 0.9 * Math.exp(-((d / cell.width) ** 2) * 2.2)), 0, 1);
   });
 }
 function wetness(W, L) {
@@ -560,15 +560,28 @@ function qTraffic(G, c, t0, lapT) {
         const p = g <= 1.5 || caught ? 0.008 : 0.003;                // almost always it moves off line in time
         if (Math.random() < p) {
           const x = rnd(0.3, 0.8); loss += x;
-          o.qImp = (o.qImp || 0) + 3; (o.qImpBy = o.qImpBy || []).push(getDriver(G, c).code);
           notes.push(`IMPEDED by ${who} on his cool-down lap: +${x.toFixed(2)} s`);
-          feed(G, `UNDER INVESTIGATION: ${qName(G, o)} for impeding ${qName(G, c)} on a flying lap.`, 'dnf');
-          R.events.push({ k: 'impede', who: getDriver(G, o).name, team: getTeam(G, o).name, vs: getDriver(G, c).name });
-        } else if (Math.random() < 0.18) { const x = rnd(0.02, 0.08); loss += x; notes.push(`traffic: ${who} on a cool-down lap moved over late (+${x.toFixed(2)} s)`); }
-      } else if (Math.random() < 0.5) { const x = rnd(0.03, 0.12); loss += x; notes.push(`traffic: ${who} on his out lap (+${x.toFixed(2)} s)`); }
+          qOffence(G, o, c, x, 'cool-down lap');
+        } else if (Math.random() < 0.025) { const x = rnd(0.02, 0.08); loss += x; notes.push(`traffic: ${who} on a cool-down lap moved over late (+${x.toFixed(2)} s)`); qOffence(G, o, c, x, 'cool-down lap'); }
+      } else if ((g <= 1.5 || caught) && Math.random() < 0.025) { const x = rnd(0.03, 0.28); loss += x; notes.push(`traffic: ${who} on his out lap (+${x.toFixed(2)} s)`); qOffence(G, o, c, x, 'out lap'); }
     }
   }
   return { dt: Math.min(1.2, loss) - gain, notes };
+}
+// Stewards judge a hold-up by what it cost the car on its flying lap: more than 0.15 s is a 3-place grid penalty,
+// 0.01-0.15 s is a fine of $1-3M (bigger for a bigger loss).
+function qOffence(G, o, c, x, where) {
+  const R = G.race, to = getTeam(G, o), dO = getDriver(G, o), dC = getDriver(G, c);
+  if (x > 0.15) {
+    o.qImp = (o.qImp || 0) + 3; (o.qImpBy = o.qImpBy || []).push(dC.code);
+    feed(G, `UNDER INVESTIGATION: ${qName(G, o)} for impeding ${qName(G, c)} on his ${where} (cost him ${x.toFixed(2)} s). A grid penalty is likely.`, 'dnf');
+    R.events.push({ k: 'impede', who: dO.name, team: to.name, vs: dC.name });
+  } else if (x >= 0.01) {
+    const fine = clamp(Math.round((1 + (x / 0.15) * 2) * 2) / 2, 1, 3);
+    to.money = +(to.money - fine).toFixed(1); to.finesRound = +((to.finesRound || 0) + fine).toFixed(1);
+    feed(G, `STEWARDS: ${to.name} fined $${fine}M. ${dO.name} held up ${dC.name} on his ${where} (cost him ${x.toFixed(2)} s).`, 'dnf');
+    R.events.push({ k: 'fine', who: dO.name, team: to.name, vs: dC.name, amt: fine });
+  }
 }
 // stewards: 3 places for every impeding offence, applied to the final grid
 function applyImpeding(G) {
@@ -1475,6 +1488,7 @@ function completeLap(G, car) {
     if (R.sc && lead + 1 === R.sc.until && R.sc.until > R.sc.from) feed(G, 'SAFETY CAR IN THIS LAP. Get ready for the restart!', 'sc');
     if (R.sc && lead >= R.sc.until) { R.sc = null; R.scEnd = lead; feed(G, 'Safety car is in. GREEN FLAG, racing resumes!', 'sc'); }
     if (lead === R.laps - 1) feed(G, 'FINAL LAP!', 'sc');
+    commentary(G, lead);
   }
   if (L >= R.laps || car.cross[L] >= R.finishT) {
     car.status = 'fin';
@@ -1483,6 +1497,49 @@ function completeLap(G, car) {
     return;
   }
   computeLap(G, car, L + 1);
+}
+
+/* ---------------- commentary ---------------- */
+const COMM = {
+  start: ['What a start from {a}! Up {n} places on the opening lap.', '{a} has made a flyer, gaining {n} places already.', 'Lights out and {a} is the big mover: +{n} on lap one!'],
+  bad: ['A nightmare first lap for {a}, down {n} places.', '{a} has gone backwards at the start, {n} places lost.'],
+  lead: ['{a} leads by {g} seconds and looks in total control.', 'A comfortable gap at the front: {a} is {g} seconds clear.', '{a} is managing the race from the front, {g} seconds up the road.'],
+  close: ['{b} is all over the back of {a} for the lead! Just {g} seconds between them.', 'The fight for the win is ON: {b} is {g} seconds behind {a}.', '{a} can see {b} in his mirrors, the gap is only {g}.'],
+  battle: ['Great battle for P{p}: {b} is {g} seconds behind {a}.', 'Keep an eye on P{p}, {b} is hunting {a} down. Gap: {g}.', '{a} is defending hard from {b} for P{p}. {g} seconds in it.'],
+  tyres: ['{a} is on {ta} that are {aa} laps old, {b} has fresh {tb}. This could get interesting.', 'Tyre offset alert: {a} on old {ta}, {b} on {tb} only {ab} laps old.'],
+  half: ['We are at half distance. {a} leads, {b} is second, {c} third.', 'Halfway through the race and it is {a} from {b} and {c}.'],
+  five: ['Five laps to go! Can anyone stop {a}?', 'Five laps left. {a} leads, {b} needs a miracle.'],
+  sc: ['The safety car has bunched them up. {a} will have to do it all again at the restart.'],
+};
+function commentary(G, lead) {
+  const R = G.race;
+  if (lead < 1 || lead >= R.laps || (R.commLap != null && lead - R.commLap < 2)) return;
+  // the order and gaps as the cars cross the line on this lap (lapped cars aside)
+  const run = R.cars.filter((c) => !c.dnf && c.status !== 'dnf' && isFinite(c.cross[lead])).sort((a, b) => a.cross[lead] - b.cross[lead]);
+  if (run.length < 3) return;
+  const nm = (c) => getDriver(G, c).name, gap = (a, b) => Math.max(0, b.cross[lead] - a.cross[lead]);
+  const fill = (k, o) => pick(COMM[k]).replace(/\{(\w+)\}/g, (m, x) => (o[x] != null ? o[x] : m));
+  let line = null;
+  if (lead === 1) {
+    const moves = run.map((c, i) => ({ c, d: (c.grid || i + 1) - (i + 1) })).sort((a, b) => b.d - a.d);
+    if (moves[0].d >= 3) line = fill('start', { a: nm(moves[0].c), n: moves[0].d });
+    else { const w = moves[moves.length - 1]; if (w.d <= -4) line = fill('bad', { a: nm(w.c), n: -w.d }); }
+  } else if (lead === Math.floor(R.laps / 2) && R.laps >= 8) line = fill('half', { a: nm(run[0]), b: nm(run[1]), c: nm(run[2]) });
+  else if (lead === R.laps - 5) line = fill('five', { a: nm(run[0]), b: nm(run[1]) });
+  else if (R.sc && lead + 1 === R.sc.from) line = fill('sc', { a: nm(run[0]) });
+  else if (Math.random() < 0.55) {
+    const g1 = gap(run[0], run[1]), pairs = [];
+    for (let i = 1; i < Math.min(run.length, 12); i++) { const g = gap(run[i - 1], run[i]); if (g < 1.2 && g > 0.05) pairs.push({ i: i + 1, g }); }
+    const b2 = pairs.sort((a, b) => a.g - b.g)[0];
+    if (g1 < 1.2) line = fill('close', { a: nm(run[0]), b: nm(run[1]), g: g1.toFixed(1) });
+    else if (b2 && Math.random() < 0.6) {
+      const a = run[b2.i - 2], b = run[b2.i - 1];
+      line = Math.abs(a.age - b.age) >= 10 && Math.random() < 0.5 ? fill('tyres', { a: nm(a), b: nm(b), ta: TYRES[a.tyre].name + 's', tb: TYRES[b.tyre].name + 's', aa: a.age, ab: b.age }) : fill('battle', { a: nm(a), b: nm(b), p: b2.i, g: b2.g.toFixed(1) });
+    } else if (g1 > 4) line = fill('lead', { a: nm(run[0]), g: g1.toFixed(1) });
+  }
+  if (!line) return;
+  R.commLap = lead;
+  feed(G, `🎙️ ${line}`, 'comm');
 }
 
 /* ---------------- morale ---------------- */
@@ -1713,7 +1770,8 @@ function finishRace(G) {
     const sp = sponsorPay(G, t, rows), sal = salaries(t);
     t.money = +(t.money + earn + sp.total - sal.total).toFixed(1);
     money[t.i] = { pts, earn, sponsor: sp.total, sponsorLines: sp.lines, costs: sal.total };
-    t.ledger.push({ r: G.round + 1, prize: earn, sponsors: sp.base, bonus: sp.bonus, obj: t.objPaid || 0, staff: sal.staff, drivers: sal.drivers, spent: t.spentRound || 0 });
+    t.ledger.push({ r: G.round + 1, prize: earn, sponsors: sp.base, bonus: sp.bonus, obj: t.objPaid || 0, staff: sal.staff, drivers: sal.drivers, spent: t.spentRound || 0, fines: t.finesRound || 0 });
+    t.finesRound = 0;
     if (t.ledger.length > 30) t.ledger.shift();
     t.spentRound = 0;
     if (t.owner === null) aiSpend(G, t);   // AI teams earn and spend under the same rules as players

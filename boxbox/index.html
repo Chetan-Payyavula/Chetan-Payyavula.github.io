@@ -502,6 +502,28 @@ button.pitbox:hover { background: #151518; } button.pitbox:disabled { opacity: .
 .slam { background: #2a2410; border-left: 4px solid var(--gold); padding: 10px 12px; margin-bottom: 10px; font-weight: 800; font-size: .84rem; } .slam.gs { background: linear-gradient(90deg, #4a3b08, #2a2410); }
 .recs { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; } .rec { background: #121216; padding: 10px; } .rec h5 { margin: 0 0 6px; font-size: .72rem; letter-spacing: .06em; color: var(--gold); }
 .rec .kv { padding: 6px 8px; font-size: .74rem; }
+.battles { position: absolute; left: 12px; top: 178px; width: 250px; background: rgba(12,12,16,.86); border-left: 3px solid var(--red, #e10600); padding: 6px 8px; font-size: .72rem; z-index: 4; pointer-events: auto; }
+.battles:empty { display: none; } .battles h5 { margin: 0 0 4px; font-size: .64rem; letter-spacing: .08em; color: #ffd400; }
+.battles .bt { display: flex; align-items: center; gap: 5px; padding: 3px 0; cursor: pointer; border-top: 1px solid rgba(255,255,255,.06); } .battles .bt.me { background: rgba(225,6,0,.15); }
+.battles .bt i { width: 3px; height: 12px; display: inline-block; } .battles .bp { width: 26px; color: #aaa; } .battles .bg { margin: 0 auto; font-variant-numeric: tabular-nums; color: #ddd; }
+.battles .bg.cl { color: #3ddc84; } .battles .bg.op { color: #ff8a80; } .battles .drs { font-style: normal; font-size: .6rem; background: #3ddc84; color: #000; padding: 0 3px; }
+#feed li.k-comm, .ticker .k-comm { color: #ffe58a; font-style: italic; }
+.cere { position: fixed; inset: 0; z-index: 90; background: radial-gradient(ellipse at 50% 30%, rgba(40,30,0,.92), rgba(0,0,0,.95)); display: grid; place-items: center; overflow: hidden; animation: cfade .5s ease; }
+@keyframes cfade { from { opacity: 0; } }
+.cere .conf i { position: absolute; top: -20px; width: 8px; height: 14px; opacity: .9; animation: cfall linear infinite; }
+@keyframes cfall { to { transform: translateY(110vh) rotate(540deg); } }
+.cere .cbox { position: relative; text-align: center; width: min(900px, 94vw); }
+.cere h2 { margin: 0 0 6px; letter-spacing: .12em; color: #ffd400; font-size: 1.6rem; } .cere .anth { margin: 0 0 18px; color: #ddd; font-size: .9rem; }
+.cere .steps { display: flex; justify-content: center; align-items: flex-end; gap: 10px; margin-bottom: 22px; }
+.cere .cs { width: 30%; display: flex; flex-direction: column; align-items: center; animation: crise .9s cubic-bezier(.2,.8,.2,1) both; }
+.cere .s3 { animation-delay: .3s; } .cere .s2 { animation-delay: .9s; } .cere .s1 { animation-delay: 1.5s; }
+@keyframes crise { from { transform: translateY(60px); opacity: 0; } }
+.cere .cd { position: relative; display: flex; flex-direction: column; align-items: center; margin-bottom: 8px; } .cere .cd img { width: 140px; max-width: 100%; }
+.cere .cd b { font-size: 1rem; margin-top: 4px; } .cere .cd small { color: #aaa; }
+.cere .bub { position: absolute; right: -6px; top: -14px; font-size: 1.8rem; animation: cspray 1.2s ease-in-out 2.2s infinite alternate; }
+@keyframes cspray { from { transform: rotate(-20deg); } to { transform: rotate(25deg) translateY(-6px); } }
+.cere .blk { width: 100%; background: linear-gradient(180deg, var(--c), #111); display: grid; place-items: center; font-size: 2.4rem; font-weight: 900; color: #fff; text-shadow: 0 2px 8px #000; }
+.cere .s1 .blk { height: 150px; } .cere .s2 .blk { height: 110px; } .cere .s3 .blk { height: 80px; }
 </style>
 </head>
 <body>
@@ -510,8 +532,8 @@ button.pitbox:hover { background: #151518; } button.pitbox:disabled { opacity: .
 <div id="busy" hidden></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script>if (typeof Peer === 'undefined') document.write('<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"><\/script>');</script>
-<script src="tracks.js?v=20261214082934"></script>
-<script src="sim.js?v=20261214082934"></script>
-<script src="app.js?v=20261214082934"></script>
+<script src="tracks.js?v=20261214085933"></script>
+<script src="sim.js?v=20261214085933"></script>
+<script src="app.js?v=20261214085933"></script>
 </body>
 </html>
