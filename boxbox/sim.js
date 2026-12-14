@@ -420,6 +420,7 @@ function startSeason(G, carry) {
   }
   fixStarts(G);
   aiAcademies(G);
+  apply26(G);
   G.race = null; G.results = null; G.feed = [];
   G.phase = 'hq'; G.ready = {};
 }
@@ -621,7 +622,7 @@ function applyImpeding(G) {
 }
 function qLap(G, c) {
   const R = G.race, Q = R.Q, q = c.qs, d = getDriver(G, c), w = Q.w;
-  let t = R.track.base - 2.8 + carPerf(G, c) + dfLoss(R.track, c.df) + MORALE_FX[d.morale || 'med'].pace + (isHome(getTeam(G, c), d, R.track.gp) ? -0.2 : 0) + (96 - (d.pace + d.quali) / 2) * 0.045 + (90 - d.brake) * R.track.pw * 0.02 + TYRES[q.tyre].pace + wetLoss(q.tyre, w) * (1.25 - d.wet / 200) + w * 3;
+  let t = R.track.base - 2.8 + (is26(G) ? 1.0 : 0) + carPerf(G, c) + dfLoss(R.track, c.df) + MORALE_FX[d.morale || 'med'].pace + (isHome(getTeam(G, c), d, R.track.gp) ? -0.2 : 0) + (96 - (d.pace + d.quali) / 2) * 0.045 + (90 - d.brake) * R.track.pw * 0.02 + TYRES[q.tyre].pace + wetLoss(q.tyre, w) * (1.25 - d.wet / 200) + w * 3;
   t += compLoss(G, c);                                            // worn engine or gearbox, engine mode
   t += 0.9 * (1 - qProgress(Q, R));                               // the track gets faster as rubber goes down
   t += gauss() * 0.16;
@@ -852,6 +853,7 @@ function startRace(G) {
     c.cross[0] = c.pitlane ? R.cars.length * 0.28 + 4 : (c.grid - 1) * 0.28;     // pit lane starters wait for the field to pass
     c.used = [c.tyre];
     c.stintLog = [{ c: c.tyre, from: 0 }];
+    if (is26(G)) { c.soc = 70; c.ers = c.ers || 'bal'; if (c.otArm == null) c.otArm = true; }
     if (c.fuel == null) c.fuel = R.laps * 1.5 + 0.5;
     c.fuelLeft = c.fuel;
     if (!TYRES[c.tyre].slick) c.wetUsed = true;
@@ -917,10 +919,67 @@ function cornerAt(track) {
   return pick(CORNERS[track.name]);
 }
 
+/* ---------------- 2026 regulations mode ----------------
+   No DRS. Active aero: every car runs low-drag "X-mode" on the straights, so the field is quicker on the straights but
+   nobody gets a free pass from it. Instead, overtake mode: within 1 s of the car ahead at the line, a car can deploy
+   extra battery energy for the next lap. The battery (0-100%) is the game: harvest under braking (stop-start tracks give
+   back more), then deploy. Run it flat and you're "clipping": the electric boost cuts out on the straights.
+   New power units for everyone, so the engine suppliers start in a different order. */
+const is26 = (G) => !!(G && G.settings && G.settings.regs === '2026');
+const PU_OF = { MCL: 'Mercedes', MER: 'Mercedes', WIL: 'Mercedes', ALP: 'Mercedes', FER: 'Ferrari', HAA: 'Ferrari', CAD: 'Ferrari', RBR: 'Red Bull Ford', RB: 'Red Bull Ford', AMR: 'Honda', AUD: 'Audi' };
+const PU26 = { Mercedes: { power: 2.5, rel: 0 }, Ferrari: { power: 1, rel: -1 }, 'Red Bull Ford': { power: -1, rel: -4 }, Honda: { power: -2, rel: -3 }, Audi: { power: -3, rel: -5 } };
+const ERS = { harvest: { name: 'Harvest', pace: 0.35, use: 12 }, bal: { name: 'Balanced', pace: 0, use: 30 }, deploy: { name: 'Deploy', pace: -0.3, use: 46 } };
+const OT_USE = 18, OT_MIN = 20;
+const harvestOf = (R, car) => 24 + 22 * (1 - R.track.pw) + (car.mode === 'save' ? 6 : 0);   // % of battery won back a lap
+function ers26(G, car, L, gapAhead, sc, vsc, pit, raw0) {
+  const R = G.race, d = getDriver(G, car), team = getTeam(G, car), start = car.cross[L - 1];
+  if (car.soc == null) car.soc = 70;
+  if (sc || vsc) { car.ot = false; car.otAvail = false; car.clip = false; car.soc = clamp(car.soc + 18, 0, 100); return 0; }
+  const mode = ERS[car.ers || 'bal'] || ERS.bal, harvest = harvestOf(R, car);
+  car.otAvail = L >= 2 && !pit && gapAhead < 1.0;
+  const wantOT = car.otAvail && car.otArm !== false && car.soc >= OT_MIN;
+  let use = mode.use + (wantOT ? OT_USE : 0), pace = mode.pace + (wantOT ? -0.3 : 0);
+  const avail = car.soc + harvest;
+  if (avail < use) {                                                  // not enough energy: the boost runs out down the straights
+    pace += 0.9 * ((use - avail) / use); use = avail;
+    if (!car.clip && team.owner) feed(G, `📻 ${d.code}: we're clipping, battery's empty on the straights. Harvest!`, 'radio', start + raw0 * 0.4);
+    car.clip = true;
+  } else car.clip = false;
+  car.soc = +clamp(avail - use, 0, 100).toFixed(1);
+  car.ot = wantOT;
+  if (wantOT) { (R.fx || (R.fx = [])).push({ k: 'ot', id: car.id, t: start + raw0 * 0.15 }); car.otUsed = (car.otUsed || 0) + 1; }
+  if (team.owner && car.soc < 15 && !car.lowBatMsg && (car.ers || 'bal') !== 'harvest') { car.lowBatMsg = true; feed(G, `📻 Engineer to ${d.code}: battery at ${Math.round(car.soc)}%. Switch to harvest for a lap or two.`, 'radio', start + raw0 * 0.6); }
+  if (car.soc > 40) car.lowBatMsg = false;
+  return pace;
+}
+function aiErs(G, car, L) {                                           // AI energy management
+  const R = G.race, net = harvestOf(R, car) - ERS.bal.use, soc = car.soc ?? 70;
+  const A = aheadOf(R, car, L, car.cross[L - 1]), gapA = A ? car.cross[L - 1] - A.cross[L - 1] : 99;
+  const B = R.cars.find((c) => c !== car && c.status === 'run' && c.lap === car.lap && c.cross[L - 1] > car.cross[L - 1] && c.cross[L - 1] - car.cross[L - 1] < 0.8);
+  if (soc < 22) car.ers = 'harvest';
+  else if ((gapA < 1.5 || B) && soc > 40) car.ers = 'deploy';
+  else if (soc > 78) car.ers = 'deploy';
+  else if (net < -4 && soc < 50) car.ers = 'harvest';
+  else car.ers = 'bal';
+  car.otArm = true;
+}
+function apply26(G) {                                                 // new regs: new power units, aero reset closer together
+  if (!is26(G) || G.applied26) return;
+  G.applied26 = 1;
+  const mean = G.teams.reduce((a, t) => a + t.aero, 0) / G.teams.length;
+  for (const t of G.teams) {
+    t.pu = PU_OF[t.short] || 'Mercedes';
+    const pu = PU26[t.pu] || { power: 0, rel: 0 };
+    t.aero = +(mean + (t.aero - mean) * 0.7).toFixed(1);
+    t.power = +clamp(t.power + pu.power, 70, 99).toFixed(1);
+    t.rel = +clamp(t.rel + pu.rel, 70, 99).toFixed(1);
+  }
+}
+
 /* ---------------- lap model ---------------- */
 function lapTime(G, car, L, w) {
   const R = G.race, d = getDriver(G, car);
-  let t = R.track.base + carPerf(G, car) + driverPace(G, car);
+  let t = R.track.base + carPerf(G, car) + driverPace(G, car) + (is26(G) ? 1.0 : 0);
   t += TYRES[car.tyre].pace + wearLoss(car.wear);
   if (car.stops > 0 && TYRES[car.tyre].slick) {               // after a stop: cold tyres on the out-lap, then a lap at peak grip
     if (car.age === 0) t += WARMUP[car.tyre];
@@ -1039,6 +1098,7 @@ function computeLap(G, car, L) {
   const start = car.cross[L - 1];
   const w = wetness(R.W, L);
   if (car.auto) aiDecide(G, car, L);
+  if (is26(G) && (car.auto || !getTeam(G, car).owner)) aiErs(G, car, L);
   const sc = scLap(R, L), vsc = vscActive(R) || (!!R.sc && !sc);      // announced but not out yet: no overtaking, like a VSC
   let raw = sc ? R.track.base * 1.4 + rnd(0, 0.3) : vsc && R.vsc ? R.track.base * 1.3 + rnd(0, 0.15) : lapTime(G, car, L, w);
   if (sc) {                                                          // behind the safety car the field closes up nose to tail
@@ -1118,6 +1178,7 @@ function computeLap(G, car, L) {
   else if (car.box && L >= R.laps) car.box = null;
   const ahead0 = !pit ? aheadOf(R, car, L, start) : null, gapAhead = ahead0 ? start - ahead0.cross[L - 1] : 99;
   car.drs = !sc && !vsc && !pit && L >= 3 && w < 0.3 && gapAhead < 1.0 && !(R.scEnd != null && L <= R.scEnd + 2);   // DRS: within a second; off for 2 laps after a restart
+  if (is26(G)) { car.drs = false; raw += ers26(G, car, L, gapAhead, sc, vsc, pit, raw); }
   if (car.drs) raw -= rule(G, 'drs', 0.3);
   if (!sc && car.order === 'attack') raw -= 0.25;                      // radio: pick up the pace (tyres pay for it)
   if (!sc && car.order === 'defend') raw += 0.1;                       // defensive lines cost a little time
@@ -1150,9 +1211,10 @@ function computeLap(G, car, L) {
       }
       if (arr > aEnd + 0.6 || gap0 > 2.2) break;
       // close behind, the tow and DRS give a real shot even without a big pace advantage
-      const margin = aEnd - arr, eff = margin + (car.drs ? 0.45 : gap0 < 1 ? 0.2 : 0) + (A.order === 'defend' ? -0.15 : 0);
+      const boost = car.drs || car.ot, aDef = is26(G) && A.ers === 'deploy' && (A.soc || 0) > 15;
+      const margin = aEnd - arr, eff = margin + (boost ? 0.45 : gap0 < 1 ? 0.2 : 0) + (A.order === 'defend' ? -0.15 : 0) + (aDef ? -0.12 : 0);
       if (eff > 0) {
-        const p = clamp(0.31 + 0.55 * eff + (car.drs ? 0.12 : 0) + ({ low: 0.08, med: 0, high: -0.05 }[car.df || 'med']) - R.track.ot * 0.4
+        const p = clamp(0.31 + 0.55 * eff + (boost ? 0.12 : 0) + ({ low: 0.08, med: 0, high: -0.05 }[car.df || 'med']) - R.track.ot * 0.4
           + (d.craft - getDriver(G, A).craft) * 0.012 + (L === 1 ? 0.15 : 0) + (A.order === 'defend' ? -0.22 : 0) + (car.order === 'attack' ? 0.08 : 0), 0.05, 0.88);
         const dA = getDriver(G, A), rivals = isRival(d.code, dA.code);
         const divebomb = gap0 > 0.6 && !car.drs;
@@ -1767,7 +1829,7 @@ function raceView(G) {
       id: c.id, ti: c.ti, di: c.di, code: d.code, name: d.name, pos: i + 1, grid: c.grid, lap: c.lap, st: c.status,
       s: c.cross[L - 1], e: isFinite(c.cross[L]) ? c.cross[L] : null, p: c.pure[L] || null, pit: !!c.pitArr[L],
       dnfT: c.dnf ? c.dnf.t : null, dnfF: c.dnf ? c.dnf.f : null, dnfCause: c.dnf ? c.dnf.cause : null,
-      drs: !!c.drs && c.status === 'run', order: c.order || null, led: c.led || 0, tl: c.tl || 0, react: c.react || null, comp: compView(G, c), pitlane: !!c.pitlane, gridPen: c.gridPen || 0, damage: c.damage || 0, pen: c.pen || 0, fuelLeft: c.fuelLeft, morale: d.morale || 'med', ovr: ovrOf(d), home: isHome(tm, d, R.track.gp), radioMsg: c.radioMsg || null, tyre: c.tyre, wear: +c.wear.toFixed(3), w0: +(c.w0 ?? 0).toFixed(3), age: c.age, stops: c.stops, mode: c.mode, auto: c.auto, df: c.df,
+      drs: !!c.drs && c.status === 'run', order: c.order || null, led: c.led || 0, tl: c.tl || 0, soc: c.soc != null ? Math.round(c.soc) : null, ers: c.ers || 'bal', ot: !!c.ot, otAvail: !!c.otAvail, otArm: c.otArm !== false, clip: !!c.clip, react: c.react || null, comp: compView(G, c), pitlane: !!c.pitlane, gridPen: c.gridPen || 0, damage: c.damage || 0, pen: c.pen || 0, fuelLeft: c.fuelLeft, morale: d.morale || 'med', ovr: ovrOf(d), home: isHome(tm, d, R.track.gp), radioMsg: c.radioMsg || null, tyre: c.tyre, wear: +c.wear.toFixed(3), w0: +(c.w0 ?? 0).toFixed(3), age: c.age, stops: c.stops, mode: c.mode, auto: c.auto, df: c.df,
       sec: c.sec[L] || null, lsec: c.sec[L - 1] || null, bsec: c.bsec, pst: c.pitArr[L] && c.pitInfo ? +c.pitInfo.stat.toFixed(2) : null, po: !!c.pitArr[L - 1],
       box: c.pitAt === L ? c.nextTyre : c.box, boxLap: c.pitAt === L ? L : c.box ? L + 1 : null,
       last: c.last, best: c.best, used: c.used, wetUsed: c.wetUsed,
@@ -2766,7 +2828,7 @@ const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd
   buy, nextRound, driverStandings, teamStandings, fmtLap, feed, upgradeCost, getDriver, getTeam, engineerCall, wearRate,
   COMP_MODES, PARTS, PART_KEYS, PART_LIFE, compPower, okComps, compAlloc, compPerRace, initComps, fitComp, newComp, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
   answerPress, resolvePress, voteDotd, dotdShares, resolveDotd, ageAndRetire, proposeDeal, answerDeal, makeAwards, AGES, ownerOf,
-  rateDrivers, TEAM_CAP, teamCap, fixStarts, setPrediction, joinAcademy, releaseJunior, promoteJunior, academyFee, ACADEMY_MAX, academyWage, repOf, repStars, REP0, carProg, deploySC, deployVSC, scLap, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
+  rateDrivers, TEAM_CAP, teamCap, fixStarts, is26, ERS, PU_OF, PU26, harvestOf, OT_MIN, setPrediction, joinAcademy, releaseJunior, promoteJunior, academyFee, ACADEMY_MAX, academyWage, repOf, repStars, REP0, carProg, deploySC, deployVSC, scLap, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
   refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, salaryOf, withSkills };
 if (typeof module !== 'undefined') module.exports = Sim;
 if (typeof window !== 'undefined') window.Sim = Sim;

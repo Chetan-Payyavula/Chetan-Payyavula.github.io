@@ -539,6 +539,15 @@ button.pitbox:hover { background: #151518; } button.pitbox:disabled { opacity: .
 .charts canvas { width: 100%; height: 380px; display: block; background: #0d0d10; margin-top: 8px; cursor: pointer; } .charts .tabs { display: flex; gap: 6px; flex-wrap: wrap; } .charts .tabs button { background: #1a1a20; border: 0; color: #aaa; padding: 7px 12px; font: inherit; font-weight: 800; font-size: .72rem; cursor: pointer; } .charts .tabs button.on { background: var(--red); color: #fff; }
 .acad .mbar { display: block; height: 5px; background: #222; margin-top: 5px; max-width: 320px; } .acad .mbar i { display: block; height: 100%; background: linear-gradient(90deg, #2a7fff, #16c25a); }
 .rep { color: #ffd400; letter-spacing: .05em; }
+.regs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 6px 0 14px; } .regb { background: #15151a; border: 2px solid #2a2a32; color: #ccc; padding: 10px 12px; text-align: left; cursor: pointer; font: inherit; display: grid; gap: 3px; }
+.regb b { font-size: .95rem; letter-spacing: .06em; color: #fff; } .regb small { font-size: .68rem; color: #999; } .regb.on { border-color: var(--red); background: #1d1114; } .regb.on b { color: var(--red); }
+.ers { background: #111116; padding: 8px; margin: 8px 0; border-left: 3px solid #3ddcff; } .ersh { display: flex; gap: 8px; align-items: baseline; font-size: .72rem; font-weight: 800; letter-spacing: .05em; } .ersh b { font-size: 1.05rem; } .ersh em { font-style: normal; font-size: .62rem; padding: 2px 6px; background: #ff3b3b; color: #fff; } .ersh em.ot { background: #b05cff; } .ersh em.dim { opacity: .6; }
+.soc { height: 7px; background: #222; margin: 6px 0; } .soc i { display: block; height: 100%; transition: width .4s; }
+.ersm { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; } .ersm button { background: #1b1b22; border: 0; color: #bbb; padding: 6px 4px; font: inherit; font-size: .66rem; font-weight: 800; cursor: pointer; display: grid; } .ersm button small { font-size: .56rem; color: #888; font-weight: 600; } .ersm button.on { background: #3ddcff; color: #000; } .ersm button.on small { color: #033; }
+.otbtn { width: 100%; margin-top: 5px; background: #1b1b22; border: 1px solid #b05cff55; color: #ccc; padding: 7px; font: inherit; font-weight: 900; font-size: .72rem; cursor: pointer; display: grid; text-align: left; } .otbtn small { font-weight: 600; font-size: .58rem; color: #999; } .otbtn.on { background: #b05cff; color: #fff; border-color: #b05cff; } .otbtn.on small { color: #f0e0ff; }
+.ers .hint { display: block; margin-top: 5px; font-size: .6rem; }
+.md .bat { display: inline-block; width: 18px; height: 8px; border: 1px solid #666; position: relative; vertical-align: middle; background: linear-gradient(90deg, var(--bc) var(--b), transparent var(--b)); } .md .otm { color: #b05cff; font-style: normal; margin-right: 2px; }
+.team .pu { display: block; font-size: .62rem; color: #aaa; margin-top: 4px; letter-spacing: .04em; }
 </style>
 </head>
 <body>
@@ -547,8 +556,8 @@ button.pitbox:hover { background: #151518; } button.pitbox:disabled { opacity: .
 <div id="busy" hidden></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script>if (typeof Peer === 'undefined') document.write('<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"><\/script>');</script>
-<script src="tracks.js?v=20261214225405"></script>
-<script src="sim.js?v=20261214225405"></script>
-<script src="app.js?v=20261214225405"></script>
+<script src="tracks.js?v=20261214234125"></script>
+<script src="sim.js?v=20261214234125"></script>
+<script src="app.js?v=20261214234125"></script>
 </body>
 </html>
