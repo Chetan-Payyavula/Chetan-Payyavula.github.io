@@ -571,7 +571,7 @@ function qTraffic(G, c, t0, lapT) {
   return { dt: Math.min(1.2, loss) - gain, notes };
 }
 // Stewards judge a hold-up by what it cost the car on its flying lap: more than 0.15 s is a 3-place grid penalty,
-// 0.01-0.15 s is a fine of $1-3M (bigger for a bigger loss).
+// 0.01-0.15 s is a fine of $500K-$1.2M (bigger for a bigger loss).
 function qOffence(G, o, c, x, where) {
   const R = G.race, to = getTeam(G, o), dO = getDriver(G, o), dC = getDriver(G, c);
   if (x > 0.15) {
@@ -579,9 +579,9 @@ function qOffence(G, o, c, x, where) {
     feed(G, `UNDER INVESTIGATION: ${qName(G, o)} for impeding ${qName(G, c)} on his ${where} (cost him ${x.toFixed(2)} s). A grid penalty is likely.`, 'dnf');
     R.events.push({ k: 'impede', who: dO.name, team: to.name, vs: dC.name });
   } else if (x >= 0.01) {
-    const fine = clamp(Math.round((1 + (x / 0.15) * 2) * 2) / 2, 1, 3);
+    const fine = clamp(Math.round((0.5 + ((x - 0.01) / 0.14) * 0.7) * 10) / 10, 0.5, 1.2);   // $500K-$1.2M, never above $1.5M
     to.money = +(to.money - fine).toFixed(1); to.finesRound = +((to.finesRound || 0) + fine).toFixed(1);
-    feed(G, `STEWARDS: ${to.name} fined $${fine}M. ${dO.name} held up ${dC.name} on his ${where} (cost him ${x.toFixed(2)} s).`, 'dnf');
+    feed(G, `STEWARDS: ${to.name} fined ${fine < 1 ? `$${Math.round(fine * 1000)}K` : `$${fine}M`}. ${dO.name} held up ${dC.name} on his ${where} (cost him ${x.toFixed(2)} s).`, 'dnf');
     R.events.push({ k: 'fine', who: dO.name, team: to.name, vs: dC.name, amt: fine });
   }
 }
