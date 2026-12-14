@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261214072340';
+const BUILD = '20261214081635';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -128,7 +128,7 @@ async function joinGame(code, name) {
       if (conn !== App.hostConn) return;              // a slow first attempt that opened late
       if (msg.t === 'welcome' && msg.build && msg.build !== BUILD && !/^__/.test(BUILD)) { setBusy('Updating to the host\'s version…'); location.replace(freshUrl(msg.build)); return; }
       if (msg.t === 'welcome') { App.role = 'client'; App.online = true; App.myIds = [msg.id]; App.seat = msg.id; clearTimeout(timer); history.replaceState(null, '', `${location.pathname}?join=${code}`); }
-      if (msg.t === 'state') { setBusy(null); App.S = { ...(App.S || {}), ...(msg.j ? JSON.parse(msg.j) : msg.s) }; App.recvAt = performance.now(); render(); }
+      if (msg.t === 'state') { setBusy(null); App.S = { ...(App.S || {}), ...(msg.j ? unpackCars(JSON.parse(msg.j)) : msg.s) }; App.recvAt = performance.now(); render(); }
       if (msg.t === 'denied') { setBusy(null); toast(msg.why); }
     });
     conn.on('close', () => { if (App.hostConn === conn && App.S) { App.err = 'The host left the game.'; render(); } });
@@ -159,14 +159,14 @@ function broadcast() {
     const feedFor = new Map();                                   // team radio only goes to that team
     const feedPart = (ti) => { if (!feedFor.has(ti)) feedFor.set(ti, JSON.stringify((s.feed || []).filter((f) => f.to == null || f.to === ti))); return feedFor.get(ti); };
     const liveObj = Object.fromEntries(Object.entries(s).filter(([k]) => !STICKY.includes(k)));
-    const live = JSON.stringify(liveObj, round);
+    const live = liveObj;
     // tows are a team secret: each friend only gets their own team's tow plan
     const liveFor = new Map();
     const livePart = (ti) => {
       if (!s.quali) return live;
       if (!liveFor.has(ti)) {
         const q = s.quali, tow = q.tow && q.tow[ti] ? { [ti]: q.tow[ti] } : {};
-        liveFor.set(ti, JSON.stringify({ ...liveObj, quali: { ...q, tow, cars: q.cars.map((c) => (c.ti === ti || !c.towing ? c : { ...c, towing: false })) } }, round));
+        liveFor.set(ti, { ...liveObj, quali: { ...q, tow, cars: q.cars.map((c) => (c.ti === ti || !c.towing ? c : { ...c, towing: false })) } });
       }
       return liveFor.get(ti);
     };
@@ -174,14 +174,54 @@ function broadcast() {
       if (!c.open) continue;
       c.__last = c.__last || {};
       const me = App.G.players.find((p) => App.conns.get(p.id) === c), myTi = me && me.team != null ? me.team : -1, mine = { ...parts, feed: feedPart(myTi) };
-      const extra = STICKY.filter((k) => c.__last[k] !== mine[k]).map((k) => `"${k}":${mine[k]}`);
-      STICKY.forEach((k) => { c.__last[k] = mine[k]; });
-      const lv = livePart(myTi);
+      // during a session the team data (money, parts wear...) changes all the time but nobody needs it every
+      // third of a second: it goes out at most every 4 s, which is most of the saving for friends on the relay
+      const liveSess = s.phase === 'race' || s.phase === 'quali', nowB = performance.now();
+      c.__at = c.__at || {};
+      const keys = STICKY.filter((k) => c.__last[k] !== mine[k] && !(liveSess && SLOW_STICKY.has(k) && nowB - (c.__at[k] || 0) < 4000));
+      const extra = keys.map((k) => `"${k}":${mine[k]}`);
+      keys.forEach((k) => { c.__last[k] = mine[k]; c.__at[k] = nowB; });
+      const lv = packCars(c, livePart(myTi), round);
       c.send({ t: 'state', j: extra.length ? `${lv.slice(0, -1)}${lv.length > 2 ? ',' : ''}${extra.join(',')}}` : lv });
     }
   }
   App.lastSent = performance.now();
 }
+// Only the cars whose data changed since the last update go to each friend (the rest of a car's motion is worked out
+// on their screen), which cuts the data a friend on the relay uses by about 90%. Every 20th update is complete.
+function packCars(conn, obj, round) {
+  const sid = `${obj.phase}-${obj.round}`;
+  if (conn.__sid !== sid) { conn.__sid = sid; conn.__cc = {}; conn.__n = 0; }
+  const full = conn.__n++ % 20 === 0, out = { ...obj }, add = {};
+  for (const k of ['race', 'quali']) {
+    const v = obj[k];
+    if (!v || !Array.isArray(v.cars)) continue;
+    const cache = conn.__cc[k] || (conn.__cc[k] = new Map()), ch = [];
+    for (const car of v.cars) { const j = JSON.stringify(car, round); if (full || cache.get(car.id) !== j) { cache.set(car.id, j); ch.push(j); } }
+    const { cars, ...rest } = v;
+    out[k] = { ...rest, co: v.cars.map((x) => x.id), cd: '__CD_' + k + '__', ...(full ? { cfull: 1 } : {}) };
+    add[k] = `[${ch.join(',')}]`;
+  }
+  let j = JSON.stringify({ ...out, sid }, round);
+  for (const k in add) j = j.replace(`"__CD_${k}__"`, add[k]);
+  return j;
+}
+// on a friend's screen: put the cars back together from the changed ones
+const CarCache = { sid: null, m: {} };
+function unpackCars(o) {
+  if (!o.sid) return o;
+  if (CarCache.sid !== o.sid) { CarCache.sid = o.sid; CarCache.m = {}; }
+  for (const k of ['race', 'quali']) {
+    const v = o[k];
+    if (!v || !v.co) continue;
+    const m = v.cfull || !CarCache.m[k] ? (CarCache.m[k] = new Map()) : CarCache.m[k];
+    for (const car of v.cd || []) m.set(car.id, car);
+    v.cars = v.co.map((id) => m.get(id)).filter(Boolean);
+    delete v.cd; delete v.co; delete v.cfull;
+  }
+  return o;
+}
+const SLOW_STICKY = new Set(['teams', 'history', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta', 'replays', 'seasonPrize']);
 const STICKY = ['teams', 'feed', 'history', 'players', 'calendar', 'settings', 'results', 'seasonPrize', 'ready', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta', 'replays'];
 // hall of fame across every career played on this device (the host's), merged with this game's seasons
 function hofList() {
