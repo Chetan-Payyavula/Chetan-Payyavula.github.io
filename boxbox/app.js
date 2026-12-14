@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261213231426';
+const BUILD = '20261214000059';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -182,7 +182,7 @@ function broadcast() {
   }
   App.lastSent = performance.now();
 }
-const STICKY = ['teams', 'feed', 'history', 'players', 'calendar', 'settings', 'results', 'seasonPrize', 'ready', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta'];
+const STICKY = ['teams', 'feed', 'history', 'players', 'calendar', 'settings', 'results', 'seasonPrize', 'ready', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta', 'replays'];
 // hall of fame across every career played on this device (the host's), merged with this game's seasons
 function hofList() {
   const G = App.G;
@@ -201,6 +201,7 @@ function snapshot() {
     phase: G.phase, code: G.code, online: App.online, round: G.round, calendar: G.calendar, settings: G.settings,
     players: G.players, ready: G.ready, feed: G.feed.slice(-40), results: G.results, history: G.history,
     season: G.season, seasonPrize: G.seasonPrize, market: G.market, staffMarket: G.staffMarket, news: G.news || [],
+    replays: G.replays || [],
     press: G.press || null, dotd: G.dotd ? { ...G.dotd, shares: Sim.dotdShares(G) } : null, deals: G.deals || [], awards: G.awards || null, hall: G.hall || [], hof: hofList(),
     meta: { rules: G.rules || {}, ruleChanges: G.ruleChanges || [], retired: G.retired || [], retiredNow: G.retiredNow || [], alloc: Sim.compAlloc(G), perRace: +Sim.compPerRace(G).toFixed(1), capCar: Sim.capCar(G), capDrv: Sim.capDrv(G) },
     teams: G.teams.map((t) => ({ ...t, drivers: t.drivers.map((d) => ({ ...d })) })),
@@ -719,9 +720,10 @@ function drawMap(cv, ti, cars, opts = {}) {
   const sc = Math.min((W - pad * 2) / P.aspect, H - pad * 2), ox = (W - sc * P.aspect) / 2, oy = (H - sc) / 2;
   const bx = (p) => ox + p.x * sc * P.aspect, by = (p) => oy + p.y * sc;
   const TW = sc * 0.011;                                    // track width in base px
-  const t = viewT(), mine = new Set(myCars().map((c) => c.id));
+  const t = opts.replay ? opts.t : viewT(), mine = new Set(myCars().map((c) => c.id));
   const items = [];
   for (const c of cars || []) {
+    if (opts.replay) { const fr = c.rpr - Math.floor(c.rpr); items.push({ c, pr: c.rpr, fr, side: 0, inPit: false }); continue; }
     const pr = opts.quali ? qProgressCar(c, t) : vProgress(c, t);
     if (pr == null || (c.st === 'fin' && opts.phase === 'race')) continue;
     const fr = pr - Math.floor(pr);
@@ -792,6 +794,15 @@ function drawMap(cv, ti, cars, opts = {}) {
     Cam.tvFallback = Cam.mode === 'me' && tgt && !mine.has(tgt.c.id);
     Cam.label = tgt ? `${opts.quali ? '' : `P${tgt.c.pos} `}${tgt.c.name || tgt.c.code}${!opts.quali && tgt.c.int ? `  ${tgt.c.int}` : ''}${opts.quali && tgt.c.leg ? ` · ${{ out: 'out lap', fly: 'flying lap', in: 'in lap' }[tgt.c.leg]}` : ''}` : '';
     Cam.view = { ox, oy, sc, W, H, z, cx, cy, aspect: P.aspect };
+  }
+  if (opts.replay && opts.rcam) {                        // replays: a TV camera on the cars involved
+    const f = items.filter((i) => (opts.follow || []).includes(i.c.id));
+    const pts = f.length ? f : items.slice(0, 1);
+    if (pts.length) {
+      const mx = pts.reduce((a, i) => a + i.x, 0) / pts.length, my = pts.reduce((a, i) => a + i.y, 0) / pts.length, RC = opts.rcam;
+      if (RC.cx == null || opts.snap) { RC.cx = mx; RC.cy = my; } else { RC.cx += (mx - RC.cx) * 0.18; RC.cy += (my - RC.cy) * 0.18; }
+      z = opts.zoom || 3; cx = RC.cx; cy = RC.cy;
+    }
   }
   const SX = (x) => (x - cx) * z + W / 2, SY = (y) => (y - cy) * z + H / 2;
   // ground
@@ -1146,9 +1157,9 @@ function renderLobby() {
 /* ---------- team HQ between races ---------- */
 function renderHQ() {
   const s = S(), t = myTeams().find((x) => x.seat === App.seat) || myTeams()[0];
-  const tabs = [['dashboard', 'DASHBOARD'], ['news', 'NEWS'], ['drivers', 'DRIVERS'], ['contracts', 'CONTRACTS'], ['market', 'MARKET'], ['car', 'CAR'], ['livery', 'LIVERY'], ['staff', 'STAFF'], ['sponsors', 'SPONSORS'], ['finances', 'FINANCES'], ['stats', 'TEAM STATS'], ['standings', 'STANDINGS'], ['calendar', 'CALENDAR'], ['hall', 'HALL OF FAME']];
-  if (!t && !['standings', 'calendar', 'news', 'hall'].includes(App.tab)) App.tab = 'standings';
-  const body = { dashboard: hqDashboard, news: hqNews, contracts: hqContracts, livery: hqLivery, drivers: hqDrivers, market: hqMarket, car: hqCar, staff: hqStaff, sponsors: hqSponsors, finances: hqFinances, stats: hqStats, standings: hqStandings, calendar: hqCalendar, hall: hqHall }[App.tab](t);
+  const tabs = [['dashboard', 'DASHBOARD'], ['news', 'NEWS'], ['replays', '▶ REPLAYS'], ['drivers', 'DRIVERS'], ['contracts', 'CONTRACTS'], ['market', 'MARKET'], ['car', 'CAR'], ['livery', 'LIVERY'], ['staff', 'STAFF'], ['sponsors', 'SPONSORS'], ['finances', 'FINANCES'], ['stats', 'TEAM STATS'], ['standings', 'STANDINGS'], ['calendar', 'CALENDAR'], ['hall', 'HALL OF FAME']];
+  if (!t && !['standings', 'calendar', 'news', 'hall', 'replays'].includes(App.tab)) App.tab = 'standings';
+  const body = { dashboard: hqDashboard, news: hqNews, replays: hqReplays, contracts: hqContracts, livery: hqLivery, drivers: hqDrivers, market: hqMarket, car: hqCar, staff: hqStaff, sponsors: hqSponsors, finances: hqFinances, stats: hqStats, standings: hqStandings, calendar: hqCalendar, hall: hqHall }[App.tab](t);
   return `${topbar()}<div class="page hq">${seatTabs('TEAM OF')}${body}</div>
     <nav class="tabbar">${tabs.map(([k, l]) => `<button class="${App.tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('')}</nav>`;
 }
@@ -1504,6 +1515,65 @@ function hqHall() {
       <div class="kv"><span>AWARDS</span><small>${(e.awards || []).map((a) => `${esc(a.title)}: <b>${esc(a.who)}</b>`).join(' · ')}</small></div></section>`).join('')}
     ${(m.retired || []).length ? `<section class="panel"><h4>LEGENDS WHO RETIRED IN THIS CAREER</h4>${m.retired.map((x) => `<div class="kv"><span>${esc(x.name)} <small>${x.age} · last drove for ${esc(x.team)}</small></span><b>${x.titles ? `${x.titles}× CHAMPION · ` : ''}${x.wins} WINS · ${x.pts} PTS</b></div>`).join('')}</section>` : ''}`;
 }
+
+/* ---------- replays ---------- */
+const RP = { sess: 0, clip: 0, t: null, playing: true, rate: 0.5, all: true, raf: null, cam: {}, last: 0 };
+function rpSessions() { return (S().replays || []).slice().sort((a, b) => (a.kind === 'gp') - (b.kind === 'gp')); }
+function hqReplays() {
+  const ss = rpSessions();
+  if (!ss.length) { stopReplay(); return '<section class="panel"><h4>▶ REPLAYS</h4><p class="hint">Race highlights show up here after each race: the start, overtakes, lead changes, contact, spins, failures and the finish.</p></section>'; }
+  RP.sess = Math.min(RP.sess, ss.length - 1);
+  const sess = ss[RP.sess], clips = sess.clips;
+  RP.clip = Math.min(RP.clip, Math.max(0, clips.length - 1));
+  const c = clips[RP.clip];
+  setTimeout(startReplay, 0);
+  const KIND = { start: '🚦', finish: '🏁', lead: '👑', pass: '↗', divebomb: '💥', contact: '💢', crash: '💥', spin: '🌀', fail: '🔥', puncture: '🛞' };
+  return `<div class="grid21 rpwrap"><section class="panel"><h4>▶ ${esc(sess.gp)}${sess.kind === 'sprint' ? ' SPRINT' : ''} <small>${clips.length} HIGHLIGHTS</small></h4>
+      ${ss.length > 1 ? `<div class="modes" style="margin-bottom:8px">${ss.map((x, i) => `<button class="chip ${i === RP.sess ? 'on' : ''}" data-rpsess="${i}">${x.kind === 'sprint' ? 'SPRINT' : 'GRAND PRIX'}</button>`).join('')}</div>` : ''}
+      <div class="rpstage"><canvas id="rpcv"></canvas><div class="rptitle" id="rptitle">${c ? `${KIND[c.k] || ''} LAP ${c.lap} · ${esc(c.title)}` : ''}</div><div class="rpbar"><i id="rpprog"></i></div></div>
+      <div class="rpctl">
+        <button class="btn dark sm" data-rpnav="-1">⏮</button>
+        <button class="btn ${RP.playing ? 'dark' : 'green'} sm" data-rpplay="1">${RP.playing ? '❚❚ PAUSE' : '▶ PLAY'}</button>
+        <button class="btn dark sm" data-rpnav="1">⏭</button>
+        <button class="btn dark sm" data-rpre="1">↺ REPLAY</button>
+        <span class="modes">${[[0.25, 'SLOW-MO'], [0.5, '½×'], [1, '1×']].map(([r, l]) => `<button class="chip ${RP.rate === r ? 'on' : ''}" data-rprate="${r}">${l}</button>`).join('')}</span>
+        <label class="eng"><input type="checkbox" data-rpall="1" ${RP.all ? 'checked' : ''}> PLAY ALL</label>
+      </div></section>
+    <section class="panel"><h4>HIGHLIGHTS</h4><div class="rplist">${clips.map((x, i) => `<button class="rpitem ${i === RP.clip ? 'on' : ''}" data-rpclip="${i}"><span>${KIND[x.k] || '▶'}</span><b>${esc(x.title)}</b><small>LAP ${x.lap}</small></button>`).join('')}</div></section></div>`;
+}
+function rpCarsAt(c, t) {
+  const T = c.frames.t, n = T.length;
+  let i = 0; while (i < n - 2 && T[i + 1] < t) i++;
+  const u = Sim.clamp((t - T[i]) / Math.max(0.01, T[i + 1] - T[i]), 0, 1);
+  const cars = c.cars.map((x) => { const P = c.frames.p[x.id]; const pr = P[i] + (P[i + 1] - P[i]) * u; return { ...x, name: x.code, st: 'run', rpr: pr, damage: 0, drs: false }; });
+  cars.slice().sort((a, b) => b.rpr - a.rpr).forEach((x, k) => { x.pos = k + 1; });
+  return cars;
+}
+function startReplay() {
+  if (RP.raf || App.tab !== 'replays') return;
+  RP.last = performance.now();
+  const loop = (now) => {
+    const cv = document.getElementById('rpcv');
+    if (!cv || App.tab !== 'replays' || !S() || S().phase === 'race' || S().phase === 'quali') { RP.raf = null; return; }
+    const ss = rpSessions(), sess = ss[RP.sess], c = sess && sess.clips[RP.clip];
+    if (!c) { RP.raf = null; return; }
+    const T = c.frames.t, t0 = T[0], t1 = T[T.length - 1], dt = Math.min(0.1, (now - RP.last) / 1000);
+    RP.last = now;
+    let snap = false;
+    if (RP.t == null || RP.t < t0 || RP.t > t1 + 1.5) { RP.t = t0; snap = true; RP.cam = {}; }
+    if (RP.playing) RP.t += dt * Sim.SIM_RATE * RP.rate;
+    if (RP.t > t1 + 1.2) {                                         // clip over: next one, or loop
+      if (RP.all && RP.clip < sess.clips.length - 1) { RP.clip++; RP.t = null; App.built = null; render(); RP.raf = null; return; }
+      RP.t = t0; snap = true; RP.cam = {};
+    }
+    const tt = Math.min(RP.t, t1);
+    drawMap(cv, sess.ti, rpCarsAt(c, tt), { replay: true, t: tt, fx: c.fx, speed: 1, follow: c.k === 'start' ? c.focus.concat(c.cars.slice(2, 4).map((x) => x.id)) : c.focus, zoom: c.k === 'start' ? 5 : 8, rcam: RP.cam, snap, phase: 'race' });
+    const pb = document.getElementById('rpprog'); if (pb) pb.style.width = `${Sim.clamp((tt - t0) / Math.max(1, t1 - t0), 0, 1) * 100}%`;
+    RP.raf = requestAnimationFrame(loop);
+  };
+  RP.raf = requestAnimationFrame(loop);
+}
+function stopReplay() { if (RP.raf) cancelAnimationFrame(RP.raf); RP.raf = null; }
 
 const LIVERY_PRESETS = [
   { name: 'Midnight Neon', pattern: 'stripes', body: '#0d0d1a', accent: '#00f0ff', accent2: '#ff2bd6' },
@@ -2042,6 +2112,13 @@ function handlePress(b, e) {
   if (d.seattab) { App.seat = d.seat; render(); return; }
   if (d.copy) { navigator.clipboard?.writeText(d.copy).then(() => toast('Invite link copied'), () => prompt('Copy this link:', d.copy)); return; }
   if (d.tab) { App.tab = d.tab; if (d.dsubgo) App.dsub = d.dsubgo; App.built = null; render(); window.scrollTo(0, 0); return; }
+  if (d.rpclip != null) { RP.clip = +d.rpclip; RP.t = null; RP.playing = true; App.built = null; render(); return; }
+  if (d.rpsess != null) { RP.sess = +d.rpsess; RP.clip = 0; RP.t = null; App.built = null; render(); return; }
+  if (d.rpnav) { const n = (rpSessions()[RP.sess] || { clips: [] }).clips.length; RP.clip = Math.max(0, Math.min(n - 1, RP.clip + +d.rpnav)); RP.t = null; App.built = null; render(); return; }
+  if (d.rpplay) { RP.playing = !RP.playing; App.built = null; render(); return; }
+  if (d.rpre) { RP.t = null; RP.playing = true; App.built = null; render(); return; }
+  if (d.rprate) { RP.rate = +d.rprate; App.built = null; render(); return; }
+  if (d.rpall != null && b.type === 'checkbox') { RP.all = b.checked; return; }
   if (d.dsub) { App.dsub = d.dsub === 'comp' ? 'comp' : 'drivers'; App.built = null; render(); return; }
   if (d.comp) {
     if (d.comp === 'mode') return act({ t: 'comp', op: 'mode', di: +d.di, mode: d.cm, seat });
@@ -2180,6 +2257,6 @@ render();
 requestAnimationFrame(frame);
 if (!/^__/.test(BUILD)) checkVersion();
 window.App = App;
-window.__dbg = { vProgress, lapFrac, viewT, qProgressCar, act, render, changed, drawCarShape, drsZones, inDrs };
+window.__dbg = { vProgress, lapFrac, viewT, qProgressCar, act, render, changed, drawCarShape, drsZones, inDrs, RP };
 window.Cam = Cam;
 })();

@@ -1170,6 +1170,98 @@ function cancelBox(G, car, nowT) {
   return false;
 }
 
+/* ---------------- replays: the news in motion ---------------- */
+// The host samples every car's track position twice a (race) second. When something happens worth showing (the start,
+// overtakes, lead changes, contact, spins, failures, the finish) a short clip of the cars involved is cut from the samples.
+const HL_PRI = { start: 10, finish: 10, lead: 9, contact: 8, crash: 8, divebomb: 7, fail: 6, spin: 5, puncture: 5, pass: 3 };
+const HL_MAX = 12, TRAIL_DT = 0.5, TRAIL_KEEP = 60;
+function carProg(R, c, t) {
+  const cr = c.cross;
+  if (c.dnf && t >= c.dnf.t) t = c.dnf.t;
+  if (t < cr[0]) return (t - cr[0]) / R.track.base;                // still on the grid
+  let L = Math.min(c.lap + 1, cr.length - 1);
+  while (L > 0 && !(cr[L] <= t)) L--;
+  const s0 = cr[L], e = cr[L + 1];
+  if (c.dnf && t >= c.dnf.t - 1e-6 && (!isFinite(e) || e == null || e > t)) return L + Math.min(0.99, c.dnf.f ?? (t - s0) / R.track.base);
+  if (e == null || !isFinite(e)) return L >= R.laps ? R.laps + Math.min(0.1, (t - s0) / R.track.base * 0.5) : L + Math.min(0.99, (t - s0) / R.track.base);
+  return L + (t - s0) / Math.max(1, e - s0);
+}
+function recordReplay(G) {
+  const R = G.race;
+  if (!R.trail) { R.trail = { t: [], p: [] }; R.trailT = -TRAIL_DT; R.hlq = [{ k: 'start', t: 2, pre: 3, post: 12 }]; R.highlights = []; R.fxSeen = 0; }
+  while (R.trailT + TRAIL_DT <= R.t) {                              // positions of every car
+    R.trailT += TRAIL_DT;
+    R.trail.t.push(+R.trailT.toFixed(2));
+    R.trail.p.push(R.cars.map((c) => +carProg(R, c, R.trailT).toFixed(4)));
+  }
+  while (R.trail.t.length && R.trail.t[0] < R.t - TRAIL_KEEP) { R.trail.t.shift(); R.trail.p.shift(); }
+  const fx = R.fx || [];
+  for (; R.fxSeen < fx.length; R.fxSeen++) {                       // new things that happened on track
+    const f = fx[R.fxSeen];
+    if (HL_PRI[f.k] || f.k === 'divebomb') R.hlq.push({ k: f.k, id: f.id, vs: f.vs, t: f.t, pre: 6, post: 3.5 });
+  }
+  if (!R.hlFinish) {
+    const fin = R.cars.filter((c) => c.status === 'fin');
+    if (fin.length) { const w = fin.sort((a, b) => a.cross[R.laps] - b.cross[R.laps])[0]; R.hlFinish = true; R.hlq.push({ k: 'finish', id: w.id, t: w.cross[R.laps], pre: 7, post: 2.5 }); }
+  }
+  R.hlq = R.hlq.filter((h) => {
+    if (R.t < h.t + h.post && !(R.over && R.t >= h.t)) return true;   // wait until the clip has happened
+    cutClip(G, h);
+    return false;
+  });
+}
+function cutClip(G, h) {
+  const R = G.race, T = R.trail, idx = T.t.map((t, i) => i).filter((i) => T.t[i] >= h.t - h.pre && T.t[i] <= h.t + h.post);
+  if (idx.length < 4) return;
+  const at = idx.reduce((b, i) => (Math.abs(T.t[i] - h.t) < Math.abs(T.t[b] - h.t) ? i : b), idx[0]);
+  const order = R.cars.map((c) => c.id).sort((a, b) => T.p[at][b] - T.p[at][a]), posOf = (id) => order.indexOf(id) + 1;
+  let k = h.k, focus = [h.id, h.vs].filter((x) => x != null);
+  if (k === 'start') focus = R.cars.slice().sort((a, b) => a.grid - b.grid).slice(0, 2).map((c) => c.id);
+  if ((k === 'pass' || k === 'divebomb') && posOf(h.id) === 1) k = 'lead';
+  // the cars in shot: the ones involved plus whoever is close on track
+  const base = T.p[at][focus[0]], near = R.cars.filter((c) => !focus.includes(c.id) && Math.abs(T.p[at][c.id] - base) < 0.05)
+    .sort((a, b) => Math.abs(T.p[at][a.id] - base) - Math.abs(T.p[at][b.id] - base)).slice(0, k === 'start' ? 10 : 6).map((c) => c.id);
+  const ids = [...focus, ...near];
+  const own = ids.slice(0, 2).some((id) => getTeam(G, R.cars[id]).owner);
+  const pri = (HL_PRI[k] || 3) + (own ? 2 : 0);
+  if (R.highlights.some((x) => x.k === k && x.focus[0] === focus[0] && Math.abs(x.t0 - h.t) < 30)) return;   // same move again: once is enough
+  if ((k === 'pass' || k === 'divebomb') && R.highlights.some((x) => ['pass', 'divebomb'].includes(x.k) && x.focus.length > 1 && x.focus.includes(focus[0]) && x.focus.includes(focus[1]) && Math.abs(x.t0 - h.t) < 180)) return;   // the same two swapping back and forth
+  if (R.highlights.length >= HL_MAX) {
+    const low = R.highlights.reduce((m, x) => (x.pri < m.pri ? x : m), R.highlights[0]);
+    if (low.pri >= pri) return;
+    R.highlights.splice(R.highlights.indexOf(low), 1);
+  }
+  const code = (id) => getDriver(G, R.cars[id]).code, lap = Math.max(1, Math.floor(T.p[at][focus[0]]) + 1);
+  const cause = (id) => (R.cars[id].dnf ? R.cars[id].dnf.cause : '');
+  const title = ({
+    start: () => `Lights out at the ${R.track.gp}${R.kind === 'sprint' ? ' sprint' : ''}`,
+    finish: () => `${getDriver(G, R.cars[h.id]).name} wins the ${R.track.gp}${R.kind === 'sprint' ? ' sprint' : ''}!`,
+    lead: () => `${code(h.id)} takes the lead from ${code(h.vs)}`,
+    pass: () => `${code(h.id)} passes ${code(h.vs)} for P${posOf(h.id)}`,
+    divebomb: () => `DIVEBOMB! ${code(h.id)} lunges past ${code(h.vs)}`,
+    contact: () => `Contact: ${code(h.id)} and ${h.vs != null ? code(h.vs) : '?'}`,
+    crash: () => `${code(h.id)} crashes out`,
+    spin: () => `${code(h.id)} spins`,
+    fail: () => `${code(h.id)}: ${cause(h.id) || 'mechanical failure'}`,
+    puncture: () => `Puncture for ${code(h.id)}`,
+  }[k] || (() => k))();
+  R.highlights.push({
+    id: `${R.ti}-${R.kind}-${Math.round(h.t * 10)}-${k}`, k, pri, t0: +h.t.toFixed(2), lap, title, focus,
+    cars: ids.map((id) => { const c = R.cars[id]; return { id, ti: c.ti, di: c.di, code: code(id), tyre: c.tyre }; }),
+    frames: { t: idx.map((i) => T.t[i]), p: Object.fromEntries(ids.map((id) => [id, idx.map((i) => T.p[i][id])])) },
+    fx: (R.fx || []).filter((f) => ids.includes(f.id) && f.t >= h.t - h.pre && f.t <= h.t + h.post).map((f) => ({ ...f, t: +f.t.toFixed(2) })),
+  });
+}
+function saveReplays(G) {
+  const R = G.race;
+  if (!R.highlights) return;
+  recordReplay(G);
+  for (const h of R.hlq || []) cutClip(G, h);
+  R.hlq = [];
+  const sess = { round: G.round, gp: R.track.gp, ti: R.ti, kind: R.kind, laps: R.laps, clips: R.highlights.slice().sort((a, b) => a.t0 - b.t0) };
+  G.replays = [...(G.replays || []).filter((x) => x.round === G.round && x.kind !== R.kind), sess];
+}
+
 /* ---------------- running the race ---------------- */
 function advance(G, dtReal) {
   const R = G.race;
@@ -1180,6 +1272,7 @@ function advance(G, dtReal) {
   if (R.paused) return;
   R.t += dtReal * SIM_RATE * speedOf(R.speed);
   process(G);
+  recordReplay(G);
   if (R.pendingFeed && R.pendingFeed.length) {               // news is told when it happens on track, not when it's worked out
     R.pendingFeed.sort((a, b) => a.at - b.at);
     while (R.pendingFeed.length && R.pendingFeed[0].at <= R.t) { const f = R.pendingFeed.shift(); feed(G, f.txt, f.k, null, f.to ?? null); }
@@ -1459,6 +1552,7 @@ function adviceFor(G, c) {
 
 /* ---------------- after the race ---------------- */
 function finishRace(G) {
+  if (G.race && G.race.highlights) saveReplays(G);
   const R = G.race;
   const fin = R.finishOrder.map((id) => R.cars[id]);
   const dsq = [];
@@ -2108,7 +2202,7 @@ const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd
   buy, nextRound, driverStandings, teamStandings, fmtLap, feed, upgradeCost, getDriver, getTeam, engineerCall, wearRate,
   COMP_MODES, PARTS, PART_KEYS, PART_LIFE, compPower, okComps, compAlloc, compPerRace, initComps, fitComp, newComp, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
   answerPress, resolvePress, voteDotd, dotdShares, resolveDotd, ageAndRetire, proposeDeal, answerDeal, makeAwards, AGES, ownerOf,
-  rateDrivers, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
+  rateDrivers, carProg, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
   refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, salaryOf, withSkills };
 if (typeof module !== 'undefined') module.exports = Sim;
 if (typeof window !== 'undefined') window.Sim = Sim;
