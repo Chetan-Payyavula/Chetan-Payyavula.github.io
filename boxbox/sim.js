@@ -27,6 +27,17 @@ function withSkills(d) {
     brake: Math.round((d.pace + d.craft) / 2) + j('b'), ...d };
 }
 const SKILL_KEYS = ['pace', 'quali', 'craft', 'brake', 'tyre', 'cons', 'wet', 'starts', 'fit'];
+// one-off repair: race starts used to be counted in the 'starts' skill, inflating it by one every race
+function fixStarts(G) {
+  if (G.startsFixed) return;
+  G.startsFixed = 1;
+  const all = [...G.teams.flatMap((t) => [...t.drivers, ...(t.academy || [])]), ...(G.market || [])];
+  for (const d of all) {
+    if (!d || d.starts == null || d.craft == null) continue;
+    const base = d.craft - 2 + ((hash(d.name + 's') % 5) - 2) + (d.startsTrained || 0);
+    if (d.starts > base + 1) { d.careerStarts = d.careerStarts || d.starts - base; d.starts = base; }
+  }
+}
 const baseSalary = (d) => +(0.15 + Math.max(0, (SKILL_KEYS.reduce((a, k) => a + d[k], 0) / SKILL_KEYS.length) - 80) * 0.03).toFixed(2);
 const salaryOf = (d) => (d.contract && d.contract.salary != null ? d.contract.salary : baseSalary(d));
 const TEAMS = [
@@ -402,6 +413,13 @@ function startSeason(G, carry) {
   for (const t of G.teams) { if (!t.owner) { aiSpend(G, t); aiSponsors(G, t); } else refreshOffers(G, t); }
   G.history = [];
   if (!carry || !G.market) initMarket(G);
+  G.predPts = {}; G.pred = {};
+  for (const t of G.teams) {
+    if (t.rep == null) t.rep = REP0[t.i] ?? 60;
+    for (const d of [...t.drivers, ...(t.academy || [])]) for (const k of SKILL_KEYS) if (d[k] > 99) d[k] = 99;   // repairs the old starts bug
+  }
+  fixStarts(G);
+  aiAcademies(G);
   G.race = null; G.results = null; G.feed = [];
   G.phase = 'hq'; G.ready = {};
 }
@@ -723,7 +741,7 @@ function endQSeg(G) {
   });
   if (seg.keep) {
     const out = order.slice(seg.keep);
-    out.forEach((c, i) => { c.grid = seg.keep + i + 1; c.q = c.qs.best; c.qElim = Q.seg + 1; c.qs.st = 'garage'; c.qs.leg = null; });
+    out.forEach((c, i) => { c.grid = seg.keep + i + 1; c.qpos = c.grid; c.q = c.qs.best; c.qElim = Q.seg + 1; c.qs.st = 'garage'; c.qs.leg = null; });
     feed(G, `${seg.n} is over. Knocked out: ${out.map((c) => getDriver(G, c).code).join(', ')}.`, 'sc');
     Q.active = order.slice(0, seg.keep).map((c) => c.id);
     Q.seg++;
@@ -833,6 +851,7 @@ function startRace(G) {
   for (const c of R.cars) {
     c.cross[0] = c.pitlane ? R.cars.length * 0.28 + 4 : (c.grid - 1) * 0.28;     // pit lane starters wait for the field to pass
     c.used = [c.tyre];
+    c.stintLog = [{ c: c.tyre, from: 0 }];
     if (c.fuel == null) c.fuel = R.laps * 1.5 + 0.5;
     c.fuelLeft = c.fuel;
     if (!TYRES[c.tyre].slick) c.wetUsed = true;
@@ -1027,6 +1046,22 @@ function computeLap(G, car, L) {
     while (A && (A.pitAt === L || !isFinite(A.cross[L])) && k2++ < 6) A = aheadOf(R, car, L, A.cross[L - 1] - 1e-6);
     if (A && isFinite(A.cross[L])) raw = Math.max(R.track.base * 1.12, A.cross[L] + 0.6 + rnd(0, 0.25) - start);
   }
+  // the start: reaction to the lights (better with a good 'starts' skill), the odd stall or jump start
+  if (L === 1 && !car.pitlane && R.kind !== 'q') {
+    const react = clamp(0.21 + gauss() * 0.035 - ((d.starts || 85) - 85) * 0.0015, 0.12, 0.42);
+    car.react = +react.toFixed(3);
+    raw += (react - 0.21) * 4;
+    if (react < 0.15 && Math.random() < 0.3) {
+      car.pen += 5; car.jump = true;
+      feed(G, `JUMP START! ${d.name} (${team.short}) moved before the lights went out. 5-second time penalty.`, 'dnf', start + 2);
+      R.events.push({ k: 'jumpstart', who: d.name, team: team.name });
+    } else if (Math.random() < 0.004 + Math.max(0, 85 - (d.starts || 85)) * 0.0003) {
+      const lost = rnd(6, 11); raw += lost; car.stall = true;
+      feed(G, `STALL! ${d.name} (${team.short}) bogs down off the line and the whole field streams past.`, 'dnf', start + 1);
+      R.events.push({ k: 'stall', who: d.name, team: team.name, lost });
+      (R.fx || (R.fx = [])).push({ k: 'stall', id: car.id, t: start + 0.5 });
+    }
+  }
   // tyre wear this lap
   car.wear += wearRate(G, car, car.tyre, sc || vsc ? 'save' : car.mode) * (sc || vsc ? 0.5 : 1);
   car.age += 1;
@@ -1049,6 +1084,22 @@ function computeLap(G, car, L) {
       feed(G, `${{ lock: 'LOCK-UP!', wide: 'OFF TRACK!', spin: 'SPIN!' }[kind]} ${d.name} (${team.short}) ${{ lock: 'flat-spots the tyres into the hairpin', wide: 'runs wide and loses time', spin: 'spins but keeps it off the wall' }[kind]}: ${lost.toFixed(1)} s lost.`, 'dnf', start + raw * rnd(0.2, 0.8));
       R.events.push({ k: 'mistake', who: d.name, team: team.name, kind, lost, lap: L });
       (R.fx || (R.fx = [])).push({ k: kind, id: car.id, t: start + raw * 0.5 });
+    }
+  }
+  // track limits: pushing (and worn tyres) means running wide at the edges. 3 strikes is the black-and-white flag,
+  // the 4th a 5-second penalty, and another 5 s for every 2 more after that
+  if (!sc && !vsc && L > 1) {
+    const ptl = 0.011 * (car.mode === 'push' ? 1.8 : car.mode === 'save' ? 0.5 : 1) * (car.order === 'attack' ? 1.3 : 1) * (life < 0.3 ? 1.4 : 1) * (1 + Math.max(0, 90 - d.cons) * 0.04) * (R.track.tl || 1);
+    if (Math.random() < ptl) {
+      car.tl = (car.tl || 0) + 1;
+      const at = start + raw * clamp(cornerAt(R.track), 0.1, 0.9), n = car.tl;
+      if (n >= 4 && (n - 4) % 2 === 0) {
+        car.pen += 5;
+        feed(G, `TRACK LIMITS: ${d.name} (${team.short}) has exceeded track limits again. 5-SECOND TIME PENALTY (${n} strikes).`, 'dnf', at);
+        R.events.push({ k: 'tlpen', who: d.name, team: team.name, n });
+      } else if (n === 3) feed(G, `🏁 BLACK AND WHITE FLAG for ${d.name} (${team.short}): third track limits warning. One more and it's a penalty.`, 'pit', at);
+      else if (team.owner) feed(G, `📻 ${d.code}: track limits, lap ${L} deleted. That's ${n} of 3, watch the white lines.`, 'team', at, team.i);
+      (R.fx || (R.fx = [])).push({ k: 'tl', id: car.id, t: at });
     }
   }
   // fuel: 1.5 kg a lap; short on fuel means lifting and coasting at the end
@@ -1154,6 +1205,29 @@ function computeLap(G, car, L) {
       arr = aEnd + 0.15 + Math.random() * 0.45 + (A.order === 'defend' ? 0.15 : 0);   // held up (more so by a defending car)
       car.wear += 0.004;
       break;
+    }
+  }
+  // blue flags: lapping a backmarker this lap. It has to let us by (costing it a little time and us a touch);
+  // ignore the flags twice and it's a 5-second penalty
+  if (!sc && !vsc && !pit && L >= 2 && isFinite(arr)) {
+    for (const B of R.cars) {
+      if (B === car || B.status !== 'run' || B.dnf || B.pitArr[L - 1]) continue;
+      const bs = B.cross[L - 2], be = B.cross[L - 1];
+      if (bs == null || be == null || !isFinite(be) || !(bs < start && be > arr)) continue;
+      const bd = getDriver(G, B), bt = getTeam(G, B);
+      if (Math.random() < (B.order === 'defend' ? 0.18 : 0.05)) {             // holds us up for a corner or two
+        arr += rnd(0.7, 1.5);
+        B.blue = (B.blue || 0) + 1;
+        feed(G, `🔵 BLUE FLAGS ignored: ${bd.name} (${bt.short}) holds up ${d.name}${B.blue >= 2 ? '. Investigated…' : '. Warning.'}`, 'pit', arr - 2);
+        if (B.blue >= 2 && !B.bluePen) { B.bluePen = true; B.pen += 5; feed(G, `PENALTY: 5 seconds for ${bd.name} (${bt.short}) for ignoring blue flags.`, 'dnf', arr); R.events.push({ k: 'bluepen', who: bd.name, team: bt.name }); }
+      } else {
+        arr += rnd(0.05, 0.25);
+        const lost = +rnd(0.3, 0.7).toFixed(2);
+        B.cross[L - 1] += lost; if (B.sec[L - 1]) B.sec[L - 1][2] = +(B.sec[L - 1][2] + lost).toFixed(3);
+        if (B.pure[L - 1]) B.pure[L - 1] += lost;
+      }
+      B.lappedBy = (B.lappedBy || 0) + 1;
+      (R.fx || (R.fx = [])).push({ k: 'blue', id: B.id, vs: car.id, t: Math.min(arr, be) - 3 });
     }
   }
   // incidents
@@ -1476,6 +1550,7 @@ function completeLap(G, car) {
     car.wear = 0; car.age = 0; car.stops++;
     if (p.repair || car.damage) { const was = p.repair || car.damage; car.damage = 0; if (team.owner) feed(G, `${d.code}: ${was}% damage repaired in the stop (+${repairTime(was).toFixed(1)} s).`, 'pit'); }
     if (!car.used.includes(car.tyre)) car.used.push(car.tyre);
+    (car.stintLog = car.stintLog || []).push({ c: car.tyre, from: L });
     if (!TYRES[car.tyre].slick) car.wetUsed = true;
     car.pitAt = null; car.nextTyre = null;
     (car.pitTimes = car.pitTimes || []).push(+(p.stat || 2.5).toFixed(2));
@@ -1692,7 +1767,7 @@ function raceView(G) {
       id: c.id, ti: c.ti, di: c.di, code: d.code, name: d.name, pos: i + 1, grid: c.grid, lap: c.lap, st: c.status,
       s: c.cross[L - 1], e: isFinite(c.cross[L]) ? c.cross[L] : null, p: c.pure[L] || null, pit: !!c.pitArr[L],
       dnfT: c.dnf ? c.dnf.t : null, dnfF: c.dnf ? c.dnf.f : null, dnfCause: c.dnf ? c.dnf.cause : null,
-      drs: !!c.drs && c.status === 'run', order: c.order || null, led: c.led || 0, comp: compView(G, c), pitlane: !!c.pitlane, gridPen: c.gridPen || 0, damage: c.damage || 0, pen: c.pen || 0, fuelLeft: c.fuelLeft, morale: d.morale || 'med', ovr: ovrOf(d), home: isHome(tm, d, R.track.gp), radioMsg: c.radioMsg || null, tyre: c.tyre, wear: +c.wear.toFixed(3), w0: +(c.w0 ?? 0).toFixed(3), age: c.age, stops: c.stops, mode: c.mode, auto: c.auto, df: c.df,
+      drs: !!c.drs && c.status === 'run', order: c.order || null, led: c.led || 0, tl: c.tl || 0, react: c.react || null, comp: compView(G, c), pitlane: !!c.pitlane, gridPen: c.gridPen || 0, damage: c.damage || 0, pen: c.pen || 0, fuelLeft: c.fuelLeft, morale: d.morale || 'med', ovr: ovrOf(d), home: isHome(tm, d, R.track.gp), radioMsg: c.radioMsg || null, tyre: c.tyre, wear: +c.wear.toFixed(3), w0: +(c.w0 ?? 0).toFixed(3), age: c.age, stops: c.stops, mode: c.mode, auto: c.auto, df: c.df,
       sec: c.sec[L] || null, lsec: c.sec[L - 1] || null, bsec: c.bsec, pst: c.pitArr[L] && c.pitInfo ? +c.pitInfo.stat.toFixed(2) : null, po: !!c.pitArr[L - 1],
       box: c.pitAt === L ? c.nextTyre : c.box, boxLap: c.pitAt === L ? L : c.box ? L + 1 : null,
       last: c.last, best: c.best, used: c.used, wetUsed: c.wetUsed,
@@ -1807,12 +1882,138 @@ function finishRace(G) {
   const sp = G.lastSprint && G.lastSprint.round === G.round ? G.lastSprint.pts : {};
   G.history.push({ ti: R.ti, round: G.round, winner: rows[0].code, wteam: rows[0].team, events: R.events.filter((e) => ['piterr', 'gridpen', 'failure', 'contact', 'doublednf', 'mistake', 'puncture'].includes(e.k)).length,
     rows: rows.map((r) => ({ id: r.id, ti: r.ti, di: r.di, code: r.code, pos: r.pos, pts: r.pts + (sp[r.code] || 0), st: r.dsq ? 2 : r.dnf ? 1 : 0, g: r.grid, q: r.qpos, s: r.stops, pa: r.passes, inc: r.inc, pit: r.pits, pen: r.pen, fl: r.fl ? 1 : 0, comp: r.comp ? 1 : 0, led: r.led || 0 })) });
-  for (const r of rows) { const d = G.teams[r.ti].drivers[r.di]; if (d) { d.starts = (d.starts || 0) + 1; d.careerPts = (d.careerPts || 0) + r.pts; if (r.pos === 1 && !r.dnf) d.careerWins = (d.careerWins || 0) + 1; if (r.pos <= 3 && !r.dnf) d.careerPod = (d.careerPod || 0) + 1; } }
+  for (const r of rows) { const d = G.teams[r.ti].drivers[r.di]; if (d) { d.careerStarts = (d.careerStarts || 0) + 1; d.careerPts = (d.careerPts || 0) + r.pts; if (r.pos === 1 && !r.dnf) d.careerWins = (d.careerWins || 0) + 1; if (r.pos <= 3 && !r.dnf) d.careerPod = (d.careerPod || 0) + 1; } }
+  G.results.charts = raceCharts(G, R);
+  if (!sprint) { scorePredictions(G, rows); updateReputation(G, R, rows); }
   rateDrivers(G, rows);
   makePress(G, R, rows);
   makeDotd(G, rows);
   G.phase = 'results';
   G.ready = {};
+}
+
+// post-race charts: every car's lap times, position at the end of each lap, gap to the leader and tyre stints
+function raceCharts(G, R) {
+  const laps = Math.max(...R.cars.map((c) => c.lap));
+  const pos = R.cars.map(() => []), gap = R.cars.map(() => []);
+  for (let L = 1; L <= laps; L++) {
+    const on = R.cars.filter((c) => c.cross[L] != null && isFinite(c.cross[L])).sort((a, b) => a.cross[L] - b.cross[L]);
+    const lead = on[0] ? on[0].cross[L] : 0;
+    on.forEach((c, i) => { pos[c.id][L] = i + 1; gap[c.id][L] = +(c.cross[L] - lead).toFixed(2); });
+  }
+  return {
+    laps, sc: Array.from({ length: laps + 1 }, (_, L) => (L && R.cars.some((c) => c.scArr[L]) ? 1 : 0)),
+    cars: R.cars.map((c) => {
+      const d = getDriver(G, c), t = getTeam(G, c);
+      const lt = []; for (let L = 1; L <= c.lap; L++) { const x = c.cross[L] - c.cross[L - 1]; lt[L] = isFinite(x) ? +x.toFixed(3) : null; }
+      return { id: c.id, ti: c.ti, code: d.code, color: t.color, grid: c.grid, out: c.status === 'dnf' ? c.lap : null, lt, pos: pos[c.id], gap: gap[c.id],
+        pit: c.pitLaps || [], stints: (c.stintLog || [{ c: c.tyre, from: 0 }]).map((x) => ({ c: x.c, from: x.from })), last: c.lap };
+    }),
+  };
+}
+
+// pre-race predictions: everyone (players and spectators) picks the podium before the start.
+// 5 points for each driver in the exact spot, 2 for one on the podium in the wrong spot, +5 for the perfect podium
+function setPrediction(G, pid, picks) {
+  if (G.phase !== 'prerace' || !G.race || G.race.kind === 'sprint') return false;
+  const ids = (picks || []).map(Number).filter((x) => G.race.cars[x]);
+  if (ids.length !== 3 || new Set(ids).size !== 3) return false;
+  (G.pred = G.pred || {})[pid] = ids;
+  return true;
+}
+function scorePredictions(G, rows) {
+  const top = rows.filter((r) => !r.dnf).slice(0, 3).map((r) => r.id), out = [];
+  for (const [pid, picks] of Object.entries(G.pred || {})) {
+    const pl = G.players.find((p) => p.id === pid); if (!pl) continue;
+    let pts = 0; picks.forEach((id, i) => { if (top[i] === id) pts += 5; else if (top.includes(id)) pts += 2; });
+    if (picks.every((id, i) => top[i] === id)) pts += 5;
+    G.predPts = G.predPts || {}; G.predPts[pl.name] = (G.predPts[pl.name] || 0) + pts;
+    out.push({ name: pl.name, picks: picks.map((id) => getDriver(G, G.race.cars[id]).code), pts, total: G.predPts[pl.name] });
+  }
+  G.results.preds = out.sort((a, b) => b.pts - a.pts);
+  G.pred = {};
+  if (out.length) { const best = out[0]; feed(G, `🔮 Predictions: ${best.name} scores ${best.pts} pts (${best.picks.join(', ')}).`, 'chat'); }
+}
+
+// team reputation (0-100): grows with results better than the car should manage, wins and podiums; drops with
+// poor results, retirements and penalties. Big names attract bigger sponsors and convince drivers to sign.
+const REP0 = [86, 84, 92, 94, 72, 64, 62, 56, 70, 60, 52];
+function updateReputation(G, R, rows) {
+  for (const t of G.teams) {
+    if (t.rep == null) t.rep = REP0[t.i] ?? 60;
+    const mine = rows.filter((r) => r.ti === t.i), exp = perfRank(G, t.i) * 2 - 0.5;   // where the car "should" finish
+    let dr = 0;
+    for (const r of mine) {
+      if (r.dnf) { dr -= 0.6; continue; }
+      dr += clamp((exp - r.pos) * 0.12, -0.8, 0.8);
+      if (r.pos === 1) dr += 1.6; else if (r.pos <= 3) dr += 0.8; else if (r.pts > 0) dr += 0.15;
+      if (r.pen) dr -= 0.3;
+    }
+    dr -= (t.finesRound || 0) > 0 ? 0.3 : 0;
+    dr += (60 - t.rep) * 0.01;                                              // slowly settles back toward the middle
+    const before = t.rep;
+    t.rep = +clamp(t.rep + clamp(dr, -3, 3), 5, 100).toFixed(1);
+    if (t.owner && Math.floor(before / 10) !== Math.floor(t.rep / 10)) feed(G, `${t.name}: reputation ${t.rep > before ? 'up' : 'down'} to ${Math.round(t.rep)}/100.`, 'chat');
+  }
+}
+const repOf = (t) => (t.rep == null ? REP0[t.i] ?? 60 : t.rep);
+const repStars = (r) => '★★★★★'.slice(0, Math.max(1, Math.round(r / 20))) + '☆☆☆☆☆'.slice(0, 5 - Math.max(1, Math.round(r / 20)));
+
+// driver academy: sign up to 2 juniors (F2/F3 drivers with potential). They develop faster than in the open market,
+// more so with a good driver coach. Promote one to a race seat any time (your driver in that seat goes to the market).
+const ACADEMY_MAX = 2;
+const academyFee = (d) => +Math.max(0.5, signFee(d, false) * 0.15).toFixed(1);
+const academyWage = 0.05;                                                   // $M a race per junior
+function joinAcademy(G, ti, mi) {
+  const t = G.teams[ti], d = (G.market || [])[mi];
+  if (!d || !d.pot || d.tier === 'F1') return { ok: false, why: 'Only F2 and F3 juniors can join an academy.' };
+  if ((t.academy || []).length >= ACADEMY_MAX) return { ok: false, why: `The academy holds ${ACADEMY_MAX} juniors.` };
+  if (d.pot >= 90 && repOf(t) < 55) return { ok: false, why: `${d.name} wants a team with a bigger name (reputation 55+).` };
+  const fee = academyFee(d);
+  if (t.money < fee) return { ok: false, why: 'Not enough money.' };
+  t.money = +(t.money - fee).toFixed(1);
+  t.spentRound = +((t.spentRound || 0) + fee).toFixed(1);
+  G.market.splice(mi, 1);
+  (t.academy = t.academy || []).push({ ...d, joined: G.round });
+  feed(G, `🎓 ${t.name} sign ${d.name} (${d.tier}) to their driver academy.`, 'chat');
+  return { ok: true, fee };
+}
+function releaseJunior(G, ti, ai) {
+  const t = G.teams[ti], d = (t.academy || [])[ai];
+  if (!d) return false;
+  t.academy.splice(ai, 1); (G.market = G.market || []).push(d);
+  return true;
+}
+function promoteJunior(G, ti, ai, di) {
+  const t = G.teams[ti], j = (t.academy || [])[ai];
+  if (!j || !t.drivers[di]) return false;
+  const out = t.drivers[di];
+  t.academy.splice(ai, 1);
+  const salary = +baseSalary(j).toFixed(2);
+  t.drivers[di] = { ...j, tier: 'F1', points: 0, wins: 0, podiums: 0, trained: j.trained || 0, contract: { salary, years: 2, no1: false }, rookie: true };
+  (G.market = G.market || []).push({ ...out, contract: null });
+  feed(G, `🎓 PROMOTED: ${j.name} steps up from the ${t.name} academy to a race seat, replacing ${out.name}.`, 'sc');
+  return { in: j.name, out: out.name };
+}
+function academyRound(G) {
+  for (const t of G.teams) {
+    if (!t.academy || !t.academy.length) continue;
+    t.money = +(t.money - academyWage * t.academy.length).toFixed(2);
+    for (const d of t.academy) {
+      const coach = (t.staff && t.staff.coach) || 0, n = Math.random() < 0.55 + coach * 0.07 ? 2 : 1;
+      for (let i = 0; i < n; i++) { const k = pick(SKILL_KEYS.filter((x) => d[x] < d.pot)); if (k) d[k]++; }
+    }
+  }
+}
+function aiAcademies(G) {                                                     // each AI team keeps one junior on the books
+  if (!G.market) return;
+  for (const t of G.teams) {
+    if (t.owner || (t.academy || []).length) continue;
+    const pool = G.market.map((d, i) => ({ d, i })).filter((x) => x.d.pot && x.d.tier !== 'F1' && !(x.d.pot >= 90 && repOf(t) < 55));
+    if (!pool.length || Math.random() < 0.4) continue;
+    const pickJ = pool.sort((a, b) => b.d.pot - a.d.pot)[Math.floor(Math.random() * Math.min(4, pool.length))];
+    G.market.splice(pickJ.i, 1); (t.academy = t.academy || []).push({ ...pickJ.d, joined: G.round });
+  }
 }
 
 function buy(G, ti, k) {
@@ -1876,6 +2077,7 @@ function nextRound(G) {
   G.race = null; G.ready = {};
   deliverUpgrades(G);
   growYoung(G);
+  academyRound(G);
   if (G.round % 2 === 0 || !G.staffMarket) refreshStaffMarket(G);
   G.phase = G.round >= G.calendar.length ? 'final' : 'hq';
   if (G.phase === 'final') { resolvePress(G); seasonPrizes(G); }
@@ -1898,6 +2100,7 @@ function train(G, ti, di, stat) {
   t.spentRound = +((t.spentRound || 0) + cost).toFixed(1);
   d[stat] = Math.min(99, d[stat] + 1);
   d.trained = (d.trained || 0) + 1;
+  if (stat === 'starts') d.startsTrained = (d.startsTrained || 0) + 1;
   return true;
 }
 
@@ -1948,7 +2151,7 @@ const SP_GOALS = [
 ];
 function refreshOffers(G, t) {
   const rank = G.teams.slice().sort((a, b) => b.points - a.points || perfRank(G, a.i) - perfRank(G, b.i)).findIndex((x) => x.i === t.i);
-  const rep = 1.25 - rank * 0.06;                               // better teams get bigger offers
+  const rep = (1.25 - rank * 0.06) * 0.5 + (0.7 + repOf(t) / 160) * 0.5;   // better teams, and bigger names, get bigger offers
   const taken = new Set(G.teams.flatMap((x) => x.sponsors.map((s) => s.name)));
   const names = shuffle(BRANDS.filter((n) => !taken.has(n)));
   t.offers = Array.from({ length: 3 }, (_, k) => {
@@ -2429,6 +2632,7 @@ function acceptChance(G, ti, d, offer, fromTi) {
   x += fromTi === ti ? 0.2 : (cur - rank) * 0.12 - 0.6 - Math.max(0, ovrOf(d) - 88) * 0.15;   // moving teams takes convincing, stars most of all; they like moving up, not down
   x += d.morale === 'high' && fromTi === ti ? 0.3 : d.morale === 'low' && fromTi === ti ? -0.5 : 0;
   x -= (d.rejected || 0) * 0.15;
+  x += (repOf(G.teams[ti]) - 60) * 0.02;                                    // drivers want to drive for a big name
   return clamp(1 / (1 + Math.exp(-(x * 2))), 0.02, 0.98);
 }
 function offerContract(G, ti, target, offer) {
@@ -2562,7 +2766,7 @@ const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd
   buy, nextRound, driverStandings, teamStandings, fmtLap, feed, upgradeCost, getDriver, getTeam, engineerCall, wearRate,
   COMP_MODES, PARTS, PART_KEYS, PART_LIFE, compPower, okComps, compAlloc, compPerRace, initComps, fitComp, newComp, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
   answerPress, resolvePress, voteDotd, dotdShares, resolveDotd, ageAndRetire, proposeDeal, answerDeal, makeAwards, AGES, ownerOf,
-  rateDrivers, TEAM_CAP, teamCap, carProg, deploySC, deployVSC, scLap, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
+  rateDrivers, TEAM_CAP, teamCap, fixStarts, setPrediction, joinAcademy, releaseJunior, promoteJunior, academyFee, ACADEMY_MAX, academyWage, repOf, repStars, REP0, carProg, deploySC, deployVSC, scLap, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
   refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, salaryOf, withSkills };
 if (typeof module !== 'undefined') module.exports = Sim;
 if (typeof window !== 'undefined') window.Sim = Sim;

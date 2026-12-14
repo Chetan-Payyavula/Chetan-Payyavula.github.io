@@ -533,6 +533,12 @@ button.pitbox:hover { background: #151518; } button.pitbox:disabled { opacity: .
 .rpcard .ri > b { color: #ffd400; letter-spacing: .3em; font-size: .9rem; }
 .rpcard .rpod { display: flex; align-items: center; gap: 10px; margin: 10px auto; width: 340px; font-size: 1rem; animation: rin .6s both; } .rpcard .rpod:nth-child(3) { animation-delay: .3s; } .rpcard .rpod:nth-child(4) { animation-delay: .6s; }
 .rpcard .rpod i { width: 5px; height: 22px; } .rpcard .rpod em { margin-left: auto; color: #aaa; font-style: normal; font-size: .8rem; } .rpcard .rfl { color: #c88cff; margin-top: 14px; }
+.specbtn { margin: 4px 0 8px; }
+.pred .predsel { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; } .pred .predsel label { display: grid; gap: 4px; font-size: .7rem; font-weight: 800; color: #aaa; } .pred .predsel .btn { grid-column: 1 / -1; }
+.pred select { background: #121216; color: #fff; border: 1px solid #333; padding: 7px; font: inherit; font-size: .78rem; } .pred h5, .predres h5 { margin: 10px 0 4px; font-size: .7rem; letter-spacing: .08em; color: #c88cff; }
+.charts canvas { width: 100%; height: 380px; display: block; background: #0d0d10; margin-top: 8px; cursor: pointer; } .charts .tabs { display: flex; gap: 6px; flex-wrap: wrap; } .charts .tabs button { background: #1a1a20; border: 0; color: #aaa; padding: 7px 12px; font: inherit; font-weight: 800; font-size: .72rem; cursor: pointer; } .charts .tabs button.on { background: var(--red); color: #fff; }
+.acad .mbar { display: block; height: 5px; background: #222; margin-top: 5px; max-width: 320px; } .acad .mbar i { display: block; height: 100%; background: linear-gradient(90deg, #2a7fff, #16c25a); }
+.rep { color: #ffd400; letter-spacing: .05em; }
 </style>
 </head>
 <body>
@@ -541,8 +547,8 @@ button.pitbox:hover { background: #151518; } button.pitbox:disabled { opacity: .
 <div id="busy" hidden></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script>if (typeof Peer === 'undefined') document.write('<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"><\/script>');</script>
-<script src="tracks.js?v=20261214110406"></script>
-<script src="sim.js?v=20261214110406"></script>
-<script src="app.js?v=20261214110406"></script>
+<script src="tracks.js?v=20261214225405"></script>
+<script src="sim.js?v=20261214225405"></script>
+<script src="app.js?v=20261214225405"></script>
 </body>
 </html>
