@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261214001546';
+const BUILD = '20261214004536';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -657,7 +657,8 @@ function drawFx(ctx, list, where, SX, SY, Lpx, big, now, dur) {
       for (let i = 0; i < 6; i++) { const a = sd(i) * Math.PI * 2, r = L * (0.2 + k * 0.9) * (0.5 + sd(i + 9)); ctx.fillStyle = f.k === 'wide' ? `rgba(190,160,110,${0.45 * (1 - k)})` : `rgba(235,235,235,${0.5 * (1 - k)})`; ctx.beginPath(); ctx.arc(x + Math.cos(a) * r * 0.6, y + Math.sin(a) * r * 0.6, L * (0.18 + k * 0.35), 0, Math.PI * 2); ctx.fill(); }
     }
     if (f.k === 'contact' || f.k === 'puncture' || f.k === 'crash') {   // sparks and bits of carbon
-      const o = f.vs != null && where.get(f.vs), mx = o ? (x + SX(o.x)) / 2 : x, my = o ? (y + SY(o.y)) / 2 : y;
+      const o0 = f.vs != null && where.get(f.vs), o = o0 && Math.hypot(SX(o0.x) - x, SY(o0.y) - y) < L * 2 ? o0 : null;   // only between cars that are actually close
+      const mx = o ? (x + SX(o.x)) / 2 : x + Math.cos(it.ang) * L * 0.45, my = o ? (y + SY(o.y)) / 2 : y + Math.sin(it.ang) * L * 0.45;
       for (let i = 0; i < 12; i++) { const a = sd(i) * Math.PI * 2, r = L * (0.2 + k * 1.4) * sd(i + 3); ctx.strokeStyle = i % 3 ? `rgba(255,190,60,${1 - k})` : `rgba(40,40,40,${1 - k})`; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(mx + Math.cos(a) * r, my + Math.sin(a) * r); ctx.lineTo(mx + Math.cos(a) * (r + L * 0.25), my + Math.sin(a) * (r + L * 0.25)); ctx.stroke(); }
     }
     if (f.k === 'fail') {                                             // engine smoke

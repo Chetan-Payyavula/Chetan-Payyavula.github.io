@@ -1188,7 +1188,7 @@ function carProg(R, c, t) {
 }
 function recordReplay(G) {
   const R = G.race;
-  if (!R.trail) { R.trail = { t: [], p: [] }; R.trailT = -TRAIL_DT; R.hlq = [{ k: 'start', t: 2, pre: 3, post: 12 }]; R.highlights = []; R.fxSeen = 0; }
+  if (!R.trail) { R.trail = { t: [], p: [] }; R.trailT = -TRAIL_DT; R.hlq = [{ k: 'start', t: 2, pre: 3, post: 18 }]; R.highlights = []; R.fxSeen = 0; }
   while (R.trailT + TRAIL_DT <= R.t) {                              // positions of every car
     R.trailT += TRAIL_DT;
     R.trail.t.push(+R.trailT.toFixed(2));
@@ -1198,11 +1198,11 @@ function recordReplay(G) {
   const fx = R.fx || [];
   for (; R.fxSeen < fx.length; R.fxSeen++) {                       // new things that happened on track
     const f = fx[R.fxSeen];
-    if (HL_PRI[f.k] || f.k === 'divebomb') R.hlq.push({ k: f.k, id: f.id, vs: f.vs, t: f.t, pre: 6, post: 3.5 });
+    if (HL_PRI[f.k] || f.k === 'divebomb') R.hlq.push({ k: f.k, id: f.id, vs: f.vs, t: f.t, pre: 9, post: 6 });
   }
   if (!R.hlFinish) {
     const fin = R.cars.filter((c) => c.status === 'fin');
-    if (fin.length) { const w = fin.sort((a, b) => a.cross[R.laps] - b.cross[R.laps])[0]; R.hlFinish = true; R.hlq.push({ k: 'finish', id: w.id, t: w.cross[R.laps], pre: 7, post: 2.5 }); }
+    if (fin.length) { const w = fin.sort((a, b) => a.cross[R.laps] - b.cross[R.laps])[0]; R.hlFinish = true; R.hlq.push({ k: 'finish', id: w.id, t: w.cross[R.laps], pre: 10, post: 4 }); }
   }
   R.hlq = R.hlq.filter((h) => {
     if (R.t < h.t + h.post && !(R.over && R.t >= h.t)) return true;   // wait until the clip has happened
@@ -1219,7 +1219,7 @@ function cutClip(G, h) {
   if (k === 'start') focus = R.cars.slice().sort((a, b) => a.grid - b.grid).slice(0, 2).map((c) => c.id);
   if ((k === 'pass' || k === 'divebomb') && posOf(h.id) === 1) k = 'lead';
   // the cars in shot: the ones involved plus whoever is close on track
-  const base = T.p[at][focus[0]], near = R.cars.filter((c) => !focus.includes(c.id) && Math.abs(T.p[at][c.id] - base) < 0.05)
+  const base = T.p[at][focus[0]], near = R.cars.filter((c) => !focus.includes(c.id) && Math.abs(T.p[at][c.id] - base) < (k === 'finish' ? 0.12 : 0.05))
     .sort((a, b) => Math.abs(T.p[at][a.id] - base) - Math.abs(T.p[at][b.id] - base)).slice(0, k === 'start' ? 10 : 6).map((c) => c.id);
   const ids = [...focus, ...near];
   const own = ids.slice(0, 2).some((id) => getTeam(G, R.cars[id]).owner);
@@ -1245,10 +1245,29 @@ function cutClip(G, h) {
     fail: () => `${code(h.id)}: ${cause(h.id) || 'mechanical failure'}`,
     puncture: () => `Puncture for ${code(h.id)}`,
   }[k] || (() => k))();
+  const frames = { t: idx.map((i) => T.t[i]), p: Object.fromEntries(ids.map((id) => [id, idx.map((i) => T.p[i][id])])) };
+  if (['pass', 'divebomb', 'lead', 'contact'].includes(k) && focus.length === 2 && frames.p[focus[1]]) {
+    // Positions between lap lines are averages, so on their own the two cars can be far apart at the moment of the
+    // pass or contact. Steer the attacker onto the other car: alongside then ahead for a pass, onto its gearbox for contact.
+    const carLen = 5.6 / ((R.track.km || 5) * 1000), pa = frames.p[focus[0]], pv = frames.p[focus[1]], ft = frames.t, n2 = ft.length;
+    const ease = (x) => { const u = clamp(x, 0, 1); return u * u * (3 - 2 * u); };
+    const r0 = clamp(pa[0] - pv[0], -carLen * 22, -carLen * 3), contact = k === 'contact';
+    for (let i = 0; i < n2; i++) {
+      const before = ft[i] <= h.t, u = (ft[i] - ft[0]) / Math.max(0.5, h.t - ft[0]), w = (ft[i] - h.t) / Math.max(0.5, ft[n2 - 1] - h.t);
+      const r = before ? r0 + ((contact ? -carLen * 1.05 : 0) - r0) * ease(u) : contact ? -carLen * 1.05 - carLen * 6 * ease(w) : carLen * 5 * ease(w);
+      pa[i] = +(pv[i] + r).toFixed(5);
+    }
+    // nobody else sits between them at the moment it happens
+    const at2 = Math.max(0, ft.findIndex((x) => x >= h.t)), lo = Math.min(pa[at2], pv[at2]) - carLen * 2, hi = Math.max(pa[at2], pv[at2]) + carLen * 2;
+    for (const id of ids.slice(2)) {
+      const q = frames.p[id];
+      if (q[at2] > lo && q[at2] < hi) { const d = q[at2] < (lo + hi) / 2 ? lo - carLen * 2 - q[at2] : hi + carLen * 2 - q[at2]; for (let i = 0; i < n2; i++) q[i] = +(q[i] + d * ease(1 - Math.abs(ft[i] - h.t) / 6)).toFixed(5); }
+    }
+  }
   R.highlights.push({
     id: `${R.ti}-${R.kind}-${Math.round(h.t * 10)}-${k}`, k, pri, t0: +h.t.toFixed(2), lap, title, focus,
     cars: ids.map((id) => { const c = R.cars[id]; return { id, ti: c.ti, di: c.di, code: code(id), tyre: c.tyre }; }),
-    frames: { t: idx.map((i) => T.t[i]), p: Object.fromEntries(ids.map((id) => [id, idx.map((i) => T.p[i][id])])) },
+    frames,
     fx: (R.fx || []).filter((f) => ids.includes(f.id) && f.t >= h.t - h.pre && f.t <= h.t + h.post).map((f) => ({ ...f, t: +f.t.toFixed(2) })),
   });
 }
