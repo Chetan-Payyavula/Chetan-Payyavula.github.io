@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261214033407';
+const BUILD = '20261214034841';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -1486,7 +1486,7 @@ function hqStats(t) {
   const st = t.stats || {}, pos = s.teams.slice().sort((a, b) => b.points - a.points).findIndex((x) => x.i === t.i) + 1;
   const tile = (l, v, c = '') => `<div class="stile"><small>${l}</small><b class="${c}">${v}</b></div>`;
   const codes = [...new Set(rows.map((r) => r.code))];
-  const per = codes.map((c) => { const rs = rows.filter((r) => r.code === c), f = rs.filter((r) => !r.st); return { c, n: rs.length, pts: rs.reduce((a, r) => a + r.pts, 0), w: f.filter((r) => r.pos === 1).length, pod: f.filter((r) => r.pos <= 3).length, best: f.length ? Math.min(...f.map((r) => r.pos)) : null, ag: avg(rs.map((r) => r.q || r.g)), af: avg(f.map((r) => r.pos)), dnf: rs.filter((r) => r.st).length, pa: rs.reduce((a, r) => a + (r.pa || 0), 0), poles: rs.filter((r) => r.q === 1).length }; });
+  const per = codes.map((c) => { const rs = rows.filter((r) => r.code === c), f = rs.filter((r) => !r.st); return { c, n: rs.length, pts: rs.reduce((a, r) => a + r.pts, 0), w: f.filter((r) => r.pos === 1).length, pod: f.filter((r) => r.pos <= 3).length, best: f.length ? Math.min(...f.map((r) => r.pos)) : null, ag: avg(rs.map((r) => r.q || r.g)), af: avg(f.map((r) => r.pos)), dnf: rs.filter((r) => r.st).length, pa: rs.reduce((a, r) => a + (r.pa || 0), 0), led: rs.reduce((a, r) => a + (r.led || 0), 0), poles: rs.filter((r) => r.q === 1).length }; });
   let h2hQ = [0, 0], h2hR = [0, 0];
   for (const h of H) { const [a, b] = [0, 1].map((di) => h.rows.find((r) => r.ti === t.i && r.di === di)); if (!a || !b) continue; if ((a.q || 99) < (b.q || 99)) h2hQ[0]++; else h2hQ[1]++; if (a.pos < b.pos) h2hR[0]++; else h2hR[1]++; }
   const comps = okC(t) ? t.comp.map((c) => PK().map((k) => `${PT()[k].name} ${c.parts[k].length}`).join(' ')).join(' | ') : '';
@@ -1497,10 +1497,10 @@ function hqStats(t) {
     <div class="stiles">${tile('CHAMPIONSHIP', `P${pos}`)}${tile('POINTS', t.points)}${tile('WINS', fin.filter((r) => r.pos === 1).length)}${tile('PODIUMS', fin.filter((r) => r.pos <= 3).length)}${tile('POLES', rows.filter((r) => r.q === 1).length)}
       ${tile('POINTS FINISHES', fin.filter((r) => r.pos <= 10).length)}${tile('DNFS', rows.filter((r) => r.st).length, rows.filter((r) => r.st).length > 2 ? 'bad' : '')}${tile('PART FAILURES', rows.filter((r) => r.comp).length)}${tile('FASTEST LAPS', rows.filter((r) => r.fl).length)}${tile('OVERTAKES', rows.reduce((a, r) => a + (r.pa || 0), 0))}
       ${tile('AVG GRID', avg(rows.map((r) => r.q || r.g))?.toFixed(1) ?? '-')}${tile('AVG FINISH', avg(fin.map((r) => r.pos))?.toFixed(1) ?? '-')}${tile('PLACES GAINED', fin.reduce((a, r) => a + ((r.g || 0) - r.pos), 0))}${tile('PIT STOPS', pits.length)}${tile('AVG STOP', avg(pits)?.toFixed(2) ?? '-')}
-      ${tile('FASTEST STOP', pits.length ? Math.min(...pits).toFixed(2) : '-')}${tile('SLOW STOPS', pits.filter((x) => x > 4.5).length)}${tile('TIME PENALTIES', `${rows.reduce((a, r) => a + (r.pen || 0), 0)} s`)}${tile('GRID PENALTIES', st.gridPens || 0)}${tile('DRIVER OF THE DAY', st.dotd || 0)}</div></section>
+      ${tile('FASTEST STOP', pits.length ? Math.min(...pits).toFixed(2) : '-')}${tile('SLOW STOPS', pits.filter((x) => x > 4.5).length)}${tile('TIME PENALTIES', `${rows.reduce((a, r) => a + (r.pen || 0), 0)} s`)}${tile('GRID PENALTIES', st.gridPens || 0)}${tile('DRIVER OF THE DAY', st.dotd || 0)}${tile('LAPS LED', rows.reduce((a, r) => a + (r.led || 0), 0))}${tile('GRAND SLAMS', t.drivers.reduce((a, d) => a + (d.slamsS || 0), 0))}${tile('HAT-TRICKS', t.drivers.reduce((a, d) => a + (d.hatS || 0), 0))}</div></section>
   <div class="grid2">
-    <section class="panel"><h4>DRIVERS</h4><div class="tscroll"><table class="stt"><thead><tr><th>DRIVER</th><th>RACES</th><th>PTS</th><th>WINS</th><th>PODS</th><th>POLES</th><th>BEST</th><th>AVG QUALI</th><th>AVG FINISH</th><th>DNF</th><th>PASSES</th></tr></thead><tbody>
-      ${per.map((x) => `<tr><td><b>${esc(x.c)}</b></td><td>${x.n}</td><td>${x.pts}</td><td>${x.w}</td><td>${x.pod}</td><td>${x.poles}</td><td>${x.best ? 'P' + x.best : '-'}</td><td>${x.ag?.toFixed(1) ?? '-'}</td><td>${x.af?.toFixed(1) ?? '-'}</td><td>${x.dnf}</td><td>${x.pa}</td></tr>`).join('') || '<tr><td colspan="11">No races yet.</td></tr>'}</tbody></table></div>
+    <section class="panel"><h4>DRIVERS</h4><div class="tscroll"><table class="stt"><thead><tr><th>DRIVER</th><th>RACES</th><th>PTS</th><th>WINS</th><th>PODS</th><th>POLES</th><th>BEST</th><th>AVG QUALI</th><th>AVG FINISH</th><th>DNF</th><th>PASSES</th><th>LAPS LED</th></tr></thead><tbody>
+      ${per.map((x) => `<tr><td><b>${esc(x.c)}</b></td><td>${x.n}</td><td>${x.pts}</td><td>${x.w}</td><td>${x.pod}</td><td>${x.poles}</td><td>${x.best ? 'P' + x.best : '-'}</td><td>${x.ag?.toFixed(1) ?? '-'}</td><td>${x.af?.toFixed(1) ?? '-'}</td><td>${x.dnf}</td><td>${x.pa}</td><td>${x.led}</td></tr>`).join('') || '<tr><td colspan="12">No races yet.</td></tr>'}</tbody></table></div>
       <div class="kv"><span>TEAMMATE HEAD-TO-HEAD · QUALIFYING</span><b>${esc(t.drivers[0].code)} ${h2hQ[0]} – ${h2hQ[1]} ${esc(t.drivers[1].code)}</b></div>
       <div class="kv"><span>TEAMMATE HEAD-TO-HEAD · RACE</span><b>${esc(t.drivers[0].code)} ${h2hR[0]} – ${h2hR[1]} ${esc(t.drivers[1].code)}</b></div></section>
     <section class="panel"><h4>CAR &amp; MONEY</h4>
@@ -1902,6 +1902,7 @@ function mfdHTML(c, tm, v, t) {
       <div class="kv"><span>DAMAGE</span><b class="${c.damage >= 50 ? 'bad' : c.damage >= 20 ? 'gold' : ''}">${c.damage}% · −${Sim.dmgLoss(c.damage).toFixed(2)} s/LAP · ${c.damage === 0 ? 'NONE' : c.damage < 50 ? `REPAIR +${Sim.repairTime(c.damage).toFixed(1)} s IN THE STOP` : 'CAN\'T BE REPAIRED'}</b></div>
       <div class="kv"><span>FUEL</span><b class="${c.fuelLeft != null && c.fuelLeft < (v.laps - v.lap + 1) * 1.5 ? 'gold' : ''}">${c.fuelLeft != null ? `${c.fuelLeft.toFixed(1)} kg · NEED ${((v.laps - v.lap + 1) * 1.5).toFixed(1)} kg` : '-'}</b></div>
       <div class="kv"><span>MORALE</span><b class="${(MOR[c.morale || 'med'])[1]}">${MOR[c.morale || 'med'][0]}</b></div>
+      <div class="kv"><span>LAPS LED</span><b>${c.led || 0}</b></div>
       ${c.comp && c.comp.w ? `<div class="kv"><span>ICE · TC · MGU-K · ES · GB</span><b class="${c.comp.max >= 95 ? 'bad' : c.comp.max >= 75 ? 'gold' : ''}">${PK().map((k) => c.comp.w[k]).join(' · ')}%${c.comp.risk > 0.02 ? ` · ${Math.round(c.comp.risk * 100)}% RISK` : ''}</b></div>` : ''}
       <div class="kv"><span>DRS</span><b class="${drsOpen(c, t, v.ti) ? 'good' : c.drs ? 'gold' : ''}">${drsOpen(c, t, v.ti) ? 'OPEN' : c.drs ? 'ENABLED: OPENS IN THE NEXT ZONE (WITHIN 1s)' : 'CLOSED'}</b></div>
     </div>
@@ -2023,6 +2024,17 @@ function qualiPanel(c, v, t) {
   </div>`;
 }
 
+// season records from every grand prix so far: laps led, grand slams, poles, wins, fastest laps, driver of the day
+function recordsHTML() {
+  const s = S(), all = s.teams.flatMap((t) => t.drivers.map((d) => ({ d, t }))), H = (s.history || []).filter((h) => h.rows && h.rows[0] && !Array.isArray(h.rows[0]));
+  const by = (code, f) => H.reduce((a, h) => a + h.rows.filter((r) => r.code === code).reduce((b, r) => b + f(r), 0), 0);
+  const stat = all.map((x) => ({ ...x, led: x.d.ledS || 0, slams: x.d.slamsS || 0, hats: x.d.hatS || 0, poles: by(x.d.code, (r) => (r.q === 1 ? 1 : 0)), wins: by(x.d.code, (r) => (r.pos === 1 && !r.st ? 1 : 0)), fl: by(x.d.code, (r) => r.fl || 0), dotd: x.d.dotdS || 0 }));
+  const top = (k, n = 5) => stat.filter((x) => x[k]).sort((a, b) => b[k] - a[k]).slice(0, n);
+  const box = (title, k, unit) => `<div class="rec"><h5>${title}</h5>${top(k).map((x, i) => `<div class="kv"><span>${i + 1}. <i class="sw" style="background:${x.t.color}"></i>${esc(x.d.name)} <small>${esc(x.t.short)}</small></span><b>${x[k]}${unit ? ` ${unit}` : ''}</b></div>`).join('') || '<p class="hint">None yet.</p>'}</div>`;
+  const totLaps = H.reduce((a, h) => a + h.rows.reduce((b, r) => b + (r.led || 0), 0), 0);
+  return `<div class="recs">${box('MOST LAPS LED', 'led', 'laps')}${box('GRAND SLAMS', 'slams')}${box('HAT-TRICKS', 'hats')}${box('POLE POSITIONS', 'poles')}${box('WINS', 'wins')}${box('FASTEST LAPS', 'fl')}${box('DRIVER OF THE DAY', 'dotd')}</div>
+    <p class="hint">${totLaps} grand prix laps raced this season. Grand slam = pole, win, fastest lap and every lap led. Hat-trick = pole, win and fastest lap.</p>`;
+}
 /* ---------- standings popup + results + final ---------- */
 function renderModal() {
   let el = $('#modal');
@@ -2034,14 +2046,15 @@ function renderModal() {
   let body;
   if (tab === 'drivers') {
     const list = s.teams.flatMap((t) => t.drivers.map((d, di) => ({ d, t, id: t.i * 2 + di, own: driverOwner(t.i, di) }))).sort((a, b) => b.d.points - a.d.points || b.d.wins - a.d.wins);
-    body = `<table class="stt"><thead><tr><th></th><th>DRIVER</th>${rounds.map((r) => `<th>${abbr(r.ti)}</th>`).join('')}<th>PTS</th></tr></thead><tbody>${list.map((x, i) => `<tr class="${x.own ? 'human' : ''}"><td>${i + 1}</td><td><i class="sw" style="background:${x.t.color}"></i>${esc(x.d.name)} <small>${x.own ? esc(x.own) : esc(x.t.short)}</small></td>${rounds.map((r) => { const row = (r.rows || []).find((q) => q[0] === x.id); return row ? cell(row[1], row[2], row[3]) : '<td></td>'; }).join('')}<td><b>${x.d.points}</b></td></tr>`).join('')}</tbody></table>`;
+    body = `<table class="stt"><thead><tr><th></th><th>DRIVER</th>${rounds.map((r) => `<th>${abbr(r.ti)}</th>`).join('')}<th>PTS</th></tr></thead><tbody>${list.map((x, i) => `<tr class="${x.own ? 'human' : ''}"><td>${i + 1}</td><td><i class="sw" style="background:${x.t.color}"></i>${esc(x.d.name)} <small>${x.own ? esc(x.own) : esc(x.t.short)}</small></td>${rounds.map((r) => { const row = (r.rows || []).find((q) => (Array.isArray(q) ? q[0] === x.id : q.code === x.d.code)); return row ? (Array.isArray(row) ? cell(row[1], row[2], row[3]) : cell(row.pos, row.pts, row.st)) : '<td></td>'; }).join('')}<td><b>${x.d.points}</b></td></tr>`).join('')}</tbody></table>`;
   } else if (tab === 'teams') {
     const list = s.teams.slice().sort((a, b) => b.points - a.points);
-    body = `<table class="stt"><thead><tr><th></th><th>TEAM</th>${rounds.map((r) => `<th>${abbr(r.ti)}</th>`).join('')}<th>PTS</th></tr></thead><tbody>${list.map((t, i) => `<tr class="${t.owner ? 'human' : ''}"><td>${i + 1}</td><td><i class="sw" style="background:${t.color}"></i>${esc(t.name)} <small>${t.owner ? esc(ownerName(t)) : ''}</small></td>${rounds.map((r) => `<td class="rc">${(r.rows || []).filter((q) => Math.floor(q[0] / 2) === t.i).reduce((a, q) => a + q[2], 0) || ''}</td>`).join('')}<td><b>${t.points}</b></td></tr>`).join('')}</tbody></table>`;
-  } else body = playersTable();
+    body = `<table class="stt"><thead><tr><th></th><th>TEAM</th>${rounds.map((r) => `<th>${abbr(r.ti)}</th>`).join('')}<th>PTS</th></tr></thead><tbody>${list.map((t, i) => `<tr class="${t.owner ? 'human' : ''}"><td>${i + 1}</td><td><i class="sw" style="background:${t.color}"></i>${esc(t.name)} <small>${t.owner ? esc(ownerName(t)) : ''}</small></td>${rounds.map((r) => `<td class="rc">${(r.rows || []).filter((q) => (Array.isArray(q) ? Math.floor(q[0] / 2) : q.ti) === t.i).reduce((a, q) => a + (Array.isArray(q) ? q[2] : q.pts), 0) || ''}</td>`).join('')}<td><b>${t.points}</b></td></tr>`).join('')}</tbody></table>`;
+  } else if (tab === 'records') body = recordsHTML();
+  else body = playersTable();
   el.innerHTML = `<div class="mback" data-act="closemodal"></div><div class="mbox panel">
     <div class="mhead"><h3>STANDINGS <small>AFTER ${rounds.length} OF ${s.calendar.length} RACES</small></h3><button class="btn dark sm" data-act="closemodal">CLOSE</button></div>
-    <div class="tabs">${[['drivers', 'DRIVERS'], ['teams', 'TEAMS'], ['players', s.settings.mode === 'coop' ? 'PLAYERS VS AI' : 'PLAYERS']].map(([k, l]) => `<button class="chip ${tab === k ? 'on' : ''}" data-stab="${k}">${l}</button>`).join('')}</div>
+    <div class="tabs">${[['drivers', 'DRIVERS'], ['teams', 'TEAMS'], ['records', 'RECORDS'], ['players', s.settings.mode === 'coop' ? 'PLAYERS VS AI' : 'PLAYERS']].map(([k, l]) => `<button class="chip ${tab === k ? 'on' : ''}" data-stab="${k}">${l}</button>`).join('')}</div>
     <div class="mscroll">${body}</div></div>`;
 }
 function playersTable(compact) {
@@ -2064,8 +2077,8 @@ function renderResults() {
   <div class="page">
     <div class="podium">${[1, 0, 2].map((i) => pod[i] ? `<div class="pd p${i + 1}" style="--c:${pod[i].color}"><span class="pp">${i + 1}</span><img src="${carImg(pod[i].ti)}" alt=""><b>${esc(pod[i].name)}</b><small>${esc(pod[i].team)}</small></div>` : '').join('')}</div>
     <div class="grid21">
-      <section class="panel"><h4>CLASSIFICATION</h4><table class="cls"><thead><tr><th>POS</th><th>DRIVER</th><th>TEAM</th><th>TIME</th><th>PTS</th></tr></thead><tbody>
-        ${r.rows.map((x) => { const own = driverOwner(x.ti, x.di); return `<tr class="${own ? 'human' : ''} ${mine.some((m) => m.i === x.ti) ? 'me' : ''}"><td>${x.pos}<small class="dlt">${x.grid > x.pos ? `▲${x.grid - x.pos}` : x.grid < x.pos ? `▼${x.pos - x.grid}` : ''}</small></td><td><i class="sw" style="background:${x.color}"></i>${esc(x.name)}${x.fl ? ' <em class="flb">FL</em>' : ''}${own ? ` <small>${esc(own)}</small>` : ''}</td><td>${esc(x.team)}</td><td class="mono">${esc(x.gap)}${x.pen ? ` <em class="pen">+${x.pen}s</em>` : ''}</td><td><b>${x.pts || ''}</b></td></tr>`; }).join('')}
+      <section class="panel"><h4>CLASSIFICATION</h4>${r.slam ? `<div class="slam ${r.slam.kind === 'GRAND SLAM' ? 'gs' : ''}">${r.slam.kind === 'GRAND SLAM' ? '🏆 GRAND SLAM' : '🎩 HAT-TRICK'}: <b>${esc(r.slam.name)}</b> · pole, win, fastest lap${r.slam.kind === 'GRAND SLAM' ? ` and all ${r.slam.laps} laps led` : `, led ${r.slam.led}/${r.slam.laps} laps`}</div>` : ''}<table class="cls"><thead><tr><th>POS</th><th>DRIVER</th><th>TEAM</th><th>TIME</th><th title="Laps led">LED</th><th>PTS</th></tr></thead><tbody>
+        ${r.rows.map((x) => { const own = driverOwner(x.ti, x.di); return `<tr class="${own ? 'human' : ''} ${mine.some((m) => m.i === x.ti) ? 'me' : ''}"><td>${x.pos}<small class="dlt">${x.grid > x.pos ? `▲${x.grid - x.pos}` : x.grid < x.pos ? `▼${x.pos - x.grid}` : ''}</small></td><td><i class="sw" style="background:${x.color}"></i>${esc(x.name)}${x.fl ? ' <em class="flb">FL</em>' : ''}${own ? ` <small>${esc(own)}</small>` : ''}</td><td>${esc(x.team)}</td><td class="mono">${esc(x.gap)}${x.pen ? ` <em class="pen">+${x.pen}s</em>` : ''}</td><td>${x.led || ''}</td><td><b>${x.pts || ''}</b></td></tr>`; }).join('')}
       </tbody></table></section>
       <section class="panel">${mine.filter((t) => !seen.has(t.i) && seen.add(t.i)).map((t) => { const m = r.money[t.i]; if (!m) { const pts = r.rows.filter((x) => x.ti === t.i).reduce((a, x) => a + x.pts, 0); return `<div class="earn" style="--c:${t.color}"><b>${esc(t.name)}</b><span>+${pts} SPRINT POINTS</span></div>`; } return `<div class="earn" style="--c:${t.color}"><b>${esc(t.name)}</b><span>+${m.pts} PTS · +${money(m.earn)} PRIZE MONEY · +${money(m.sponsor || 0)} SPONSORS · −${money(m.costs || 0)} WAGES</span>${(m.sponsorLines || []).filter((l) => l.bonus).map((l) => `<span class="good">✅ ${esc(l.name)}: ${esc(l.goal)} · +${money(l.bonus)}</span>`).join('')}${m.obj ? `<span class="${m.obj.done ? 'good' : 'bad'}">${m.obj.done ? '✅' : '❌'} ${esc(m.obj.txt)}${m.obj.done ? ` · +${money(m.obj.reward)}` : ''}</span>` : ''}</div>`; }).join('')}
         ${s.settings.mode === 'coop' ? playersTable() : ''}

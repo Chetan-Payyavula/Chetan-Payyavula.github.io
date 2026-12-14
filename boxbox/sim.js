@@ -383,7 +383,7 @@ function startSeason(G, carry) {
   }
   if (carry) applyRuleChanges(G); else { G.rules = {}; G.ruleChanges = []; }
   initComps(G);
-  for (const t of G.teams) { t.stats = {}; t.drivers.forEach((d) => { d.dotdS = 0; d.ovr0 = ovrOf(d); d.gainS = 0; d.lossS = 0; d.rform = 0; d.rateLog = []; }); }
+  for (const t of G.teams) { t.stats = {}; t.drivers.forEach((d) => { d.dotdS = 0; d.ledS = 0; d.slamsS = 0; d.hatS = 0; d.ovr0 = ovrOf(d); d.gainS = 0; d.lossS = 0; d.rform = 0; d.rateLog = []; }); }
   // catch-up budgets: the slower the car, the bigger the starting budget (and the bigger the payment after every race)
   for (const t of G.teams) {
     const r = perfRank(G, t.i);
@@ -1406,6 +1406,7 @@ function completeLap(G, car) {
   const lead = leaderLap(R);
   if (lead > R.leaderLap) {
     R.leaderLap = lead;
+    if (car.lap === lead) car.led = (car.led || 0) + 1;              // first across the line: led this lap
     if (!R.sc && !R.vsc && lead >= 2 && lead < R.laps - 3 && Math.random() < 0.002 + R.track.sc * 0.004) {
       if (Math.random() < 0.5) deployVSC(G, pick(['debris on the racing line', 'a marshal recovering a bollard', 'a loose piece of bodywork']));
       else deploySC(G, pick(['debris on the track', 'a stranded car in a dangerous spot', 'barrier repairs needed']));
@@ -1562,7 +1563,7 @@ function raceView(G) {
       id: c.id, ti: c.ti, di: c.di, code: d.code, name: d.name, pos: i + 1, grid: c.grid, lap: c.lap, st: c.status,
       s: c.cross[L - 1], e: isFinite(c.cross[L]) ? c.cross[L] : null, p: c.pure[L] || null, pit: !!c.pitArr[L],
       dnfT: c.dnf ? c.dnf.t : null, dnfF: c.dnf ? c.dnf.f : null, dnfCause: c.dnf ? c.dnf.cause : null,
-      drs: !!c.drs && c.status === 'run', order: c.order || null, comp: compView(G, c), pitlane: !!c.pitlane, gridPen: c.gridPen || 0, damage: c.damage || 0, pen: c.pen || 0, fuelLeft: c.fuelLeft, morale: d.morale || 'med', ovr: ovrOf(d), home: isHome(tm, d, R.track.gp), radioMsg: c.radioMsg || null, tyre: c.tyre, wear: +c.wear.toFixed(3), w0: +(c.w0 ?? 0).toFixed(3), age: c.age, stops: c.stops, mode: c.mode, auto: c.auto, df: c.df,
+      drs: !!c.drs && c.status === 'run', order: c.order || null, led: c.led || 0, comp: compView(G, c), pitlane: !!c.pitlane, gridPen: c.gridPen || 0, damage: c.damage || 0, pen: c.pen || 0, fuelLeft: c.fuelLeft, morale: d.morale || 'med', ovr: ovrOf(d), home: isHome(tm, d, R.track.gp), radioMsg: c.radioMsg || null, tyre: c.tyre, wear: +c.wear.toFixed(3), w0: +(c.w0 ?? 0).toFixed(3), age: c.age, stops: c.stops, mode: c.mode, auto: c.auto, df: c.df,
       sec: c.sec[L] || null, lsec: c.sec[L - 1] || null, bsec: c.bsec, pst: c.pitArr[L] && c.pitInfo ? +c.pitInfo.stat.toFixed(2) : null, po: !!c.pitArr[L - 1],
       box: c.pitAt === L ? c.nextTyre : c.box, boxLap: c.pitAt === L ? L : c.box ? L + 1 : null,
       last: c.last, best: c.best, used: c.used, wetUsed: c.wetUsed,
@@ -1638,7 +1639,7 @@ function finishRace(G) {
       : c.lap < winner.lap ? `+${winner.lap - c.lap} lap${winner.lap - c.lap > 1 ? 's' : ''}` : `+${(c.total + c.pen - winner.total - winner.pen).toFixed(3)}`;
     return { pos: i + 1, id: c.id, ti: c.ti, di: c.di, code: d.code, name: d.name, team: t.name, color: t.color, grid: c.grid,
       gap, pts, fl, stops: c.stops, pen: c.pen, best: c.best, dnf: c.status === 'dnf' || !!c.dsq, dsq: !!c.dsq, damage: c.damage || 0,
-      passes: c.passes || 0, inc: c.inc || 0, qpos: c.qpos || c.grid, pits: c.pitTimes || [], cause: c.dnf ? c.dnf.cause : null, comp: !!(c.dnf && c.dnf.comp) };
+      passes: c.passes || 0, inc: c.inc || 0, led: c.led || 0, qpos: c.qpos || c.grid, pits: c.pitTimes || [], cause: c.dnf ? c.dnf.cause : null, comp: !!(c.dnf && c.dnf.comp) };
   });
   if (sprint) {                                           // sprint: points only, then on to the grand prix qualifying
     G.results = { round: G.round, ti: R.ti, rows, money: {}, sprint: true, fastest: null };
@@ -1663,10 +1664,19 @@ function finishRace(G) {
   }
   for (const t of G.teams) if (t.obj) money[t.i].obj = { txt: t.obj.txt, done: t.obj.done, reward: t.obj.reward };
   G.results = { round: G.round, ti: R.ti, rows, money, fastest: R.fastest.car != null ? { code: getDriver(G, R.cars[R.fastest.car]).code, t: R.fastest.t } : null };
+  for (const r of rows) { const d = G.teams[r.ti].drivers[r.di]; if (d) { d.ledS = (d.ledS || 0) + (r.led || 0); d.ledC = (d.ledC || 0) + (r.led || 0); } }
+  const w = rows[0], wc = R.cars[w.id];
+  if (w && !w.dnf && wc.qpos === 1 && R.fastest.car === w.id) {                     // pole, win, fastest lap (+ led every lap)
+    const d = G.teams[w.ti].drivers[w.di], slam = (w.led || 0) >= R.laps;
+    G.results.slam = { name: w.name, code: w.code, team: w.team, kind: slam ? 'GRAND SLAM' : 'HAT-TRICK', led: w.led, laps: R.laps };
+    if (slam) { d.slamsS = (d.slamsS || 0) + 1; d.slamsC = (d.slamsC || 0) + 1; } else { d.hatS = (d.hatS || 0) + 1; d.hatC = (d.hatC || 0) + 1; }
+    G.news = [{ r: G.round + 1, gp: R.track.gp, tag: 'HIGHLIGHT', title: slam ? `GRAND SLAM for ${w.name}!` : `Hat-trick for ${w.name}`,
+      body: slam ? `Pole position, the win, fastest lap and every one of the ${R.laps} laps led. The perfect weekend for ${w.team}.` : `Pole, the win and fastest lap at the ${R.track.gp}. He led ${w.led} of ${R.laps} laps.`, at: Date.now() }, ...(G.news || [])].slice(0, 80);
+  }
   G.news = [...makeNews(G, R, rows), ...(G.news || [])].slice(0, 80);
   const sp = G.lastSprint && G.lastSprint.round === G.round ? G.lastSprint.pts : {};
   G.history.push({ ti: R.ti, round: G.round, winner: rows[0].code, wteam: rows[0].team, events: R.events.filter((e) => ['piterr', 'gridpen', 'failure', 'contact', 'doublednf', 'mistake', 'puncture'].includes(e.k)).length,
-    rows: rows.map((r) => ({ id: r.id, ti: r.ti, di: r.di, code: r.code, pos: r.pos, pts: r.pts + (sp[r.code] || 0), st: r.dsq ? 2 : r.dnf ? 1 : 0, g: r.grid, q: r.qpos, s: r.stops, pa: r.passes, inc: r.inc, pit: r.pits, pen: r.pen, fl: r.fl ? 1 : 0, comp: r.comp ? 1 : 0 })) });
+    rows: rows.map((r) => ({ id: r.id, ti: r.ti, di: r.di, code: r.code, pos: r.pos, pts: r.pts + (sp[r.code] || 0), st: r.dsq ? 2 : r.dnf ? 1 : 0, g: r.grid, q: r.qpos, s: r.stops, pa: r.passes, inc: r.inc, pit: r.pits, pen: r.pen, fl: r.fl ? 1 : 0, comp: r.comp ? 1 : 0, led: r.led || 0 })) });
   for (const r of rows) { const d = G.teams[r.ti].drivers[r.di]; if (d) { d.starts = (d.starts || 0) + 1; d.careerPts = (d.careerPts || 0) + r.pts; if (r.pos === 1 && !r.dnf) d.careerWins = (d.careerWins || 0) + 1; if (r.pos <= 3 && !r.dnf) d.careerPod = (d.careerPod || 0) + 1; } }
   rateDrivers(G, rows);
   makePress(G, R, rows);
@@ -1898,6 +1908,8 @@ function makeAwards(G, teams, drivers) {
   const list = Object.values(agg);
   const best = (f, min = 1) => list.filter((a) => f(a) >= min).sort((a, b) => f(b) - f(a))[0];
   const ov = best((a) => a.pa); if (ov) { const x = dByCode(ov.code); if (x) add('ovt', 'Overtaker of the Year', x.d.name, x.t, `${ov.pa} overtakes`); }
+  const ledK = G.teams.flatMap((t) => t.drivers.map((d) => ({ d, t }))).filter((x) => x.d.ledS).sort((a, b) => b.d.ledS - a.d.ledS)[0];
+  if (ledK) add('led', 'Most Laps Led', ledK.d.name, ledK.t, `${ledK.d.ledS} laps in front${ledK.d.slamsS ? `, ${ledK.d.slamsS} grand slam${ledK.d.slamsS > 1 ? 's' : ''}` : ''}`);
   const fan = G.teams.flatMap((t) => t.drivers.map((d) => ({ d, t }))).filter((x) => x.d.dotdS).sort((a, b) => b.d.dotdS - a.d.dotdS)[0];
   if (fan) add('fan', 'Fan Favourite', fan.d.name, fan.t, `Driver of the Day ${fan.d.dotdS} time${fan.d.dotdS > 1 ? 's' : ''}`);
   const young = drivers.filter((x) => (x.d.age || 30) <= 23).sort((a, b) => b.d.points - a.d.points)[0];
