@@ -87,8 +87,8 @@ const rule = (G, k, def) => (G && G.rules && G.rules[k] != null ? G.rules[k] : d
 const RULE_CHANGES = [
   { k: 'aero', title: 'New aero rules', body: 'Aero advantages are cut back: the whole field gets squeezed together, and someone always finds a loophole.', apply: (G) => G.teams.forEach((t) => { t.aero = Math.min(99, +(87 + (t.aero - 87) * 0.4 + rnd(-1.5, 1.5)).toFixed(1)); }) },
   { k: 'engine', title: 'New engine formula', body: 'Power units start from scratch: some manufacturers nail it, some do not.', apply: (G) => G.teams.forEach((t) => { t.power = Math.min(99, +(87 + (t.power - 87) * 0.35 + rnd(-2.5, 2.5)).toFixed(1)); }) },
-  { k: 'capdown', title: 'Budget cap cut', body: 'Car upgrades are capped at $68M this season.', set: { capCar: 68 } },
-  { k: 'capup', title: 'Budget cap raised', body: 'Car upgrades can take up to $95M this season.', set: { capCar: 95 } },
+  { k: 'capdown', title: 'Budget cap cut', body: "Every team's car upgrade cap is $12M lower this season.", set: { capCar: 68 } },
+  { k: 'capup', title: 'Budget cap raised', body: "Every team's car upgrade cap is $15M higher this season.", set: { capCar: 95 } },
   { k: 'soft', title: 'Softer tyres', body: 'Pirelli brings softer compounds: 15% more tyre wear, more pit stops.', set: { wear: 1.15 } },
   { k: 'hard', title: 'Harder tyres', body: 'Pirelli plays it safe: 12% less tyre wear.', set: { wear: 0.88 } },
   { k: 'nofl', title: 'Fastest lap point scrapped', body: 'No bonus point for the fastest lap any more.', set: { noFL: true } },
@@ -113,7 +113,12 @@ function applyRuleChanges(G) {
   if (major) G.ruleChanges.unshift({ k: 'major', title: `${2025 + G.season} REGULATIONS RESET`, body: 'All-new cars: the pecking order is up for grabs.' });
   G.news = [...G.ruleChanges.map((r) => ({ r: 0, gp: `Season ${G.season}`, tag: 'RULES', title: r.title, body: r.body, at: Date.now() })), ...(G.news || [])].slice(0, 80);
 }
-const capCar = (G) => rule(G, 'capCar', CAP_CAR), capDrv = (G) => rule(G, 'capDrv', CAP_DRV);
+// car upgrade budget cap by team: the teams that start further back are allowed to spend more to catch up
+// (McLaren $80M, Mercedes $84M, Red Bull and Ferrari $96M, Williams $100M, then +$5M for each team down the order).
+// A season's rule change raises or cuts every team's cap by the same amount.
+const TEAM_CAP = [80, 84, 96, 96, 100, 105, 110, 115, 120, 125, 130];
+const teamCap = (i, ruleCap) => (TEAM_CAP[i] ?? 100) + ((ruleCap ?? CAP_CAR) - CAP_CAR);
+const capCar = (G, t) => teamCap(t ? t.i : 0, rule(G, 'capCar', CAP_CAR)), capDrv = (G) => rule(G, 'capDrv', CAP_DRV);
 
 /* ---------------- power unit components ---------------- */
 // five parts per car: each lasts about 7-8 race weekends at standard; worn parts are slower and can fail.
@@ -179,7 +184,7 @@ function newComp(G, ti, di, kind, up) {
   const kinds = kind === 'pu' || kind === 'pkg' ? PART_KEYS : PARTS[kind] ? [kind] : null;
   if (!kinds) return false;
   const cost = up ? +kinds.reduce((a, k) => a + PARTS[k].up.cost, 0).toFixed(1) : 0;
-  if (up && (t.money < cost || (t.capCar || 0) + cost > capCar(G))) return false;
+  if (up && (t.money < cost || (t.capCar || 0) + cost > capCar(G, t))) return false;
   if (up) { t.money = +(t.money - cost).toFixed(1); t.capCar = +((t.capCar || 0) + cost).toFixed(1); t.spentRound = +((t.spentRound || 0) + cost).toFixed(1); }
   const alloc = compAlloc(G);
   let over = 0;
@@ -210,7 +215,7 @@ function compBudget(G, t, di, kind) {
 function manageComps(G, t, force) {
   if (!okComps(t)) return;
   const alloc = compAlloc(G), rem = G.calendar.length - G.round;
-  const canUp = (ks) => { const cost = ks.reduce((a, k) => a + PARTS[k].up.cost, 0); return t.money >= cost + 20 && (t.capCar || 0) + cost <= capCar(G); };
+  const canUp = (ks) => { const cost = ks.reduce((a, k) => a + PARTS[k].up.cost, 0); return t.money >= cost + 20 && (t.capCar || 0) + cost <= capCar(G, t); };
   const fresh = (di, k, wantUp) => newComp(G, t.i, di, k, wantUp && canUp([k])) || newComp(G, t.i, di, k, false);   // upgraded if affordable, else standard
   t.comp.forEach((c, di) => {
     const auto = force || t.compAuto || !t.owner;
@@ -1815,7 +1820,7 @@ function buy(G, ti, k) {
   if (!u) return false;
   if (u.max != null && t.lv[k] >= u.max) return false;
   const cost = upgradeCost(k, t.lv[k], t);
-  if (t.money < cost || (t.capCar || 0) + cost > capCar(G)) return false;
+  if (t.money < cost || (t.capCar || 0) + cost > capCar(G, t)) return false;
   t.capCar = +((t.capCar || 0) + cost).toFixed(1);
   t.money = +(t.money - cost).toFixed(1);
   t.spentRound = +((t.spentRound || 0) + cost).toFixed(1);
@@ -1858,7 +1863,7 @@ function aiSpend(G, t) {
   for (let n = 0; n < 2; n++) {
     if (Math.random() < 0.25) return;
     if (G.calendar.length && G.round >= G.calendar.length * 0.6 && Math.random() < 0.35 && investNext(G, t.i)) continue;
-    const opts = Object.keys(UPGRADES).filter((k) => (UPGRADES[k].max == null || t.lv[k] < UPGRADES[k].max) && t.money >= upgradeCost(k, t.lv[k], t) && (t.capCar || 0) + upgradeCost(k, t.lv[k], t) <= capCar(G) - 8);   // keeps ~$8M of the cap for upgraded engine parts
+    const opts = Object.keys(UPGRADES).filter((k) => (UPGRADES[k].max == null || t.lv[k] < UPGRADES[k].max) && t.money >= upgradeCost(k, t.lv[k], t) && (t.capCar || 0) + upgradeCost(k, t.lv[k], t) <= capCar(G, t) - 8);   // keeps ~$8M of the cap for upgraded engine parts
     if (!opts.length) return;
     const main = opts.filter((k) => UPGRADES[k].fx.aero || UPGRADES[k].fx.power);
     buy(G, t.i, main.length && Math.random() < 0.75 ? pick(main) : pick(opts));
@@ -2557,7 +2562,7 @@ const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd
   buy, nextRound, driverStandings, teamStandings, fmtLap, feed, upgradeCost, getDriver, getTeam, engineerCall, wearRate,
   COMP_MODES, PARTS, PART_KEYS, PART_LIFE, compPower, okComps, compAlloc, compPerRace, initComps, fitComp, newComp, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
   answerPress, resolvePress, voteDotd, dotdShares, resolveDotd, ageAndRetire, proposeDeal, answerDeal, makeAwards, AGES, ownerOf,
-  rateDrivers, carProg, deploySC, deployVSC, scLap, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
+  rateDrivers, TEAM_CAP, teamCap, carProg, deploySC, deployVSC, scLap, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
   refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, salaryOf, withSkills };
 if (typeof module !== 'undefined') module.exports = Sim;
 if (typeof window !== 'undefined') window.Sim = Sim;

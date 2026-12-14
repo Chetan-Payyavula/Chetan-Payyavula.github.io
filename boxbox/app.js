@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261214100220';
+const BUILD = '20261214101611';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -1350,10 +1350,10 @@ function hqMarket(t) {
         <div class="mb"><button class="btn ${c.lv > cur ? 'red' : 'dark'} sm" data-hire="${i}" data-seat="${t.seat}" ${t.money < c.fee ? 'disabled' : ''}>HIRE · ${money(c.fee)}</button></div></div>`; }).join('') || '<p class="hint">Nobody available.</p>'}</section>
     <section class="panel"><h4>BUY OUT A RIVAL'S DRIVER <small>AI TEAMS ONLY</small></h4>${rivals.map(({ d, x, di }) => row(d, `data-signteam="${x.i}" data-from="${di}"`, Sim.signFee(d, true), esc(x.name))).join('')}</section>`;
 }
-const capC = () => (S().meta && S().meta.capCar) || Sim.CAP_CAR, capD = () => (S().meta && S().meta.capDrv) || Sim.CAP_DRV;
+const capC = (t) => Sim.teamCap(t ? t.i : (myTeams()[0] || { i: 0 }).i, (S().meta && S().meta.capCar) || Sim.CAP_CAR), capD = () => (S().meta && S().meta.capDrv) || Sim.CAP_DRV;
 function capBars(t) {
   const c = t.capCar || 0, d = t.capDrv || 0;
-  return `<div class="kv"><span>BUDGET CAP · CAR UPGRADES</span><b class="${c > capC() * 0.85 ? 'bad' : ''}">${money(c)} / ${money(capC())}</b></div>
+  return `<div class="kv"><span>BUDGET CAP · CAR UPGRADES</span><b class="${c > capC(t) * 0.85 ? 'bad' : ''}">${money(c)} / ${money(capC(t))}</b></div>
     <div class="kv"><span>BUDGET CAP · DRIVER TRAINING</span><b class="${d > capD() * 0.85 ? 'bad' : ''}">${money(d)} / ${money(capD())}</b></div>`;
 }
 const MOR = { low: ['LOW', 'bad'], med: ['MEDIUM', 'mid'], high: ['HIGH', 'good'] };
@@ -1391,7 +1391,7 @@ function hqCar(t) {
   return `<div class="grid21">
     <section class="panel"><h4>CURRENT CAR</h4><p class="hint">AERO ${t.aero} (LEAGUE AVG ${avg('aero').toFixed(1)}) · POWER ${t.power} (LEAGUE AVG ${avg('power').toFixed(1)}) · RELIABILITY ${t.rel}${t.owners.length > 1 ? ` · SHARED BUDGET WITH ${esc(ownerName(t))}` : ''}</p>
       ${Object.entries(UPGRADES).filter(([, u]) => !u.pit).map(([k, u]) => upgradeRow(t, k, u)).join('')}
-      <div class="avail">AVAILABLE BALANCE <b>${money(t.money)}</b> · BUDGET CAP USED <b class="${(t.capCar || 0) > capC() * 0.85 ? 'bad' : ''}">${money(t.capCar || 0)} / ${money(capC())}</b></div>
+      <div class="avail">AVAILABLE BALANCE <b>${money(t.money)}</b> · BUDGET CAP USED <b class="${(t.capCar || 0) > capC(t) * 0.85 ? 'bad' : ''}">${money(t.capCar || 0)} / ${money(capC(t))}</b></div>
       <p class="hint">Every part costs more at each level, and every purchase (${t.bought || 0} so far this season) makes the next one 3% dearer.${t.staff.td ? ` Your Technical Director takes ${t.staff.td * 5}% off.` : ''}</p>
       <h4 style="margin-top:18px">NEXT SEASON'S CAR</h4>
       <div class="part"><div class="pn"><b>INVEST IN ${(S().season || 1) + 1}</b><small>No help this year, but much stronger than a normal upgrade: each step is +3 aero AND +3 power when next season starts, up to 5 steps. A new season wipes out 70% of this year's upgrades; you keep 30%. Outside the budget cap.</small></div>
@@ -1406,7 +1406,7 @@ function upgradeRow(t, k, u) {
         const lv = t.lv[k] || 0, max = u.max ?? 6, maxed = u.max != null && lv >= u.max, cost = Sim.upgradeCost(k, lv, t);
         const pend = (t.pending || []).filter((x) => x.k === k);
         return `<div class="part"><div class="pn"><b>${u.name.toUpperCase()}</b><small>${u.desc} · BUILD TIME ${bt(t, u)} RACE${bt(t, u) > 1 ? 'S' : ''}</small></div><div class="pb">${bar(lv, 0, max)}<small>LEVEL ${lv}${u.max != null ? ` / ${u.max}` : ''}${pend.length ? ` · <span class="gold">${pend.map((x) => `${x.left} RACE${x.left > 1 ? 'S' : ''} PENDING`).join(', ')}</span>` : ''}</small></div>
-          <button class="btn red" data-buy="${k}" data-seat="${t.seat}" ${maxed || t.money < cost || (t.capCar || 0) + cost > capC() ? 'disabled' : ''}>${maxed ? 'MAXED' : (t.capCar || 0) + cost > capC() ? 'OVER CAP' : money(cost)}</button></div>`;
+          <button class="btn red" data-buy="${k}" data-seat="${t.seat}" ${maxed || t.money < cost || (t.capCar || 0) + cost > capC(t) ? 'disabled' : ''}>${maxed ? 'MAXED' : (t.capCar || 0) + cost > capC(t) ? 'OVER CAP' : money(cost)}</button></div>`;
       }
 function hqNews() {
   const items = S().news || [];
