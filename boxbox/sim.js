@@ -1096,7 +1096,7 @@ function computeLap(G, car, L) {
       // close behind, the tow and DRS give a real shot even without a big pace advantage
       const margin = aEnd - arr, eff = margin + (car.drs ? 0.45 : gap0 < 1 ? 0.2 : 0) + (A.order === 'defend' ? -0.15 : 0);
       if (eff > 0) {
-        const p = clamp(0.28 + 0.55 * eff + (car.drs ? 0.12 : 0) + ({ low: 0.08, med: 0, high: -0.05 }[car.df || 'med']) - R.track.ot * 0.4
+        const p = clamp(0.31 + 0.55 * eff + (car.drs ? 0.12 : 0) + ({ low: 0.08, med: 0, high: -0.05 }[car.df || 'med']) - R.track.ot * 0.4
           + (d.craft - getDriver(G, A).craft) * 0.012 + (L === 1 ? 0.15 : 0) + (A.order === 'defend' ? -0.22 : 0) + (car.order === 'attack' ? 0.08 : 0), 0.05, 0.88);
         const dA = getDriver(G, A), rivals = isRival(d.code, dA.code);
         const divebomb = gap0 > 0.6 && !car.drs;
@@ -1141,6 +1141,10 @@ function computeLap(G, car, L) {
           A = aheadOf(R, car, L, A.cross[L - 1] - 1e-6);
           continue;
         }
+      }
+      if (gap0 < 1.2 && aEnd - arr > -0.45 && Math.random() < 0.55) {           // had a real look: side by side into a corner, but the door was shut
+        const tD = start + raw * clamp(cornerAt(R.track) + rnd(-0.01, 0.01), 0.1, 0.92);
+        (R.fx || (R.fx = [])).push({ k: 'duel', id: car.id, vs: A.id, t: tD });
       }
       arr = aEnd + 0.15 + Math.random() * 0.45 + (A.order === 'defend' ? 0.15 : 0);   // held up (more so by a defending car)
       car.wear += 0.004;
@@ -1253,8 +1257,8 @@ function cancelBox(G, car, nowT) {
 /* ---------------- replays: the news in motion ---------------- */
 // The host samples every car's track position twice a (race) second. When something happens worth showing (the start,
 // overtakes, lead changes, contact, spins, failures, the finish) a short clip of the cars involved is cut from the samples.
-const HL_PRI = { start: 10, finish: 10, lead: 9, contact: 8, crash: 8, divebomb: 7, fail: 6, spin: 5, puncture: 5, pass: 3 };
-const HL_MAX = 12, TRAIL_DT = 0.5, TRAIL_KEEP = 60;
+const HL_PRI = { start: 10, finish: 10, lead: 9, contact: 8, crash: 8, divebomb: 7, restart: 6, fail: 6, duel: 5, spin: 5, puncture: 5, pass: 3 };
+const HL_MAX = 18, TRAIL_DT = 0.5, TRAIL_KEEP = 60;
 function carProg(R, c, t) {
   const cr = c.cross;
   if (c.dnf && t >= c.dnf.t) t = c.dnf.t;
@@ -1312,7 +1316,8 @@ function cutClip(G, h) {
   const own = ids.slice(0, 2).some((id) => getTeam(G, R.cars[id]).owner);
   const pri = (HL_PRI[k] || 3) + (own ? 2 : 0);
   if (R.highlights.some((x) => x.k === k && x.focus[0] === focus[0] && Math.abs(x.t0 - h.t) < 30)) return;   // same move again: once is enough
-  if ((k === 'pass' || k === 'divebomb') && R.highlights.some((x) => ['pass', 'divebomb'].includes(x.k) && x.focus.length > 1 && x.focus.includes(focus[0]) && x.focus.includes(focus[1]) && Math.abs(x.t0 - h.t) < 180)) return;   // the same two swapping back and forth
+  if (k === 'duel' && R.highlights.some((x) => x.focus.length > 1 && x.focus.includes(focus[0]) && x.focus.includes(focus[1]) && Math.abs(x.t0 - h.t) < 240)) return;   // one duel clip per fight
+  if (['pass', 'divebomb', 'lead'].includes(k) && R.highlights.some((x) => ['pass', 'divebomb', 'lead'].includes(x.k) && x.focus.length > 1 && x.focus.includes(focus[0]) && x.focus.includes(focus[1]) && Math.abs(x.t0 - h.t) < 400)) return;   // the same two swapping back and forth
   if (R.highlights.length >= HL_MAX) {
     const low = R.highlights.reduce((m, x) => (x.pri < m.pri ? x : m), R.highlights[0]);
     if (low.pri >= pri) return;
@@ -1326,6 +1331,8 @@ function cutClip(G, h) {
     lead: () => `${code(h.id)} takes the lead from ${code(h.vs)}`,
     pass: () => `${code(h.id)} passes ${code(h.vs)} for P${posOf(h.id)}`,
     divebomb: () => `DIVEBOMB! ${code(h.id)} lunges past ${code(h.vs)}`,
+    duel: () => `Wheel to wheel: ${code(h.id)} vs ${code(h.vs)} for P${Math.max(posOf(h.id), posOf(h.vs)) - 1}`,
+    restart: () => `Safety car restart: ${code(h.id)} leads them away`,
     contact: () => `Contact: ${code(h.id)} and ${h.vs != null ? code(h.vs) : '?'}`,
     crash: () => `${code(h.id)} crashes out`,
     spin: () => `${code(h.id)} spins`,
@@ -1333,7 +1340,7 @@ function cutClip(G, h) {
     puncture: () => `Puncture for ${code(h.id)}`,
   }[k] || (() => k))();
   const frames = { t: idx.map((i) => T.t[i]), p: Object.fromEntries(ids.map((id) => [id, idx.map((i) => T.p[i][id])])) };
-  if (['pass', 'divebomb', 'lead', 'contact'].includes(k) && focus.length === 2 && frames.p[focus[1]]) {
+  if (['pass', 'divebomb', 'lead', 'contact', 'duel'].includes(k) && focus.length === 2 && frames.p[focus[1]]) {
     // Positions between lap lines are averages, so on their own the two cars can be far apart at the moment of the
     // pass or contact. Steer the attacker onto the other car: alongside then ahead for a pass, onto its gearbox for contact.
     const carLen = 5.6 / ((R.track.km || 5) * 1000), pa = frames.p[focus[0]], pv = frames.p[focus[1]], ft = frames.t, n2 = ft.length;
@@ -1349,7 +1356,7 @@ function cutClip(G, h) {
         if (pa[i] > pv[i] - carLen * 1.05 && !(R.cars[focus[1]].dnf && R.cars[focus[1]].dnf.t <= ft[i] + 0.5)) pa[i] = +(pv[i] - carLen * 1.05).toFixed(5);
         continue;
       }
-      const r = before ? r0 + ((contact ? -carLen * 1.05 : 0) - r0) * ease(u) : carLen * 5 * ease(w);
+      const r = before ? r0 + ((contact ? -carLen * 1.05 : k === 'duel' ? -carLen * 0.35 : 0) - r0) * ease(u) : k === 'duel' ? -carLen * 0.35 - carLen * 3 * ease(w) : carLen * 5 * ease(w);
       pa[i] = +(pv[i] + r).toFixed(5);
     }
     // nobody else sits between them at the moment it happens
@@ -1380,7 +1387,9 @@ function saveReplays(G) {
   recordReplay(G);
   for (const h of R.hlq || []) cutClip(G, h);
   R.hlq = [];
-  const sess = { round: G.round, gp: R.track.gp, ti: R.ti, kind: R.kind, laps: R.laps, clips: R.highlights.slice().sort((a, b) => a.t0 - b.t0) };
+  const pod = R.finishOrder.slice(0, 3).map((id) => { const c = R.cars[id], d = getDriver(G, c), t = getTeam(G, c); return { name: d.name, code: d.code, team: t.name, color: t.color, ti: c.ti }; });
+  const fl = R.fastest && R.fastest.car != null ? { code: getDriver(G, R.cars[R.fastest.car]).code, t: fmtLap(R.fastest.t) } : null;
+  const sess = { round: G.round, gp: R.track.gp, ti: R.ti, kind: R.kind, laps: R.laps, pod, fl, clips: R.highlights.slice().sort((a, b) => a.t0 - b.t0) };
   G.replays = [...(G.replays || []).filter((x) => x.round === G.round && x.kind !== R.kind), sess];
 }
 
@@ -1488,7 +1497,7 @@ function completeLap(G, car) {
     if (w <= 0.15 && wPrev > 0.15) feed(G, 'The rain has stopped and a dry line is appearing.', 'rain');
     if (R.sc && lead + 1 === R.sc.from) feed(G, 'The safety car is out and has picked up the leader. The field is bunching up behind it.', 'sc');
     if (R.sc && lead + 1 === R.sc.until && R.sc.until > R.sc.from) feed(G, 'SAFETY CAR IN THIS LAP. Get ready for the restart!', 'sc');
-    if (R.sc && lead >= R.sc.until) { R.sc = null; R.scEnd = lead; feed(G, 'Safety car is in. GREEN FLAG, racing resumes!', 'sc'); }
+    if (R.sc && lead >= R.sc.until) { (R.fx || (R.fx = [])).push({ k: 'restart', id: car.id, t: car.cross[L] + 1 }); R.sc = null; R.scEnd = lead; feed(G, 'Safety car is in. GREEN FLAG, racing resumes!', 'sc'); }
     if (lead === R.laps - 1) feed(G, 'FINAL LAP!', 'sc');
     commentary(G, lead);
   }

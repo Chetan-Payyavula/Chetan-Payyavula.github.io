@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261214094603';
+const BUILD = '20261214100220';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -700,6 +700,7 @@ function drawCarShape(ctx, x, y, ang, L, t, me, st = {}) {
 }
 const FX = {
   pass: ['OVERTAKE!', '#16c25a'], divebomb: ['DIVEBOMB!', '#ff8a00'], lock: ['LOCK-UP', '#ffffff'], wide: ['OFF TRACK', '#ffd400'], spin: ['SPIN!', '#ff4f5e'],
+  duel: ['WHEEL TO WHEEL', '#3ddcff'], restart: ['GREEN FLAG', '#16c25a'],
   contact: ['CONTACT!', '#ff2a2a'], puncture: ['PUNCTURE', '#ff4f5e'], fail: ['FAILURE', '#ff4f5e'], crash: ['CRASH', '#ff2a2a'], piterr: ['SLOW STOP', '#ffd400'],
 };
 function drawFx(ctx, list, where, SX, SY, Lpx, big, now, dur) {
@@ -800,6 +801,23 @@ function drawMap(cv, ti, cars, opts = {}) {
   }
   // traffic: cars never drive through each other; a car right behind another pulls alongside instead
   const lenPx = P.len * sc / P.my, carFrac = (TW * 0.95) / Math.max(1, lenPx);
+  // wheel to wheel: around an overtake or a duel the two cars run side by side for a few seconds (the attacker
+  // pulls alongside, then either clears the other car or drops back in behind) instead of slipping through it
+  const W2W = new Map();
+  if (!opts.quali && !opts.noPass) {
+    const tN = opts.t ?? 0, span = 6, byId = new Map(items.map((i) => [i.c.id, i]));
+    for (const f of opts.fx || []) {
+      if (!['pass', 'divebomb', 'duel'].includes(f.k) || f.vs == null || Math.abs(tN - f.t) >= span) continue;
+      const a = byId.get(f.id), v = byId.get(f.vs);
+      if (!a || !v || a.side > 0.05 || v.side > 0.05 || a.c.st !== 'run' || v.c.st !== 'run') continue;
+      const e = 1 - Math.abs(tN - f.t) / span, u = Math.min(1, e * 1.7), sm = u * u * (3 - 2 * u), sd = f.id % 2 ? 1 : -1;
+      W2W.set(a.c.id, -0.3 * sd * sm); W2W.set(v.c.id, 0.3 * sd * sm);
+      if (!opts.replay && Math.abs(a.pr - v.pr) < 0.02) {           // pull the two level with each other through the corner
+        const goal = f.k === 'duel' ? v.pr - carFrac * 0.45 : v.pr + (tN < f.t ? -carFrac * 0.3 : carFrac * 0.3);
+        a.pr += (goal - a.pr) * sm * (f.k === 'duel' ? 1 : 0.6); a.fr = a.pr - Math.floor(a.pr);
+      }
+    }
+  }
   // safety car or VSC: single file, nobody passes. Between network updates a car that has crossed the line keeps
   // rolling at its last lap's speed, which on a guest's screen could carry it past the car in front, so on screen
   // every car stays behind the one ahead of it in the race order.
@@ -818,12 +836,13 @@ function drawMap(cv, ti, cars, opts = {}) {
     const ahead = onTrack[k - 1] || (onTrack.length > 1 ? { fr: onTrack[0].fr + 1, c: onTrack[0].c } : null);
     let target = (((it.c.id * 37) % 5) - 2) * 0.03;
     if (opts.noPass) target = 0;
+    else if (W2W.has(it.c.id)) target = W2W.get(it.c.id);
     else if (ahead && ahead.fr - it.fr < carFrac * 1.6) {
       const al = Lanes.v[ahead.c.id] ?? 0;
       target = al > 0.02 ? -0.27 : al < -0.02 ? 0.27 : (it.c.id % 2 ? 0.27 : -0.27);
     }
     const cur = Lanes.v[it.c.id] ?? target;
-    Lanes.v[it.c.id] = cur + (target - cur) * (1 - Math.exp(-ldt * 3.5));
+    Lanes.v[it.c.id] = cur + (target - cur) * (1 - Math.exp(-ldt * (W2W.has(it.c.id) ? 9 : 3.5)));
   });
   for (const it of items) {
     const pt = pointAt(P, it.pr), tl = Math.hypot(pt.tx * P.aspect, pt.ty) || 1;
@@ -1615,10 +1634,11 @@ function hqReplays() {
   RP.clip = Math.min(RP.clip, Math.max(0, clips.length - 1));
   const c = clips[RP.clip];
   setTimeout(startReplay, 0);
-  const KIND = { start: '🚦', finish: '🏁', lead: '👑', pass: '↗', divebomb: '💥', contact: '💢', crash: '💥', spin: '🌀', fail: '🔥', puncture: '🛞' };
+  const KIND = RP_KIND;
   return `<div class="grid21 rpwrap"><section class="panel"><h4>▶ ${esc(sess.gp)}${sess.kind === 'sprint' ? ' SPRINT' : ''} <small>${clips.length} HIGHLIGHTS</small></h4>
+      <button class="btn ${RP.reel ? 'dark' : 'green'} full reelbtn" data-rpreel="1">${RP.reel ? '■ STOP FULL HIGHLIGHTS' : '🎬 WATCH FULL RACE HIGHLIGHTS'}</button>
       ${ss.length > 1 ? `<div class="modes" style="margin-bottom:8px">${ss.map((x, i) => `<button class="chip ${i === RP.sess ? 'on' : ''}" data-rpsess="${i}">${x.kind === 'sprint' ? 'SPRINT' : 'GRAND PRIX'}</button>`).join('')}</div>` : ''}
-      <div class="rpstage"><canvas id="rpcv"></canvas><div class="rptitle" id="rptitle">${c ? `${KIND[c.k] || ''} LAP ${c.lap} · ${esc(c.title)}` : ''}</div><div class="rpbar"><i id="rpprog"></i></div></div>
+      <div class="rpstage"><canvas id="rpcv"></canvas><div class="rpcard" id="rpcard"></div><div class="rptitle" id="rptitle">${c ? `${KIND[c.k] || ''} LAP ${c.lap} · ${esc(c.title)}` : ''}</div><div class="rpbar"><i id="rpprog"></i></div></div>
       <div class="rpctl">
         <button class="btn dark sm" data-rpnav="-1">⏮</button>
         <button class="btn ${RP.playing ? 'dark' : 'green'} sm" data-rpplay="1">${RP.playing ? '❚❚ PAUSE' : '▶ PLAY'}</button>
@@ -1628,6 +1648,17 @@ function hqReplays() {
         <label class="eng"><input type="checkbox" data-rpall="1" ${RP.all ? 'checked' : ''}> PLAY ALL</label>
       </div></section>
     <section class="panel"><h4>HIGHLIGHTS</h4><div class="rplist">${clips.map((x, i) => `<button class="rpitem ${i === RP.clip ? 'on' : ''}" data-rpclip="${i}"><span>${KIND[x.k] || '▶'}</span><b>${esc(x.title)}</b><small>LAP ${x.lap}</small></button>`).join('')}</div></section></div>`;
+}
+const RP_KIND = { start: '🚦', finish: '🏁', lead: '👑', pass: '↗', divebomb: '💥', duel: '⚔', restart: '🟢', contact: '💢', crash: '💥', spin: '🌀', fail: '🔥', puncture: '🛞' };
+// the full race highlights: one programme of every clip in race order, with a title card, lap captions and the podium
+function rpCard(html, ms) { RP.card = { until: performance.now() + ms, html }; const el = document.getElementById('rpcard'); if (el) { el.innerHTML = html; el.classList.add('on'); } }
+function reelIntro(sess) {
+  return `<div class="ri"><small>${sess.kind === 'sprint' ? 'SPRINT' : 'GRAND PRIX'} · ${sess.laps} LAPS</small><h2>${esc(sess.gp).toUpperCase()}</h2><b>RACE HIGHLIGHTS</b></div>`;
+}
+function reelOutro(sess) {
+  const pod = sess.pod || [];
+  return `<div class="ri"><small>${esc(sess.gp).toUpperCase()} · CLASSIFICATION</small>${pod.map((d, i) => `<div class="rpod"><span>${['🥇', '🥈', '🥉'][i]}</span><i style="background:${d.color}"></i><b>${esc(d.name)}</b><em>${esc(d.team)}</em></div>`).join('')}
+    ${sess.fl ? `<p class="rfl">⏱ Fastest lap: <b>${esc(sess.fl.code)}</b> ${esc(sess.fl.t)}</p>` : ''}</div>`;
 }
 function rpCarsAt(c, t) {
   const T = c.frames.t, n = T.length;
@@ -1649,10 +1680,15 @@ function startReplay() {
     RP.last = now;
     let snap = false;
     if (RP.t == null || RP.t < t0 || RP.t > t1 + 1.5) { RP.t = t0; snap = true; RP.cam = {}; }
-    if (RP.playing) RP.t += dt * Sim.SIM_RATE * RP.rate;
+    const cardOn = RP.card && now < RP.card.until, cel = document.getElementById('rpcard');
+    if (cel) { if (cardOn) { if (!cel.classList.contains('on')) { cel.innerHTML = RP.card.html; cel.classList.add('on'); } } else if (cel.classList.contains('on') && !RP.done) cel.classList.remove('on'); }
+    // the big moment of each clip plays in slow motion
+    const key = !['start', 'finish'].includes(c.k) && Math.abs(RP.t - c.t0) < 3, rate = RP.rate * (key ? 0.45 : 1);
+    if (RP.playing && !cardOn && !RP.done) RP.t += dt * Sim.SIM_RATE * rate;
     if (RP.t > t1 + 1.2) {                                         // clip over: next one, or loop
-      if (RP.all && RP.clip < sess.clips.length - 1) { RP.clip++; RP.t = null; App.built = null; render(); RP.raf = null; return; }
-      RP.t = t0; snap = true; RP.cam = {};
+      if ((RP.all || RP.reel) && RP.clip < sess.clips.length - 1) { RP.clip++; RP.t = null; App.built = null; render(); RP.raf = null; return; }
+      if (RP.reel && !RP.done) { RP.done = true; rpCard(reelOutro(sess), 1e9); }
+      else if (!RP.reel) { RP.t = t0; snap = true; RP.cam = {}; }
     }
     const tt = Math.min(RP.t, t1);
     drawMap(cv, sess.ti, rpCarsAt(c, tt), { replay: true, t: tt, fx: c.fx, speed: 1, follow: c.k === 'start' ? c.focus.concat(c.cars.slice(2, 4).map((x) => x.id)) : c.focus, zoom: c.k === 'start' ? 5 : 8, rcam: RP.cam, snap, phase: 'race' });
@@ -2255,9 +2291,15 @@ function handlePress(b, e) {
   if (d.copy) { navigator.clipboard?.writeText(d.copy).then(() => toast('Invite link copied'), () => prompt('Copy this link:', d.copy)); return; }
   if (d.tab) { App.tab = d.tab; if (d.dsubgo) App.dsub = d.dsubgo; App.built = null; render(); window.scrollTo(0, 0); return; }
   if (d.rpclip != null) { RP.clip = +d.rpclip; RP.t = null; RP.playing = true; App.built = null; render(); return; }
-  if (d.rpsess != null) { RP.sess = +d.rpsess; RP.clip = 0; RP.t = null; App.built = null; render(); return; }
-  if (d.rpnav) { const n = (rpSessions()[RP.sess] || { clips: [] }).clips.length; RP.clip = Math.max(0, Math.min(n - 1, RP.clip + +d.rpnav)); RP.t = null; App.built = null; render(); return; }
+  if (d.rpsess != null) { RP.sess = +d.rpsess; RP.clip = 0; RP.t = null; RP.reel = false; RP.done = false; RP.card = null; App.built = null; render(); return; }
+  if (d.rpnav) { RP.done = false; RP.card = null; const n = (rpSessions()[RP.sess] || { clips: [] }).clips.length; RP.clip = Math.max(0, Math.min(n - 1, RP.clip + +d.rpnav)); RP.t = null; App.built = null; render(); return; }
   if (d.rpplay) { RP.playing = !RP.playing; App.built = null; render(); return; }
+  if (d.rpreel) {
+    RP.reel = !RP.reel; RP.done = false; RP.card = null; RP.t = null; RP.playing = true;
+    if (RP.reel) { RP.clip = 0; RP.rate = Math.max(RP.rate, 0.5); const sess = rpSessions()[RP.sess]; App.built = null; render(); if (sess) rpCard(reelIntro(sess), 2600); }
+    else { App.built = null; render(); }
+    return;
+  }
   if (d.rpre) { RP.t = null; RP.playing = true; App.built = null; render(); return; }
   if (d.rprate) { RP.rate = +d.rprate; App.built = null; render(); return; }
   if (d.rpall != null && b.type === 'checkbox') { RP.all = b.checked; return; }

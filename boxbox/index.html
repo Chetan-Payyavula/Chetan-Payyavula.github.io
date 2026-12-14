@@ -524,6 +524,15 @@ button.pitbox:hover { background: #151518; } button.pitbox:disabled { opacity: .
 @keyframes cspray { from { transform: rotate(-20deg); } to { transform: rotate(25deg) translateY(-6px); } }
 .cere .blk { width: 100%; background: linear-gradient(180deg, var(--c), #111); display: grid; place-items: center; font-size: 2.4rem; font-weight: 900; color: #fff; text-shadow: 0 2px 8px #000; }
 .cere .s1 .blk { height: 150px; } .cere .s2 .blk { height: 110px; } .cere .s3 .blk { height: 80px; }
+.reelbtn { margin: 0 0 8px; letter-spacing: .06em; }
+.rpcard { position: absolute; inset: 0; display: grid; place-items: center; background: radial-gradient(ellipse at center, rgba(20,10,10,.92), rgba(0,0,0,.96)); opacity: 0; pointer-events: none; transition: opacity .45s; z-index: 3; }
+.rpcard.on { opacity: 1; }
+.rpcard .ri { text-align: center; animation: rin .7s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes rin { from { transform: scale(.9); opacity: 0; } }
+.rpcard small { color: #aaa; letter-spacing: .14em; font-size: .7rem; } .rpcard h2 { margin: 6px 0; font-size: 2.2rem; letter-spacing: .06em; border-bottom: 4px solid var(--red); padding-bottom: 6px; }
+.rpcard .ri > b { color: #ffd400; letter-spacing: .3em; font-size: .9rem; }
+.rpcard .rpod { display: flex; align-items: center; gap: 10px; margin: 10px auto; width: 340px; font-size: 1rem; animation: rin .6s both; } .rpcard .rpod:nth-child(3) { animation-delay: .3s; } .rpcard .rpod:nth-child(4) { animation-delay: .6s; }
+.rpcard .rpod i { width: 5px; height: 22px; } .rpcard .rpod em { margin-left: auto; color: #aaa; font-style: normal; font-size: .8rem; } .rpcard .rfl { color: #c88cff; margin-top: 14px; }
 </style>
 </head>
 <body>
@@ -532,8 +541,8 @@ button.pitbox:hover { background: #151518; } button.pitbox:disabled { opacity: .
 <div id="busy" hidden></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script>if (typeof Peer === 'undefined') document.write('<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"><\/script>');</script>
-<script src="tracks.js?v=20261214094603"></script>
-<script src="sim.js?v=20261214094603"></script>
-<script src="app.js?v=20261214094603"></script>
+<script src="tracks.js?v=20261214100220"></script>
+<script src="sim.js?v=20261214100220"></script>
+<script src="app.js?v=20261214100220"></script>
 </body>
 </html>
