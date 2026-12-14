@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261214085933';
+const BUILD = '20261214090055';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }

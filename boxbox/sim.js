@@ -77,7 +77,9 @@ const RIVALS = [['VER', 'NOR'], ['VER', 'HAM'], ['VER', 'RUS'], ['NOR', 'PIA'], 
 const isRival = (a, b) => RIVALS.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
 // car damage: 5% ≈ 0.05 s a lap, 20% ≈ 0.25 s, 50% ≈ 1.45 s, 70% ≈ 3 s
 function dmgLoss(p) { return p <= 20 ? p * 0.0125 : p <= 50 ? 0.25 + (p - 20) * 0.04 : 1.45 + (p - 50) * 0.0775; }
-const repairTime = (p) => (p <= 0 ? 0 : 3.5 + Math.max(0, (p - 5) / 5) * 1.0);   // 5% = 3.5 s, 25% = 7.5 s; over 50% can't be fixed
+const repairTime = (p) => (p <= 0 ? 0 : Math.min(25, 3.5 + Math.max(0, (p - 5) / 5) * 1.0));   // 5% = 3.5 s, 25% = 7.5 s, 60% = 14.5 s
+// every pit stop fixes whatever damage the car has (the crew always change the wing / patch the floor)
+function addRepair(car, pit) { if ((car.damage || 0) > 0) { const fix = repairTime(car.damage); pit.stat += fix; pit.loss += fix; pit.repair = car.damage; } return pit; }
 const MORALE_FX = { low: { pace: 0.2, cons: -3 }, med: { pace: 0, cons: 0 }, high: { pace: -0.15, cons: 2 } };
 const zeroLv = () => Object.fromEntries(Object.keys(UPGRADES).map((k) => [k, 0]));
 /* ---------------- rule changes between seasons ---------------- */
@@ -952,7 +954,7 @@ function engineerCall(G, car, L) {
     if (gain > 1.2) return { box: cls === 'D' ? dryChoice(G, car, left) : cls, why: 'weather' };
   }
   const sc = scActive(R) || vscActive(R);
-  if ((car.damage || 0) >= 15 && car.damage < 50 && left > 3) return { box: mine === 'D' ? dryChoice(G, car, left) : car.tyre, why: 'damage' };
+  if ((car.damage || 0) >= 15 && left > 1) return { box: mine === 'D' ? dryChoice(G, car, left) : car.tyre, why: 'damage' };
   car.thr = car.thr || rnd(0.56, 0.66);
   const endWear = car.wear + wearRate(G, car, car.tyre, 'normal') * left;
   if (mine === 'D') {
@@ -971,7 +973,7 @@ function aiDecide(G, car, L) {
   const ahead = aheadOf(R, car, L, car.cross[L - 1]);
   const gap = ahead ? car.cross[L - 1] - ahead.cross[L - 1] : 99;
   car.mode = car.wear > 0.45 && left > 4 ? 'save' : (gap < 1.2 && car.wear < 0.55) || left <= 3 ? 'push' : 'normal';
-  if ((car.damage || 0) >= 60 && !car.dnf) { car.dnf = { t: car.cross[L - 1] + R.track.base * 0.6, f: 0.6, cause: 'retired with heavy damage' }; return; }
+  if ((car.damage || 0) >= 90 && !car.dnf) { car.dnf = { t: car.cross[L - 1] + R.track.base * 0.6, f: 0.6, cause: 'retired with heavy damage' }; return; }
   if (getTeam(G, car).owner) return;
   // AI team orders: the same radio calls the players have
   const behind = R.cars.filter((o) => o !== car && o.status === 'run' && o.cross.length > L - 1 && o.cross[L - 1] > car.cross[L - 1] && o.lap === car.lap).sort((a, b) => a.cross[L - 1] - b.cross[L - 1])[0];
@@ -1054,7 +1056,7 @@ function computeLap(G, car, L) {
   let pit = null;
   if (car.box && L < R.laps) {
     pit = pitTime(G, car);
-    if ((car.damage || 0) > 0 && car.damage < 50) { const fix = repairTime(car.damage); pit.stat += fix; pit.loss += fix; pit.repair = car.damage; }   // fix the damage while it's in the box
+    addRepair(car, pit);                                             // fix the damage while it's in the box
     car.pitAt = L; car.nextTyre = car.box; car.box = null; car.pitInfo = pit; (car.pitLaps = car.pitLaps || []).push(L);
   }
   else if (car.box && L >= R.laps) car.box = null;
@@ -1177,7 +1179,7 @@ function computeLap(G, car, L) {
     if (L === 2) { const r = perfRank(G, team.i); if (r <= 3 && Math.random() < 0.5) radio(G, car, 'good', start + raw * 0.5); else if (r >= 7 && Math.random() < 0.5) radio(G, car, 'bad', start + raw * 0.5); }
     if (1 - car.wear < 0.35 && Math.random() < 0.3) radio(G, car, 'tyres', start + raw * 0.6);
     if ((car.damage || 0) >= 10 && Math.random() < 0.35) radio(G, car, 'damage', start + raw * 0.5);
-    if ((car.damage || 0) >= 55 && !car.retireMsg) { car.retireMsg = true; feed(G, `📻 Engineer to ${d.code}: Box, box. Box to retire the car. (${car.damage}% damage)`, 'radio', start + raw * 0.3); }
+    if ((car.damage || 0) >= 55 && !car.retireMsg) { car.retireMsg = true; feed(G, `📻 Engineer to ${d.code}: Box, box. Heavy damage, we'll fix it in the stop. (${car.damage}% damage)`, 'radio', start + raw * 0.3); }
   }
   car.w0 = car.wear - wearRate(G, car, car.tyre, sc ? 'save' : car.mode) * (sc ? 0.5 : 1);   // wear when the lap began
   if (isFinite(arr)) {
@@ -1217,7 +1219,7 @@ function requestBox(G, car, tyre, nowT) {
   const frac = (nowT - s) / Math.max(1, car.pure[L]);
   if (car.pitAt === L) { car.nextTyre = tyre; return true; }
   if (frac < 0.8 && !car.pitArr[L] && isFinite(e)) {
-    const p = pitTime(G, car);
+    const p = addRepair(car, pitTime(G, car));
     car.cross[L] = e + p.loss;
     if (car.sec[L]) car.sec[L][2] = +(car.sec[L][2] + p.loss).toFixed(3);
     car.pitArr[L] = true;
@@ -1458,7 +1460,7 @@ function completeLap(G, car) {
     const p = car.pitInfo || {};
     car.tyre = car.nextTyre || car.tyre;
     car.wear = 0; car.age = 0; car.stops++;
-    if (p.repair) { car.damage = 0; if (team.owner) feed(G, `${d.code}: ${p.repair}% damage repaired in the stop (+${repairTime(p.repair).toFixed(1)} s).`, 'pit'); }
+    if (p.repair || car.damage) { const was = p.repair || car.damage; car.damage = 0; if (team.owner) feed(G, `${d.code}: ${was}% damage repaired in the stop (+${repairTime(was).toFixed(1)} s).`, 'pit'); }
     if (!car.used.includes(car.tyre)) car.used.push(car.tyre);
     if (!TYRES[car.tyre].slick) car.wetUsed = true;
     car.pitAt = null; car.nextTyre = null;
