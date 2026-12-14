@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261214034841';
+const BUILD = '20261214072340';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -752,13 +752,25 @@ function drawMap(cv, ti, cars, opts = {}) {
   }
   // traffic: cars never drive through each other; a car right behind another pulls alongside instead
   const lenPx = P.len * sc / P.my, carFrac = (TW * 0.95) / Math.max(1, lenPx);
+  // safety car or VSC: single file, nobody passes. Between network updates a car that has crossed the line keeps
+  // rolling at its last lap's speed, which on a guest's screen could carry it past the car in front, so on screen
+  // every car stays behind the one ahead of it in the race order.
+  if (opts.noPass && !opts.quali && !opts.replay) {
+    let prev = null;
+    for (const it of items.slice().sort((a, b) => (a.c.pos || 99) - (b.c.pos || 99))) {
+      if (it.c.st !== 'run' || it.side > 0.05) continue;
+      if (prev != null && it.pr > prev - carFrac * 1.8) { it.pr = prev - carFrac * 1.8; it.fr = it.pr - Math.floor(it.pr); }
+      prev = it.pr;
+    }
+  }
   const onTrack = items.filter((i) => i.side < 0.05 && i.c.st !== 'dnf').sort((a, b) => b.fr - a.fr);
   const fnowL = performance.now(), ldt = Math.min(0.1, (fnowL - (Lanes.at || fnowL)) / 1000);
   Lanes.at = fnowL;
   onTrack.forEach((it, k) => {
     const ahead = onTrack[k - 1] || (onTrack.length > 1 ? { fr: onTrack[0].fr + 1, c: onTrack[0].c } : null);
     let target = (((it.c.id * 37) % 5) - 2) * 0.03;
-    if (ahead && ahead.fr - it.fr < carFrac * 1.6) {
+    if (opts.noPass) target = 0;
+    else if (ahead && ahead.fr - it.fr < carFrac * 1.6) {
       const al = Lanes.v[ahead.c.id] ?? 0;
       target = al > 0.02 ? -0.27 : al < -0.02 ? 0.27 : (it.c.id % 2 ? 0.27 : -0.27);
     }
@@ -768,9 +780,14 @@ function drawMap(cv, ti, cars, opts = {}) {
   for (const it of items) {
     const pt = pointAt(P, it.pr), tl = Math.hypot(pt.tx * P.aspect, pt.ty) || 1;
     const nx = -pt.ty / tl, ny = (pt.tx * P.aspect) / tl;
-    const lane = it.side > 0 ? (Lanes.v[it.c.id] ?? 0) * (1 - it.side) + 1.45 * it.side : Lanes.v[it.c.id] ?? 0;
+    let lane = it.side > 0 ? (Lanes.v[it.c.id] ?? 0) * (1 - it.side) + 1.45 * it.side : Lanes.v[it.c.id] ?? 0;
+    if (it.c.st === 'dnf' && !opts.quali) {             // a car that's out slides off the racing line onto the verge and stays there
+      const e = opts.replay ? Math.min(1, (it.c.outFor || 0) / 1.2) : 1, u = e * e * (3 - 2 * e);
+      lane = lane * (1 - u) - 1.2 * u;
+    }
     Object.assign(it, { x: bx(pt) + nx * TW * lane, y: by(pt) + ny * TW * lane, ang: Math.atan2(pt.ty * sc, pt.tx * sc * P.aspect) });
   }
+  if (interactive) Dbg.items = items.filter((i) => i.c.st === 'run' && i.side < 0.05).map((i) => [i.c.id, i.pr]);
   // the safety car leads the field
   if (opts.sc && !opts.mini) {
     const lead = items.filter((i) => i.c.st === 'run').sort((a, b) => b.pr - a.pr)[0];
@@ -1568,7 +1585,7 @@ function rpCarsAt(c, t) {
   const T = c.frames.t, n = T.length;
   let i = 0; while (i < n - 2 && T[i + 1] < t) i++;
   const u = Sim.clamp((t - T[i]) / Math.max(0.01, T[i + 1] - T[i]), 0, 1);
-  const cars = c.cars.map((x) => { const P = c.frames.p[x.id]; const pr = P[i] + (P[i + 1] - P[i]) * u; return { ...x, name: x.code, st: 'run', rpr: pr, damage: 0, drs: false }; });
+  const cars = c.cars.map((x) => { const P = c.frames.p[x.id]; const pr = P[i] + (P[i + 1] - P[i]) * u, out = x.out != null && t >= x.out; return { ...x, name: x.code, st: out ? 'dnf' : 'run', outFor: out ? t - x.out : 0, rpr: pr, damage: 0, drs: false }; });
   cars.slice().sort((a, b) => b.rpr - a.rpr).forEach((x, k) => { x.pos = k + 1; });
   return cars;
 }
@@ -2270,7 +2287,7 @@ function frame(now) {
       const tc = v.cars.find((c) => c.id === (Cam.mode === 'me' ? (myCars()[0] || {}).id : Cam.target));
       if (tc) { const pr = s.phase === 'quali' ? qProgressCar(tc, viewT()) : vProgress(tc, viewT()); if (pr != null) wet = v.wprof[Math.floor((((pr % 1) + 1) % 1) * 8)] ?? v.w; }
     }
-    const opts = { wet, phase: s.phase, quali: s.phase === 'quali', sc: !!(v.scCar ?? v.sc), wprof: v.wprof, cell: v.cell, fx: v.fx, t: viewT(), speed: v.speed };
+    const opts = { wet, phase: s.phase, quali: s.phase === 'quali', sc: !!(v.scCar ?? v.sc), noPass: s.phase === 'race' && !!(v.sc || v.vsc), wprof: v.wprof, cell: v.cell, fx: v.fx, t: viewT(), speed: v.speed };
     if (cv) drawMap(cv, v.ti, v.cars, { ...opts, interactive: true });
     const mini = $('#mini');
     if (mini) drawMap(mini, v.ti, v.cars, { ...opts, mini: true });
@@ -2300,6 +2317,7 @@ render();
 requestAnimationFrame(frame);
 if (!/^__/.test(BUILD)) checkVersion();
 window.App = App;
-window.__dbg = { vProgress, lapFrac, viewT, qProgressCar, act, render, changed, drawCarShape, drsZones, inDrs, RP };
+const Dbg = { items: [] };
+window.__dbg = { mapItems: () => Dbg.items, vProgress, lapFrac, viewT, qProgressCar, act, render, changed, drawCarShape, drsZones, inDrs, RP };
 window.Cam = Cam;
 })();

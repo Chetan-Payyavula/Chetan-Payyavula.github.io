@@ -504,7 +504,7 @@ function qStartRun(G, c) {
   if (tow && tow.taker === c.id) {                                // follow the teammate out: ~2 s behind at the line
     const g = R.cars[tow.giver];
     if (g.qs.st === 'garage' && Q.active.includes(g.id) && Q.t < Q.flag) qStartRun(G, g);
-    if (g.qs.st === 'out') { q.e = g.qs.e + rnd(1.6, 2.4); q.towing = true; return true; }
+    if (g.qs.st === 'out') { q.e = g.qs.e + rnd(2.2, 2.7); q.towing = true; return true; }
   }
   // gap finding: back off on the out lap (up to ~15 s) so nobody is within 4.5 s at the start of the flying lap
   const starts = R.cars.filter((o) => o !== c && o.id !== partner && o.qs && (o.qs.st === 'out' || o.qs.st === 'fly')).map((o) => (o.qs.st === 'out' ? o.qs.e : o.qs.s));
@@ -519,7 +519,7 @@ function qStartRun(G, c) {
   if (tow && tow.giver === c.id) {                                // the tow car takes its teammate with it
     const tk = R.cars[tow.taker];
     if (tk.qs.st === 'garage' && Q.active.includes(tk.id) && Q.t < Q.flag) { tk.qs.runs++; tk.qs.st = 'out'; tk.qs.leg = 'out'; tk.qs.wear = 0.01; tk.qs.s = Q.t; }
-    if (tk.qs.st === 'out') { tk.qs.e = q.e + rnd(1.6, 2.4); tk.qs.towing = true; }
+    if (tk.qs.st === 'out' && (tk.qs.e == null || tk.qs.s === Q.t || tk.qs.e < q.e + 2.2)) { tk.qs.e = Math.max(q.e + rnd(2.2, 2.7), tk.qs.e || 0); tk.qs.towing = true; }
   }
   q.towing = false;
   return true;
@@ -531,9 +531,10 @@ function qTraffic(G, c, t0, lapT) {
   for (const o of R.cars) {
     if (o === c || !o.qs || !o.qs.leg || !Q.active.includes(o.id) && o.qs.leg !== 'in') continue;
     const L = o.qs.leg, os = o.qs.s, oe = o.qs.e, dur = Math.max(1, oe - os);
-    let g = Infinity, prev = null, caught = false;
-    for (let k = 0; k <= 20; k++) {                                // sample the lap: how far ahead is the other car, in seconds?
-      const t = t0 + (lapT * k) / 20;
+    let g = Infinity, prev = null, caught = false, nDirty = 0, nTow = 0, nNear = 0, sum = 0, n = 0;
+    const K = 20;
+    for (let k = 0; k <= K; k++) {                                 // sample the lap: how far ahead is the other car, in seconds?
+      const t = t0 + (lapT * k) / K;
       if (t < os || t > oe) continue;
       const po = (t - os) / dur, pc = (t - t0) / lapT;
       let d = (((po - pc) % 1) + 1) % 1;
@@ -541,13 +542,19 @@ function qTraffic(G, c, t0, lapT) {
       const gs = d * lapT;
       if (prev != null && gs > prev + 0.5 * lapT) caught = true;
       g = Math.min(g, gs); prev = gs;
+      if (gs < 1) nDirty++; else if (gs <= 3) nTow++; else if (gs <= 4.5) nNear++;
+      if (gs <= 4.5) { sum += gs; n++; }
     }
     if (!isFinite(g)) continue;
     const who = getDriver(G, o).code;
     if (L === 'fly') {
-      if (g < 1) { const x = rnd(0.08, 0.25) * (1 - w * 0.5); loss += x; notes.push(`dirty air behind ${who} (${g.toFixed(1)} s): +${x.toFixed(2)} s`); }
-      else if (g <= 3) { const x = towMax(R.track) * rnd(0.7, 1) * (1 - w); if (x > gain) gain = x; notes.push(`tow from ${who} (${g.toFixed(1)} s): −${x.toFixed(2)} s`); }
-      else if (g <= 4.5) { const x = towMax(R.track) * rnd(0.15, 0.35) * (1 - w); if (x > gain) gain = x; }
+      // what counts is how much of the lap is spent in each zone: right behind (under 1 s) the dirty air costs time in
+      // the corners, 1-3 s back the tow pays on the straights, 3-4.5 s back there's a little left, further back nothing
+      const fD = nDirty / (K + 1), fT = nTow / (K + 1), fN = nNear / (K + 1), avg = n ? sum / n : g;
+      const lossX = rnd(0.12, 0.3) * fD * (1 - w * 0.5), gainX = towMax(R.track) * (rnd(0.75, 1) * fT + 0.25 * fN) * (1 - w);
+      if (lossX >= 0.02) { loss += lossX; notes.push(`dirty air behind ${who} (${g.toFixed(1)} s at the closest): +${lossX.toFixed(2)} s`); }
+      if (gainX >= 0.02) { if (gainX > gain) gain = gainX; notes.push(`tow from ${who} (${avg.toFixed(1)} s back on average): −${gainX.toFixed(2)} s`); }
+      else if (gainX > gain) gain = gainX;
     } else if (g <= 3 || caught) {
       if (L === 'in') {                                              // a car on its cool-down lap: it has to get out of the way
         const p = g <= 1.5 || caught ? 0.008 : 0.003;                // almost always it moves off line in time
@@ -836,6 +843,7 @@ function freezeOrder(G, tI) {
 function deploySC(G, reason) {
   const R = G.race, lead = leaderLap(R), from = lead + 2;              // incident on lap N: the safety car picks up the leader on lap N+1
   R.sc = { from, until: from + (Math.random() < 0.5 ? 2 : 3), at: R.t };  // 3-4 laps behind it while the debris is cleared
+  R.neutral = (R.neutral || 0) + 1;
   freezeOrder(G, R.t);
   feed(G, `SAFETY CAR DEPLOYED${reason ? `: ${reason}` : ''}. No overtaking. The safety car will pick up the leader on lap ${from}.`, 'sc');
   R.events.push({ k: 'sc' });
@@ -843,11 +851,32 @@ function deploySC(G, reason) {
 function deployVSC(G, reason, laps = 2) {
   const R = G.race;
   R.vsc = { until: leaderLap(R) + laps };
+  R.neutral = (R.neutral || 0) + 1;
   freezeOrder(G, R.t);
   feed(G, `VIRTUAL SAFETY CAR${reason ? `: ${reason}` : ''}. Everyone slows to a set delta, no overtaking. Pit stops are cheaper.`, 'sc');
   R.events.push({ k: 'vsc' });
 }
 const vscActive = (R) => !!R.vsc;
+
+// where on the lap the corners are (from the track outline): crashes and contact happen in corners, not on straights
+const CORNERS = {};
+function cornerAt(track) {
+  if (!CORNERS[track.name]) {
+    const X = track.x || [], Y = track.y || [], n = X.length, list = [];
+    if (n > 10) {
+      const mx = Math.max(...X), my = Math.max(...Y), cum = [0];
+      for (let i = 1; i <= n; i++) cum.push(cum[i - 1] + Math.hypot((X[i % n] - X[i - 1]) / mx * mx, (Y[i % n] - Y[i - 1]) / my * my));
+      const head = X.map((x, i) => Math.atan2(Y[(i + 1) % n] - Y[i], X[(i + 1) % n] - x));
+      for (let i = 0; i < n; i++) {
+        let d = head[(i + 3) % n] - head[(i - 3 + n) % n]; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+        const f = cum[i] / cum[n];
+        if (Math.abs(d) > 0.32 && f > 0.04 && f < 0.97) list.push(f);
+      }
+    }
+    CORNERS[track.name] = list.length ? list : [0.25, 0.5, 0.75];
+  }
+  return pick(CORNERS[track.name]);
+}
 
 /* ---------------- lap model ---------------- */
 function lapTime(G, car, L, w) {
@@ -1058,9 +1087,9 @@ function computeLap(G, car, L) {
         const divebomb = gap0 > 0.6 && !car.drs;
         const pContact = 0.004 + (L === 1 ? 0.012 : 0) + (rivals ? 0.03 : 0) + (divebomb ? 0.01 : 0) + w * 0.01 + Math.max(0, 88 - d.craft) * 0.001 + (A.order === 'defend' ? 0.006 : 0);
         if (Math.random() < pContact) {                           // contact!
-          const at = start + raw * rnd(0.2, 0.85), sev = Math.random(), fA = clamp((at - A.cross[L - 1]) / Math.max(1, aEnd - A.cross[L - 1]), 0.05, 0.95);
+          const at = start + raw * clamp(cornerAt(R.track) + rnd(-0.01, 0.01), 0.05, 0.95), sev = Math.random(), fA = clamp((at - A.cross[L - 1]) / Math.max(1, aEnd - A.cross[L - 1]), 0.05, 0.95);
           let txt;
-          if (sev < (rivals ? 0.12 : 0.03)) {                  // both out
+          if (sev < (rivals ? 0.08 : 0.02)) {                  // both out
             car.dnf = { t: at, f: clamp((at - start) / raw, 0.05, 0.95), cause: `collision with ${dA.code}` };
             if (!A.dnf && A.status === 'run' && at < aEnd) A.dnf = { t: at + 0.2, f: fA, cause: `collision with ${d.code}` };
             txt = `HUGE CRASH! ${d.name} and ${dA.name} collide${rivals ? ' (the rivalry boils over)' : ''}: BOTH OUT!`;
@@ -1119,11 +1148,11 @@ function computeLap(G, car, L) {
     arr = Infinity;
   }
   const pFail = ((100 - team.rel) / 100) * 0.0045 * (car.mode === 'push' ? 1.3 : 1) * (1 - 0.12 * ((team.staff || {}).reliability || 0));
-  const pCrash = sc || vsc ? 0 : 0.0006 + Math.max(0, 90 - d.cons) * 0.00008 + w * 0.006 * (1.2 - d.wet / 100) + (car.mode === 'push' ? 0.0008 : 0) + (L === 1 ? 0.006 : 0)
+  const pCrash = sc || vsc ? 0 : 0.00025 + Math.max(0, 90 - d.cons) * 0.00003 + w * 0.005 * (1.2 - d.wet / 100) + (car.mode === 'push' ? 0.00015 : 0) + (L === 1 ? 0.004 : 0)
     + (TYRES[car.tyre].slick && w > 0.35 ? 0.02 : 0);
   const roll = Math.random();
   if (!car.dnf && isFinite(arr) && roll < pFail + pCrash) {
-    const f = rnd(0.1, 0.9);
+    const f = roll < pFail ? rnd(0.1, 0.9) : clamp(cornerAt(R.track) + rnd(-0.008, 0.008), 0.05, 0.95);   // a crash happens in a corner
     car.dnf = { t: start + raw * f, f, cause: roll < pFail ? pick(['hydraulics issue', 'brake failure', 'electrical problem', 'water leak', 'power loss']) : pick(['crash', 'spin into the wall', 'collision damage']) };
     (R.fx || (R.fx = [])).push({ k: roll < pFail ? 'fail' : 'crash', id: car.id, t: car.dnf.t });
     arr = Infinity;
@@ -1200,6 +1229,7 @@ function cancelBox(G, car, nowT) {
     car.pitArr[L] = false;
     car.pitAt = null;
     car.nextTyre = null;
+    if (G.race.sc || G.race.vsc) freezeOrder(G, nowT);              // the cars behind stay behind
     return true;
   }
   return false;
@@ -1218,7 +1248,14 @@ function carProg(R, c, t) {
   while (L > 0 && !(cr[L] <= t)) L--;
   const s0 = cr[L], e = cr[L + 1];
   if (c.dnf && t >= c.dnf.t - 1e-6 && (!isFinite(e) || e == null || e > t)) return L + Math.min(0.99, c.dnf.f ?? (t - s0) / R.track.base);
+  // the lap it goes out on: drive at a steady pace to exactly where it stops (no jump back down the track)
+  if (c.dnf && c.dnf.f != null && c.dnf.t > s0 && (e == null || !isFinite(e))) return L + Math.min(0.99, c.dnf.f) * clamp((t - s0) / (c.dnf.t - s0), 0, 1);
   if (e == null || !isFinite(e)) return L >= R.laps ? R.laps + Math.min(0.1, (t - s0) / R.track.base * 0.5) : L + Math.min(0.99, (t - s0) / R.track.base);
+  if (c.pitArr[L + 1] && c.pure[L + 1]) {                          // a stop this lap: race pace to the pit entry, then the slow pit lane
+    const tIn = s0 + c.pure[L + 1] * 0.94;
+    if (t < tIn) return L + (t - s0) / c.pure[L + 1];
+    return L + 0.94 + 0.06 * clamp((t - tIn) / Math.max(1, e - tIn), 0, 1);
+  }
   return L + (t - s0) / Math.max(1, e - s0);
 }
 function recordReplay(G) {
@@ -1286,10 +1323,18 @@ function cutClip(G, h) {
     // pass or contact. Steer the attacker onto the other car: alongside then ahead for a pass, onto its gearbox for contact.
     const carLen = 5.6 / ((R.track.km || 5) * 1000), pa = frames.p[focus[0]], pv = frames.p[focus[1]], ft = frames.t, n2 = ft.length;
     const ease = (x) => { const u = clamp(x, 0, 1); return u * u * (3 - 2 * u); };
-    const r0 = clamp(pa[0] - pv[0], -carLen * 22, -carLen * 3), contact = k === 'contact';
+    const r0 = clamp(pa[0] - pv[0], -carLen * 22, -carLen * 3), contact = k === 'contact', orig = pa.slice();
+    const atI = Math.max(0, ft.findIndex((x) => x >= h.t));
     for (let i = 0; i < n2; i++) {
       const before = ft[i] <= h.t, u = (ft[i] - ft[0]) / Math.max(0.5, h.t - ft[0]), w = (ft[i] - h.t) / Math.max(0.5, ft[n2 - 1] - h.t);
-      const r = before ? r0 + ((contact ? -carLen * 1.05 : 0) - r0) * ease(u) : contact ? -carLen * 1.05 - carLen * 6 * ease(w) : carLen * 5 * ease(w);
+      if (contact && !before) {
+        // after the hit the attacker carries on at its own pace from where the contact happened (or stays put if it's
+        // out), and the other car does the same, so nobody is dragged backwards or teleported down the road
+        pa[i] = +(pv[atI] - carLen * 1.05 + (orig[i] - orig[atI])).toFixed(5);
+        if (pa[i] > pv[i] - carLen * 1.05 && !(R.cars[focus[1]].dnf && R.cars[focus[1]].dnf.t <= ft[i] + 0.5)) pa[i] = +(pv[i] - carLen * 1.05).toFixed(5);
+        continue;
+      }
+      const r = before ? r0 + ((contact ? -carLen * 1.05 : 0) - r0) * ease(u) : carLen * 5 * ease(w);
       pa[i] = +(pv[i] + r).toFixed(5);
     }
     // nobody else sits between them at the moment it happens
@@ -1299,9 +1344,17 @@ function cutClip(G, h) {
       if (q[at2] > lo && q[at2] < hi) { const d = q[at2] < (lo + hi) / 2 ? lo - carLen * 2 - q[at2] : hi + carLen * 2 - q[at2]; for (let i = 0; i < n2; i++) q[i] = +(q[i] + d * ease(1 - Math.abs(ft[i] - h.t) / 6)).toFixed(5); }
     }
   }
+  // cars only ever drive forwards, and a car that's out stays exactly where it stopped
+  for (const id of ids) {
+    const q = frames.p[id], c = R.cars[id];
+    for (let i = 1; i < q.length; i++) {
+      if (c.dnf && frames.t[i] >= c.dnf.t) { q[i] = q[i - 1]; continue; }
+      if (q[i] < q[i - 1] && q[i - 1] - q[i] < 0.05) q[i] = q[i - 1];
+    }
+  }
   R.highlights.push({
     id: `${R.ti}-${R.kind}-${Math.round(h.t * 10)}-${k}`, k, pri, t0: +h.t.toFixed(2), lap, title, focus,
-    cars: ids.map((id) => { const c = R.cars[id]; return { id, ti: c.ti, di: c.di, code: code(id), tyre: c.tyre }; }),
+    cars: ids.map((id) => { const c = R.cars[id]; return { id, ti: c.ti, di: c.di, code: code(id), tyre: c.tyre, out: c.dnf && c.dnf.t <= h.t + h.post ? +c.dnf.t.toFixed(2) : null }; }),
     frames,
     fx: (R.fx || []).filter((f) => ids.includes(f.id) && f.t >= h.t - h.pre && f.t <= h.t + h.post).map((f) => ({ ...f, t: +f.t.toFixed(2) })),
   });
@@ -1357,10 +1410,13 @@ function retire(G, car) {
   const crash = /crash|spin|collision/.test(car.dnf.cause);
   feed(G, `${d.name} (${t.short}) is OUT: ${car.dnf.cause} on lap ${car.lap + 1}.`, 'dnf');
   R.events.push({ k: 'dnf', who: d.name, team: t.name, cause: car.dnf.cause, lap: car.lap + 1 });
-  if (!R.sc && !R.vsc && leaderLap(R) < R.laps - 2) {
-    const r = Math.random(), base = 0.5 + R.track.sc * 0.6;
-    if (r < (crash ? 0.38 : 0.08) * base) deploySC(G, `${d.name}'s car needs recovering`);
-    else if (r < (crash ? 0.7 : 0.4) * base) deployVSC(G, `${d.name}'s car is being recovered`);
+  // Real F1: a car parked in the wall usually brings out the safety car (more often on street tracks), a car that
+  // stops with a failure is usually a VSC or nothing at all, and a car retired by the team just drives into the pits.
+  // Every neutralisation already this race makes another one less likely.
+  if (!R.sc && !R.vsc && leaderLap(R) < R.laps - 2 && !/retired/.test(car.dnf.cause)) {
+    const r = Math.random() / Math.pow(0.6, R.neutral || 0), sc = R.track.sc;
+    if (r < (crash ? 0.22 + 0.3 * sc : 0.03 + 0.05 * sc)) deploySC(G, `${d.name}'s car needs recovering`);
+    else if (r < (crash ? 0.46 + 0.3 * sc : 0.22 + 0.08 * sc)) deployVSC(G, `${d.name}'s car is being recovered`);
   }
 }
 
@@ -1407,7 +1463,7 @@ function completeLap(G, car) {
   if (lead > R.leaderLap) {
     R.leaderLap = lead;
     if (car.lap === lead) car.led = (car.led || 0) + 1;              // first across the line: led this lap
-    if (!R.sc && !R.vsc && lead >= 2 && lead < R.laps - 3 && Math.random() < 0.002 + R.track.sc * 0.004) {
+    if (!R.sc && !R.vsc && lead >= 2 && lead < R.laps - 3 && Math.random() < (0.0004 + R.track.sc * 0.001) * Math.pow(0.6, R.neutral || 0)) {
       if (Math.random() < 0.5) deployVSC(G, pick(['debris on the racing line', 'a marshal recovering a bollard', 'a loose piece of bodywork']));
       else deploySC(G, pick(['debris on the track', 'a stranded car in a dangerous spot', 'barrier repairs needed']));
     }
