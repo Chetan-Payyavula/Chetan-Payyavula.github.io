@@ -94,7 +94,7 @@ const RULE_CHANGES = [
   { k: 'nofl', title: 'Fastest lap point scrapped', body: 'No bonus point for the fastest lap any more.', set: { noFL: true } },
   { k: 'comps', title: 'One engine fewer', body: 'Every car gets one engine and one gearbox fewer this season. Look after them.', set: { compDelta: -1 } },
   { k: 'drs', title: 'Bigger DRS', body: 'A bigger DRS opening: worth 0.45 s a lap instead of 0.3 s.', set: { drs: 0.45 } },
-  { k: 'drvcap', title: 'Driver development cap raised', body: 'Teams can now spend $52M on driver training.', set: { capDrv: 52 } },
+  { k: 'drvcap', title: 'Driver development cap raised', body: 'Teams can now spend $70M on driver training.', set: { capDrv: 70 } },
 ];
 function applyRuleChanges(G) {
   G.rules = {}; G.ruleChanges = [];
@@ -1883,7 +1883,7 @@ function nextRound(G) {
 }
 
 // driver training between races: +1 to one skill, a little more expensive each time
-const CAP_CAR = 80, CAP_DRV = 42;   // budget cap per season: car upgrades, driver training
+const CAP_CAR = 80, CAP_DRV = 60;   // budget cap per season: car upgrades, driver training
 const TRAIN = { pace: 'Race pace', quali: 'One-lap pace', craft: 'Racecraft', brake: 'Braking', tyre: 'Tyre management', cons: 'Consistency', wet: 'Wet weather', starts: 'Starts', fit: 'Fitness' };
 const TRAIN_DESC = { pace: 'Lap time in the race', quali: 'Lap time in qualifying', craft: 'Overtaking and defending', brake: 'Time on stop-start tracks',
   tyre: 'Slower tyre wear', cons: 'Fewer mistakes, steadier laps', wet: 'Speed in the rain', starts: 'Places gained off the line', fit: 'Less fade late in races' };
