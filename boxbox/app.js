@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261214081635';
+const BUILD = '20261214082934';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -42,6 +42,14 @@ const ICE = [
   { urls: 'turns:global.relay.metered.ca:443?transport=tcp', ...RELAY },
 ];
 let iceReady = Promise.resolve();
+// Cloudflare relay (1,000 GB free a month): our Cloudflare Worker hands out short-lived relay logins. Tried first;
+// Metered stays as the backup.
+const CF_RELAY = 'https://boxbox-relay.chetanpayyavula65.workers.dev';
+if (CF_RELAY) {
+  const ctl = new AbortController(); setTimeout(() => ctl.abort(), 4000);
+  iceReady = fetch(CF_RELAY, { signal: ctl.signal }).then((r) => r.json())
+    .then((j) => { const l = [].concat(j.iceServers || []).filter((x) => x && x.urls); if (l.length) ICE.splice(1, 0, ...l); }).catch(() => {});
+}
 if (TURN_KEY) {
   iceReady = fetch(`https://openrelayproject.metered.live/api/v1/turn/credentials?apiKey=${TURN_KEY}`).then((r) => r.json())
     .then((list) => { if (Array.isArray(list) && list.length) ICE.push(...list); }).catch(() => {});
