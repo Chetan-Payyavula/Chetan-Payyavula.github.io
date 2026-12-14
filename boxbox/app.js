@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261214000059';
+const BUILD = '20261214001546';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -235,10 +235,20 @@ function readSlot(n) { try { const j = store.get(slotKey(n)); return j ? JSON.pa
   if (old && !store.get(slotKey(1))) store.set(slotKey(1), old);
   if (old) { try { localStorage.removeItem('boxbox.save3'); } catch (e) { /* ignore */ } }
 }());
+// Saves happen between sessions only: team HQ, after qualifying (the grid is kept), after a race. Leaving in the middle of a
+// session leaves the last save in place, so only that session is run again.
 function save() {
   const G = App.G;
-  if (!G || !['results', 'hq', 'final'].includes(G.phase) || G.phase === 'hq' && G.round === 0 && !G.history.length) return;
-  store.set(slotKey(App.slot || 1), JSON.stringify({ ...G, race: null, savedAt: Date.now() }));
+  if (!G || App.role !== 'host' || !['results', 'hq', 'final', 'prerace'].includes(G.phase) || G.phase === 'hq' && G.round === 0 && !G.history.length) return;
+  const race = G.phase === 'prerace' && G.race ? { ...G.race, trail: null, hlq: null, highlights: null } : null;
+  store.set(slotKey(App.slot || 1), JSON.stringify({ ...G, race, savedAt: Date.now() }));
+}
+// a save picked back up: carry on from the last finished session
+function resumeState(g) {
+  if (g.phase === 'quali' || g.phase === 'race' || (g.phase === 'prerace' && !g.race)) { g.phase = 'hq'; g.race = null; }   // older saves
+  if (g.phase === 'prerace' && g.race) { g.race.paused = false; g.race.countdown = null; }
+  g.ready = {};
+  return g;
 }
 
 /* ---------- team seats: up to 2 players per team, one driver each ---------- */
@@ -1050,7 +1060,7 @@ const lvl3 = (v) => (v < 0.34 ? 0 : v < 0.67 ? 1 : 2);
 function topbar(center, right = '') {
   const s = S(), t = myTeams().find((x) => x.seat === App.seat) || myTeams()[0];
   return `<header class="tb">
-    <div class="tb-l"><button class="ib" data-act="menu" title="Main menu">⌂</button>${s.phase !== 'lobby' ? '<button class="ib" data-act="standings" title="Standings">🏆</button>' : ''}${s.code ? `<span class="room">ROOM <b>${esc(s.code)}</b></span>` : ''}</div>
+    <div class="tb-l">${quitBtn()}${s.phase !== 'lobby' ? '<button class="ib" data-act="standings" title="Standings">🏆</button>' : ''}${s.code ? `<span class="room">ROOM <b>${esc(s.code)}</b></span>` : ''}</div>
     <div class="tb-c">${center ?? (t ? `<b class="tname">${esc(t.name).toUpperCase()}</b>` : '<b class="tname">BOX BOX</b>')}</div>
     <div class="tb-r">${right}${t ? `<div class="bal"><small>TEAM BALANCE</small><b>${money(t.money)}</b></div>` : ''}<div class="season"><b>Season</b><small>${s.phase === 'lobby' ? 'Setup' : `Round ${Math.min(s.round + 1, s.calendar.length)} / ${s.calendar.length}`}</small></div></div>
   </header>`;
@@ -1102,11 +1112,15 @@ function renderHome() {
   if ($('#bJoinLink')) $('#bJoinLink').onclick = () => { const n = name(); if (n) joinGame(code, n); };
   $('#bHost').onclick = () => { const n = name(); if (n) { App.slot = App.newSlot; hostOnline(n); } };
   $('#bLocal').onclick = () => { const n = name(); if (n) { App.slot = App.newSlot; hostOffline(n); } };
-  document.querySelectorAll('[data-resume]').forEach((b) => { b.onclick = () => { const n = name(); if (!n) return; const k = +b.dataset.resume, g = readSlot(k); if (!g) return; App.slot = k; if (g.phase === 'results') Sim.nextRound(g); hostOnline(n, g); }; });
+  document.querySelectorAll('[data-resume]').forEach((b) => { b.onclick = () => { const n = name(); if (!n) return; const k = +b.dataset.resume, g = readSlot(k); if (!g) return; App.slot = k; hostOnline(n, resumeState(g)); }; });
   document.querySelectorAll('[data-newslot]').forEach((b) => { b.onclick = () => { App.newSlot = +b.dataset.newslot; renderHome(); }; });
   document.querySelectorAll('[data-delslot]').forEach((b) => { b.onclick = () => { const k = +b.dataset.delslot; if (App.confirmDel === k) { try { localStorage.removeItem(slotKey(k)); } catch (e) { /* ignore */ } App.confirmDel = null; App.newSlot = k; } else App.confirmDel = k; renderHome(); }; });
 }
 
+function quitBtn() {
+  if (App.role === 'host' && S() && S().phase !== 'lobby') return '<button class="ib wide" data-act="menu" title="Save and go back to the main menu">💾 SAVE &amp; QUIT</button>';
+  return `<button class="ib" data-act="menu" title="${App.role === 'host' ? 'Main menu' : 'Leave the game'}">⌂</button>`;
+}
 function seatTabs(label = 'Acting as') {
   const mine = seatsHere();
   if (mine.length < 2) return '';
@@ -1716,7 +1730,7 @@ function renderLive() {
     camMode(myCars().length ? 'me' : 'tv');
     root.innerHTML = `
     <div class="live">
-      <aside class="tower"><div class="twh"><button class="ib" data-act="menu" title="Main menu">⌂</button><button class="ib" data-act="standings" title="Standings">🏆</button>${s.code ? `<span class="room">ROOM <b>${esc(s.code)}</b></span>` : ''}</div>
+      <aside class="tower"><div class="twh">${quitBtn()}<button class="ib" data-act="standings" title="Standings">🏆</button>${s.code ? `<span class="room">ROOM <b>${esc(s.code)}</b></span>` : ''}</div>
         ${quali ? '' : '<div class="gapsel"><span>GAP</span>' + [['leader', 'LEADER'], ['ahead', 'AHEAD'], ['behind', 'BEHIND']].map(([k, l]) => `<button data-gapmode="${k}">${l}</button>`).join('') + '</div>'}
         <div id="tower"></div></aside>
       <main class="stage">
@@ -2199,9 +2213,16 @@ function handlePress(b, e) {
     case 'addlocal': { const n = $('#lname').value.trim(); act({ t: 'addlocal', name: n || undefined }); return; }
     case 'standings': App.modal = App.modal ? null : 'standings'; renderModal(); return;
     case 'closemodal': App.modal = null; renderModal(); return;
-    case 'menu':
-      if (App.role === 'host' && App.online && S().phase !== 'lobby' && !confirm('Leave the game? Everyone in your room will be disconnected.')) return;
+    case 'menu': {
+      const ph = S() && S().phase, mid = ph === 'quali' || ph === 'race';
+      if (App.role === 'host' && ph && ph !== 'lobby') {
+        const msg = (mid ? `Save & quit? This ${ph === 'quali' ? 'qualifying session' : 'race'} isn't finished, so you'll run it again when you resume. Everything finished before it is saved.` : 'Save & quit? You can resume from the main menu.')
+          + (App.online ? ' Everyone in your room will be disconnected.' : '');
+        if (!confirm(msg)) return;
+        save();
+      }
       location.href = location.pathname; return;
+    }
     default:
   }
 }
