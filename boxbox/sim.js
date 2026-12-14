@@ -1703,6 +1703,7 @@ function deliverUpgrades(G) {
     const arrived = [];
     t.pending.forEach((p) => { p.left--; if (p.left <= 0) { applyUpgrade(t, p.k); arrived.push(UPGRADES[p.k].name); } });
     t.pending = t.pending.filter((p) => p.left > 0);
+    if (arrived.length) t.lastArrived = { r: G.round, names: arrived };
     if (arrived.length && t.owner) feed(G, `${t.name}: new ${arrived.join(', ')} fitted to the car.`, 'chat');
   }
 }
@@ -1961,46 +1962,207 @@ function rateDrivers(G, rows) {
 /* ---------------- press conferences ---------------- */
 // after every grand prix each team faces one question; the answer moves morale and the sponsors
 function setMorale(d, m, races = 2) { if (!d) return; d.morale = m; d.moraleRaces = m === 'med' ? 0 : races; }
+// Questions come from what actually happened to the team in the race, worded differently each time, from different
+// reporters. A team doesn't get the same kind of question again for a few races.
+const REPORTERS = ['British press', 'Italian press', 'Dutch TV', 'Spanish radio', 'German press', 'French TV', 'Brazilian TV', 'Japanese press', 'an American podcaster', 'a veteran journalist', 'the TV pen', 'the local press', 'a fan reporter', 'a sponsor\'s magazine'];
+const P_ = (...xs) => pick(xs);
+function pressCtx(G, R, rows, t) {
+  const mine = rows.filter((r) => r.ti === t.i).sort((x, y) => x.pos - y.pos), [a, b] = mine;
+  if (!a) return null;
+  const drv = (r) => (r ? t.drivers[r.di] : null), d1 = drv(a), d2 = drv(b), ev = R.events;
+  const ours = (name) => t.drivers.some((d) => d.name === name);
+  const tStand = G.teams.slice().sort((x, y) => y.points - x.points), tPos = tStand.indexOf(t) + 1;
+  const gapN = (r) => { const x = parseFloat(String(r && r.gap || '').replace('+', '')); return isFinite(x) ? x : null; };
+  return {
+    t, mine, a, b, d1, d2, ev, ours, tPos, tStand, gp: R.track.gp, laps: R.laps,
+    winGap: a.pos === 1 && rows[1] ? gapN(rows[1]) : null,
+    contact: ev.filter((e) => (e.k === 'contact' || e.k === 'doublednf') && (ours(e.who) || ours(e.vs))),
+    pen: ev.find((e) => e.k === 'contact' && ours(e.who) && e.pen),
+    mate: ev.find((e) => (e.k === 'contact' || e.k === 'doublednf') && ours(e.who) && ours(e.vs)),
+    clash: ev.find((e) => (e.k === 'forced' || e.k === 'refuse') && e.team === t.name),
+    rival: ev.find((e) => (e.k === 'contact' || e.k === 'doublednf') && ours(e.who) && G.teams.some((o) => o !== t && o.owner && o.drivers.some((x) => x.name === e.vs))),
+    crash: mine.find((r) => r.dnf && /crash|spin|collision/.test(r.cause || '')),
+    fail: mine.find((r) => r.comp || (r.dnf && /failure|issue|problem|leak|loss/.test(r.cause || ''))),
+    punct: ev.find((e) => e.k === 'puncture' && ours(e.who)),
+    pitErr: ev.find((e) => e.k === 'piterr' && e.team === t.name),
+    gridPen: ev.find((e) => e.k === 'gridpen' && e.team === t.name),
+    impede: ev.find((e) => e.k === 'impede' && e.team === t.name),
+    sc: ev.some((e) => e.k === 'sc'), wet: R.cars.some((c) => c.wetUsed),
+    gain: mine.filter((r) => !r.dnf).sort((x, y) => (y.grid - y.pos) - (x.grid - x.pos))[0],
+    home: mine.find((r) => isHome(t, t.drivers[r.di], R.track.gp)),
+    rookie: mine.find((r) => !r.dnf && r.pos <= 10 && (t.drivers[r.di].age || 30) <= 21),
+    expiring: t.drivers.find((d) => d.contract && d.contract.years <= 1),
+    upgrade: t.lastArrived && t.lastArrived.r === G.round ? t.lastArrived.names : null,
+    ratedUp: t.drivers.find((d) => (d.rateLog || []).some((x) => x.r === G.round + 1 && x.v > 0)),
+    pts: mine.reduce((s2, r) => s2 + (r.pts || 0), 0),
+  };
+}
+const PRESS_Q = [
+  { k: 'win-pole', w: (c) => (c.a.pos === 1 && !c.a.dnf && c.a.grid === 1 ? 5 : 0), q: (c) => ({
+    q: P_(`Pole, the win, barely a wheel out of place. Was this the perfect weekend for ${c.d1.name}?`, `Lights to flag from pole. Did anyone ever really threaten ${c.d1.name} today?`, `${c.d1.name} controlled it from pole. Is this the dominant ${c.t.name} we'll see for the rest of the year?`),
+    o: [{ txt: P_('It was perfect. The car was on rails all weekend.', 'Honestly? Nobody could touch us today.'), fx: { money: 0.6 }, eff: 'Sponsors love the swagger: +$0.6M' },
+      c.d2 ? { txt: P_(`${c.d2.name} pushed him all weekend. That's what made the difference.`, `Credit to ${c.d2.name} too: his data helped us find the last tenth.`), fx: { mor: [[c.b.di, 'high']] }, eff: `${c.d2.code} feels part of it: morale HIGH` } : { txt: 'Team effort.', fx: {}, eff: 'Nothing changes' },
+      { txt: P_('Perfect? No. We left time on the table in qualifying.', 'There is always more. We will find it.'), fx: { rel: 1 }, eff: 'The factory digs into the data: +1 reliability' }] }) },
+  { k: 'win-charge', w: (c) => (c.a.pos === 1 && !c.a.dnf && c.a.grid >= 4 ? 6 : 0), q: (c) => ({
+    q: P_(`From P${c.a.grid} on the grid to the win. When did ${c.d1.name} start believing?`, `Nobody had ${c.d1.name} down as a winner from P${c.a.grid}. What happened out there?`, `P${c.a.grid} to P1. Was that strategy or pure driving?`),
+    o: [{ txt: P_('The start. He made up places on lap one and never looked back.', 'Pure driving. He was on another planet.'), fx: { mor: [[c.a.di, 'high']] }, eff: `${c.d1.code} morale HIGH` },
+      { txt: P_('The strategy team nailed it. They deserve the trophy.', 'We called the stop perfectly. The pit wall won this one.'), fx: { money: 0.5 }, eff: 'Strategy department in the spotlight: +$0.5M' },
+      { txt: P_('Honestly? The others hit trouble and we were there to pick it up.', 'A bit of luck. We will take it.'), fx: {}, eff: 'Nothing changes' }] }) },
+  { k: 'win-close', w: (c) => (c.a.pos === 1 && c.winGap != null && c.winGap < 1.5 ? 6 : 0), q: (c) => ({
+    q: P_(`Only ${c.winGap.toFixed(3)} seconds in it at the flag. How close did ${c.d1.name} come to losing that?`, `${c.winGap.toFixed(3)} seconds. Were you watching through your fingers on the pit wall?`),
+    o: [{ txt: 'Too close. My heart rate is still at 180.', fx: { money: 0.3 }, eff: 'Great TV: +$0.3M' },
+      { txt: P_('He had it under control. He was managing the gap.', 'Never in doubt. He was saving tyres.'), fx: { mor: [[c.a.di, 'high']] }, eff: `${c.d1.code} morale HIGH` },
+      { txt: 'We need more pace. A win like that can easily be a second place.', fx: { rel: 1 }, eff: '+1 reliability: the engineers get to work' }] }) },
+  { k: 'win', w: (c) => (c.a.pos === 1 && !c.a.dnf ? 3 : 0), q: (c) => ({
+    q: P_(`A brilliant win for ${c.d1.name}. What made the difference today?`, `Champagne for ${c.t.name}. Where was this race won?`, `${c.d1.name} wins the ${c.gp}. How does it feel?`),
+    o: [{ txt: P_('The car was a rocket. Credit to everyone back at the factory.', 'This one is for the people back at the factory.'), fx: { money: 0.8 }, eff: 'Sponsors love it: +$0.8M' },
+      { txt: `${c.d1.name} drove like a champion. Nobody else wins that race.`, fx: { mor: [[c.a.di, 'high']], ...(c.d2 ? { mor2: [[c.b.di, 'med']] } : {}) }, eff: `${c.d1.code} morale HIGH${c.d2 ? `, ${c.d2.code} feels a bit ignored` : ''}` },
+      { txt: P_('We were lucky. There is still a lot of work to do.', 'One win means nothing. We keep our heads down.'), fx: { rel: 1 }, eff: 'The factory gets the message: +1 reliability' }] }) },
+  { k: 'one-two', w: (c) => (c.b && c.a.pos === 1 && c.b.pos === 2 ? 8 : c.b && c.a.pos <= 3 && c.b.pos <= 3 ? 5 : 0), q: (c) => ({
+    q: c.b.pos === 2 ? P_(`A one-two! Did you let them race for the win?`, `${c.d1.name} and ${c.d2.name}, one and two. Who's your number one now?`) : `Both cars on the podium. Is ${c.t.name} the team to beat now?`,
+    o: [{ txt: 'They were free to race. That is how we do it.', fx: { mor: [[c.a.di, 'high'], [c.b.di, 'high']] }, eff: 'Both drivers morale HIGH' },
+      { txt: `We managed it. The points matter more than who wins.`, fx: { money: 0.5, mor2: [[c.b.di, 'med']] }, eff: `+$0.5M, ${c.d2.code} a little frustrated` },
+      { txt: P_('Best day of my career. I am going to enjoy tonight.', 'Ask me tomorrow. Tonight we celebrate.'), fx: { money: 0.3 }, eff: 'The party photos go viral: +$0.3M' }] }) },
+  { k: 'podium', w: (c) => (c.a.pos >= 2 && c.a.pos <= 3 && !c.a.dnf ? 3 : 0), q: (c) => ({
+    q: P_(`P${c.a.pos} for ${c.d1.name}. Was that the maximum, or was there a win in it?`, `A podium today. Happy, or is P${c.a.pos} a disappointment for ${c.t.name} now?`, `${c.d1.name} on the podium. What was missing to beat the winner?`),
+    o: [{ txt: 'That was the maximum. The winner was just quicker today.', fx: {}, eff: 'Nothing changes' },
+      { txt: P_('There was a win in it. We got the strategy wrong.', 'We should have pitted a lap earlier. That cost us the win.'), fx: { money: -0.3, rel: 1 }, eff: 'Strategy review: -$0.3M, +1 reliability' },
+      { txt: `Next time it's the top step. ${c.d1.name} is ready.`, fx: { mor: [[c.a.di, 'high']] }, eff: `${c.d1.code} morale HIGH` }] }) },
+  { k: 'teamorder', w: (c) => (c.clash && c.d2 ? 7 : 0), q: (c) => ({
+    q: c.clash.k === 'forced' ? P_(`You made ${c.clash.who} move over for ${c.clash.mate}. Was that fair?`, `${c.clash.who} sounded furious on the radio when you forced the swap. Is there a problem in the team?`) : P_(`${c.clash.who} ignored a team order today. Who runs this team?`, `${c.clash.who} refused to let his teammate through. Will there be consequences?`),
+    o: [{ txt: P_('The team comes first. Always.', 'The rules are clear and everyone signed up to them.'), fx: { mor: [[c.a.di, 'high'], [c.b.di, 'low']] }, eff: `${c.d1.code} morale HIGH, ${c.d2.code} LOW` },
+      { txt: P_('We will sort it out behind closed doors.', 'That stays in the team.'), fx: {}, eff: 'Nothing changes' },
+      { txt: P_('He had every right to be angry. We made the wrong call.', 'My mistake. I should have let them race.'), fx: { mor: [[c.a.di, 'med'], [c.b.di, 'med']], money: -0.2 }, eff: 'Calm restored, the sponsors are not thrilled: -$0.2M' }] }) },
+  { k: 'mate-crash', w: (c) => (c.mate ? 9 : 0), q: (c) => ({
+    q: P_(`Your two drivers collided. Who's to blame?`, `${c.mate.who} and ${c.mate.vs}, team-mates, into each other. How angry are you?`),
+    o: [{ txt: `${c.mate.who}. He went for a gap that was never there.`, fx: { mor: [[c.t.drivers.findIndex((d) => d.name === c.mate.who), 'low']] }, eff: `${c.mate.who.split(' ').pop()} morale LOW` },
+      { txt: 'Both of them. There will be a very long meeting tonight.', fx: { mor: [[0, 'low'], [1, 'low']], rel: 1 }, eff: 'Both drivers morale LOW, focus +1 reliability' },
+      { txt: 'Racing incident. I would rather they race than drive around.', fx: {}, eff: 'Nothing changes' }] }) },
+  { k: 'penalty', w: (c) => (c.pen ? 6 : 0), q: (c) => ({
+    q: P_(`${c.pen.who} got ${c.pen.pen} seconds for the clash with ${c.pen.vs}. Fair call?`, `Do you agree with the ${c.pen.pen}-second penalty for ${c.pen.who}?`, `The stewards hit ${c.pen.who} with a ${c.pen.pen}-second penalty. Will you appeal?`),
+    o: [{ txt: P_('Fair. He went for a gap that was not there.', 'The stewards got it right. He knows it.'), fx: { mor: [[c.t.drivers.findIndex((d) => d.name === c.pen.who), 'low']], money: 0.2 }, eff: 'Sportsmanship points: +$0.2M, driver morale LOW' },
+      { txt: P_('No. It was a racing incident and the stewards got it wrong.', 'Ridiculous. You cannot race any more in this sport.'), fx: { mor: [[c.t.drivers.findIndex((d) => d.name === c.pen.who), 'high']], money: -0.4 }, eff: 'Driver feels backed (morale HIGH), the FIA fines you: -$0.4M' },
+      { txt: 'We will look at the footage with the stewards.', fx: {}, eff: 'Nothing changes' }] }) },
+  { k: 'rival', w: (c) => (c.rival && !c.pen ? 6 : 0), q: (c) => ({
+    q: P_(`${c.rival.who} and ${c.rival.vs} came together today. Whose fault was it?`, `Another clash with ${c.rival.vs}. Is this rivalry getting out of hand?`),
+    o: [{ txt: P_('Clearly theirs. That was shocking driving.', 'Ask them. We were on the racing line.'), fx: { mor: [[c.t.drivers.findIndex((d) => d.name === c.rival.who), 'high']], drama: c.rival.vs }, eff: 'Your driver feels backed (morale HIGH). The other team will read this.' },
+      { txt: 'A racing incident. These things happen.', fx: {}, eff: 'Nothing changes' },
+      { txt: 'Ours. We will apologise to them.', fx: { money: 0.6 }, eff: 'Fair play: +$0.6M from the sponsors' }] }) },
+  { k: 'crash', w: (c) => (c.crash ? 6 : 0), q: (c) => ({
+    q: P_(`${c.t.drivers[c.crash.di].name} threw it away. What happened?`, `${c.t.drivers[c.crash.di].name} is out after a ${c.crash.cause}. Driver error?`, `That's an expensive one for ${c.t.name}. Is ${c.t.drivers[c.crash.di].name} pushing too hard?`),
+    o: [{ txt: 'He pushed too hard. He knows it.', fx: { mor: [[c.crash.di, 'low']] }, eff: `${c.t.drivers[c.crash.di].code} morale LOW` },
+      { txt: 'These things happen when you race at the limit. He has my full support.', fx: { mor: [[c.crash.di, 'med']] }, eff: 'Driver feels backed' },
+      { txt: 'The car snapped on him. That is on us, not him.', fx: { rel: 1, money: -0.3 }, eff: 'Engineers investigate: +1 reliability, -$0.3M' }] }) },
+  { k: 'fail', w: (c) => (c.fail && !c.crash ? 6 : 0), q: (c) => ({
+    q: P_(`Another ${c.fail.cause || 'failure'}. Are you worried about reliability?`, `${c.t.drivers[c.fail.di].name} parked it with a ${c.fail.cause || 'failure'}. What went wrong?`, `Is ${c.t.name}'s reliability costing you the championship?`),
+    o: [{ txt: 'Yes. We are pushing our engine people very hard.', fx: { rel: 1 }, eff: '+1 reliability' },
+      { txt: 'No. Bad luck, that is racing.', fx: {}, eff: 'Nothing changes' },
+      { txt: 'Our supplier has some explaining to do.', fx: { rel: 2, money: -0.6 }, eff: '+2 reliability, but it costs $0.6M to sort out' }] }) },
+  { k: 'puncture', w: (c) => (c.punct ? 5 : 0), q: (c) => ({
+    q: P_(`${c.punct.who}'s tyre gave up. Did you run that stint too long?`, `A puncture for ${c.punct.who}. Was that debris, or were the tyres finished?`),
+    o: [{ txt: 'Yes, we got greedy with the stint. Lesson learned.', fx: { money: 0.2 }, eff: 'Honesty goes down well: +$0.2M' },
+      { txt: 'Debris. Nothing we could do.', fx: {}, eff: 'Nothing changes' },
+      { txt: 'The tyre supplier will need to answer that.', fx: { money: -0.2, drama: 'the tyre supplier' }, eff: 'Awkward call from the supplier: -$0.2M' }] }) },
+  { k: 'pit', w: (c) => (c.pitErr ? 5 : 0), q: (c) => ({
+    q: c.pitErr.kind === 'release' ? P_(`An unsafe release cost ${c.pitErr.who} five seconds. What happened in the pit lane?`, 'The stewards punished an unsafe release. Was it a mistake from the crew?') : P_(`That pit stop cost ${c.pitErr.who} ${(c.pitErr.lost || 0).toFixed(1)} seconds. What went wrong?`, 'Your pit crew had a rough day. Do you still trust them?'),
+    o: [{ txt: 'Human error. We win and lose as a team.', fx: { mor: [[c.a.di, 'med']] }, eff: 'The crew appreciates it' },
+      { txt: 'Unacceptable. Heads will roll.', fx: { money: -0.3 }, eff: '-$0.3M in extra pit stop practice' },
+      { txt: 'Honestly? The wheel gun has a mind of its own.', fx: { money: 0.3 }, eff: 'The internet loves it: +$0.3M' }] }) },
+  { k: 'gridpen', w: (c) => (c.gridPen ? 5 : 0), q: (c) => ({
+    q: P_(`${c.gridPen.who} started ${c.gridPen.pen === 'pit lane' ? 'from the pit lane' : `${c.gridPen.pen} places back`} after the engine change. Worth it?`, `Taking an engine penalty here: was that the plan all along?`),
+    o: [{ txt: 'Yes. Fresh parts for the rest of the year.', fx: { rel: 1 }, eff: '+1 reliability' },
+      { txt: `Ask me after the next race.`, fx: {}, eff: 'Nothing changes' },
+      { txt: 'No. We lost too many points today.', fx: { mor: [[c.a.di, 'med']], money: -0.2 }, eff: '-$0.2M' }] }) },
+  { k: 'impede', w: (c) => (c.impede ? 5 : 0), q: (c) => ({
+    q: P_(`${c.impede.who} got a grid penalty for impeding ${c.impede.vs}. How did that happen?`, `Impeding in qualifying. Was ${c.impede.who} told the car was coming?`),
+    o: [{ txt: 'We did not warn him in time. That is on us.', fx: { mor: [[c.t.drivers.findIndex((d) => d.name === c.impede.who), 'med']] }, eff: 'Driver feels backed' },
+      { txt: 'He has mirrors. He should have seen him.', fx: { mor: [[c.t.drivers.findIndex((d) => d.name === c.impede.who), 'low']] }, eff: 'Driver morale LOW' },
+      { txt: 'Harsh. Nobody lost a lap.', fx: { money: -0.2 }, eff: 'The FIA notes your tone: -$0.2M' }] }) },
+  { k: 'wet', w: (c) => (c.wet ? 4 : 0), q: (c) => ({
+    q: c.pts ? P_('That rain caught a lot of people out. How did you read the conditions so well?', 'A wet race and good points. Is this your weather?') : P_('The rain made a mess of your race. Did you get the tyre call wrong?', 'Wrong tyres at the wrong time today?'),
+    o: [{ txt: c.pts ? 'Our radar guy is the best in the paddock.' : 'Yes. We gambled and lost.', fx: c.pts ? { money: 0.3 } : { rel: 1 }, eff: c.pts ? '+$0.3M' : 'Lessons learned: +1 reliability' },
+      { txt: 'The drivers made the calls. We trust them.', fx: { mor: [[c.a.di, 'high']] }, eff: `${c.d1.code} morale HIGH` },
+      { txt: 'Rain is a lottery. Next question.', fx: {}, eff: 'Nothing changes' }] }) },
+  { k: 'sc', w: (c) => (c.sc && c.a.pos <= 10 ? 2 : 0), q: (c) => ({
+    q: P_('The safety car shook things up. Did it help you or hurt you?', `Were you lucky with the safety car timing?`),
+    o: [{ txt: 'It helped. Sometimes you need luck.', fx: {}, eff: 'Nothing changes' },
+      { txt: 'It killed our strategy. We had a big gap before it.', fx: { mor: [[c.a.di, 'med']] }, eff: 'Driver feels hard done by' },
+      { txt: 'Our strategists saw it coming. That is why they are paid.', fx: { money: 0.3 }, eff: '+$0.3M' }] }) },
+  { k: 'charge', w: (c) => (c.gain && !c.gain.dnf && c.gain.grid - c.gain.pos >= 6 ? 5 : 0), q: (c) => ({
+    q: P_(`${c.t.drivers[c.gain.di].name} gained ${c.gain.grid - c.gain.pos} places today. Is he your secret weapon?`, `P${c.gain.grid} to P${c.gain.pos}. What a drive from ${c.t.drivers[c.gain.di].name}. Can he do that every week?`),
+    o: [{ txt: 'He is the best racer on the grid. I have said it for years.', fx: { mor: [[c.gain.di, 'high']] }, eff: `${c.t.drivers[c.gain.di].code} morale HIGH` },
+      { txt: 'Great race, but he should never have been that far back.', fx: { mor: [[c.gain.di, 'med']], rel: 1 }, eff: 'Focus on qualifying: +1 reliability' },
+      { txt: 'The car is quicker in race trim. That is the engineers.', fx: { money: 0.3 }, eff: '+$0.3M' }] }) },
+  { k: 'title-lead', w: (c) => (c.tPos === 1 && c.tStand[1] ? 3 : 0), q: (c) => ({
+    q: P_(`You lead the championship by ${c.t.points - c.tStand[1].points} points. Can anyone stop you?`, `${c.tStand[1].name} are ${c.t.points - c.tStand[1].points} points behind. Are you looking over your shoulder?`),
+    o: [{ txt: 'We take it one race at a time.', fx: {}, eff: 'Nothing changes' },
+      { txt: 'No. This year is ours.', fx: { mor: [[c.a.di, 'high']], drama: c.tStand[1].name }, eff: `${c.d1.code} morale HIGH, ${c.tStand[1].name} take note` },
+      { txt: `${c.tStand[1].name} are quicker than people think.`, fx: { money: 0.3 }, eff: '+$0.3M for keeping it classy' }] }) },
+  { k: 'title-chase', w: (c) => (c.tPos === 2 && c.tStand[0].points - c.t.points <= 40 ? 3 : 0), q: (c) => ({
+    q: P_(`Only ${c.tStand[0].points - c.t.points} points behind ${c.tStand[0].name}. Can you catch them?`, `Is the championship still on for ${c.t.name}?`),
+    o: [{ txt: 'Absolutely. The momentum is with us.', fx: { mor: [[c.a.di, 'high']] }, eff: `${c.d1.code} morale HIGH` },
+      { txt: `The pressure is on ${c.tStand[0].name}, not us.`, fx: { drama: c.tStand[0].name }, eff: 'Mind games: the leaders will read this' },
+      { txt: 'We need upgrades. We are investing heavily.', fx: { money: -0.4, rel: 1 }, eff: '-$0.4M, +1 reliability' }] }) },
+  { k: 'contract', w: (c) => (c.expiring ? 2 : 0), q: (c) => ({
+    q: P_(`${c.expiring.name} is out of contract at the end of the year. Will he stay?`, `There are rumours ${c.expiring.name} is talking to other teams. Should you be worried?`),
+    o: [{ txt: 'We want him here long-term. Talks are going well.', fx: { mor: [[c.t.drivers.indexOf(c.expiring), 'high']] }, eff: `${c.expiring.code} morale HIGH` },
+      { txt: 'We are looking at all our options.', fx: { mor: [[c.t.drivers.indexOf(c.expiring), 'low']] }, eff: `${c.expiring.code} morale LOW` },
+      { txt: 'Contracts are discussed in private.', fx: {}, eff: 'Nothing changes' }] }) },
+  { k: 'upgrade', w: (c) => (c.upgrade ? 4 : 0), q: (c) => ({
+    q: P_(`You brought a new ${c.upgrade[0].toLowerCase()} this weekend. Did it work?`, `Is the new ${c.upgrade[0].toLowerCase()} the step you hoped for?`),
+    o: [{ txt: 'Yes, a clear step. Exactly what the tunnel said.', fx: { money: 0.5 }, eff: 'Sponsors are impressed: +$0.5M' },
+      { txt: 'Too early to say. Ask me in two races.', fx: {}, eff: 'Nothing changes' },
+      { txt: 'It did not do what the simulator promised.', fx: { rel: 1, money: -0.2 }, eff: 'Back to the drawing board: +1 reliability, -$0.2M' }] }) },
+  { k: 'home', w: (c) => (c.home ? 3 : 0), q: (c) => ({
+    q: P_(`${c.t.drivers[c.home.di].name} at his home race. How much did the crowd lift him?`, `A home race for ${c.t.drivers[c.home.di].name}. Was there extra pressure?`),
+    o: [{ txt: 'The crowd was incredible. He was flying.', fx: { mor: [[c.home.di, 'high']] }, eff: `${c.t.drivers[c.home.di].code} morale HIGH` },
+      { txt: 'Every race counts the same.', fx: {}, eff: 'Nothing changes' },
+      { txt: 'Too many media duties. It distracted him.', fx: { money: 0.3 }, eff: 'The sponsors got their money\'s worth: +$0.3M' }] }) },
+  { k: 'rookie', w: (c) => (c.rookie ? 3 : 0), q: (c) => ({
+    q: P_(`${c.t.drivers[c.rookie.di].name} is only ${c.t.drivers[c.rookie.di].age} and scoring points. How good can he be?`, `Is ${c.t.drivers[c.rookie.di].name} a future world champion?`),
+    o: [{ txt: 'World champion material. No doubt.', fx: { mor: [[c.rookie.di, 'high']] }, eff: 'Morale HIGH' },
+      { txt: 'Let him grow. No pressure.', fx: { mor: [[c.rookie.di, 'med']] }, eff: 'A steady head' },
+      { txt: 'He still has a lot to learn. He knows that.', fx: { rel: 1 }, eff: '+1 reliability' }] }) },
+  { k: 'form', w: (c) => (c.ratedUp ? 3 : 0), q: (c) => ({
+    q: P_(`${c.ratedUp.name} is in the form of his life. What has changed?`, `${c.ratedUp.name} keeps getting better. Is he your number one now?`),
+    o: [{ txt: 'Confidence. He believes in the car now.', fx: { mor: [[c.t.drivers.indexOf(c.ratedUp), 'high']] }, eff: 'Morale HIGH' },
+      { txt: 'Hard work in the simulator.', fx: { money: -0.2, rel: 1 }, eff: '-$0.2M simulator time, +1 reliability' },
+      { txt: 'We have no number one. Both drivers are equal.', fx: {}, eff: 'Nothing changes' }] }) },
+  { k: 'seat', w: (c) => (c.mine.every((r) => r.dnf || r.pos > 10) && c.d2 ? 3 : 0), q: (c) => ({
+    q: P_(`Another race without points. Is ${(c.d2 || c.d1).name}'s seat safe?`, `Rumours say you are talking to other drivers. Is ${(c.d2 || c.d1).name} under pressure?`),
+    o: [{ txt: 'He has our full support.', fx: { mor: [[(c.b || c.a).di, 'high']] }, eff: 'Morale HIGH' },
+      { txt: 'Everyone has to earn their seat. Including him.', fx: { mor: [[(c.b || c.a).di, 'low']] }, eff: 'Morale LOW' },
+      { txt: 'The car is the problem, not the drivers.', fx: { money: -0.5 }, eff: 'Sponsors get nervous: -$0.5M' }] }) },
+  { k: 'bad', w: (c) => (c.mine.every((r) => r.dnf || r.pos > 10) ? 2 : 0), q: (c) => ({
+    q: P_(`A tough day for ${c.t.name}. Where did it go wrong?`, `No points again. What's the plan to turn this around?`, `${c.t.name} were nowhere today. Why?`),
+    o: [{ txt: 'We let our drivers down. That is on the team.', fx: { mor: c.mine.map((r) => [r.di, c.t.drivers[r.di].morale === 'low' ? 'med' : c.t.drivers[r.di].morale]) }, eff: 'Drivers feel backed (low morale lifted)' },
+      { txt: `${(c.d2 || c.d1).name} has to do better.`, fx: { mor: [[(c.b || c.a).di, 'low']] }, eff: `${(c.d2 || c.d1).code} morale LOW` },
+      { txt: 'The car is just not quick enough. We need upgrades.', fx: { money: -0.8 }, eff: 'Sponsors get nervous: -$0.8M' }] }) },
+  { k: 'points', w: (c) => (c.a.pos >= 4 && c.a.pos <= 10 && !c.a.dnf ? 1.5 : 0), q: (c) => ({
+    q: P_(`P${c.a.pos} for ${c.d1.name}. Best of the rest?`, `${c.pts} points today. Is that what ${c.t.name} can do right now?`, `Points on the board for ${c.t.name}. Happy?`),
+    o: [{ txt: 'Solid. We take it and move on.', fx: {}, eff: 'Nothing changes' },
+      { txt: 'Not good enough. We are here to win.', fx: { mor: [[c.a.di, 'high']], money: -0.3 }, eff: `${c.d1.code} fired up (morale HIGH), -$0.3M on extra testing` },
+      { txt: 'The car is getting better every week.', fx: { money: 0.5 }, eff: 'Sponsors like that: +$0.5M' }] }) },
+  { k: 'fun', w: () => 0.6, q: (c) => P_(
+    { q: `What do you think of the ${c.gp} as a circuit?`, o: [{ txt: 'One of my favourites. Proper old-school.', fx: { money: 0.2 }, eff: 'The promoter loves you: +$0.2M' }, { txt: 'It is fine. Overtaking is hard.', fx: {}, eff: 'Nothing changes' }, { txt: 'I would happily never come back.', fx: { money: -0.2 }, eff: 'The promoter is not amused: -$0.2M' }] },
+    { q: 'If you could sign any driver on the grid, who would it be?', o: [{ txt: `I already have the two best. ${c.d1.name} and ${c.d2 ? c.d2.name : 'him'}.`, fx: { mor: [[0, 'high'], [1, 'high']] }, eff: 'Both drivers morale HIGH' }, { txt: 'Nice try. No comment.', fx: {}, eff: 'Nothing changes' }, { txt: 'Max. Everyone says Max.', fx: { mor: [[0, 'low'], [1, 'low']], money: 0.3 }, eff: 'Your drivers heard that: both morale LOW, but the clip goes viral +$0.3M' }] },
+    { q: 'Sprint weekends: love them or hate them?', o: [{ txt: 'Love them. More racing, more fun.', fx: { money: 0.2 }, eff: '+$0.2M' }, { txt: 'Hate them. Less time to set up the car.', fx: {}, eff: 'Nothing changes' }, { txt: 'Ask the mechanics. They do the overtime.', fx: { mor: [[0, 'med']] }, eff: 'The crew appreciates it' }] }) },
+];
 function makePress(G, R, rows) {
   G.press = {};
+  G.pressHist = G.pressHist || {};
   for (const t of G.teams) {
-    const mine = rows.filter((r) => r.ti === t.i).sort((a, b) => a.pos - b.pos), [a, b] = mine;
-    if (!a) continue;
-    const d1 = t.drivers[a.di], d2 = b ? t.drivers[b.di] : null, ev = R.events;
-    const clash = ev.some((e) => (e.k === 'forced' || e.k === 'refuse') && e.team === t.name);
-    const rivalHit = ev.find((e) => (e.k === 'contact' || e.k === 'doublednf') && (e.who === d1.name || (d2 && e.who === d2.name)) && G.teams.some((o) => o !== t && o.owner && o.drivers.some((x) => x.name === e.vs)));
-    const fail = mine.find((r) => r.comp);
-    const pitErr = ev.find((e) => e.k === 'piterr' && e.team === t.name);
+    const c = pressCtx(G, R, rows, t);
+    if (!c) continue;
+    const recent = G.pressHist[t.i] || [];
+    const cands = PRESS_Q.map((x) => ({ x, w: (() => { try { return x.w(c); } catch (e) { return 0; } })() * (recent.includes(x.k) ? 0.15 : 1) })).filter((y) => y.w > 0);
+    let r = Math.random() * cands.reduce((s2, y) => s2 + y.w, 0), pickd = cands[0];
+    for (const y of cands) { r -= y.w; if (r <= 0) { pickd = y; break; } }
     let q;
-    if (a.pos === 1 && !a.dnf) q = { k: 'win', q: `A brilliant win for ${d1.name}. What made the difference today?`, o: [
-      { txt: 'The car was a rocket. Credit to everyone back at the factory.', fx: { money: 0.8 }, eff: 'Sponsors love it: +$0.8M' },
-      { txt: `${d1.name} drove like a champion. Nobody else wins that race.`, fx: { mor: [[a.di, 'high']], ...(d2 ? { mor2: [[b.di, 'med']] } : {}) }, eff: `${d1.code} morale HIGH${d2 ? `, ${d2.code} feels a bit ignored` : ''}` },
-      { txt: 'We were lucky. There is still a lot of work to do.', fx: { rel: 1 }, eff: 'The factory gets the message: +1 reliability' }] };
-    else if (clash && d2) q = { k: 'clash', q: 'Your drivers were fighting each other on the radio today. Who is your number one?', o: [
-      { txt: `${d1.name}. He delivers when it matters.`, fx: { mor: [[a.di, 'high'], [b.di, 'low']] }, eff: `${d1.code} morale HIGH, ${d2.code} LOW` },
-      { txt: 'They are equal. They can race each other.', fx: {}, eff: 'Nothing changes' },
-      { txt: `${d2.name} is the future of this team.`, fx: { mor: [[b.di, 'high'], [a.di, 'low']] }, eff: `${d2.code} morale HIGH, ${d1.code} LOW` }] };
-    else if (rivalHit) q = { k: 'rival', q: `${rivalHit.who} and ${rivalHit.vs} came together today. Whose fault was it?`, o: [
-      { txt: 'Clearly theirs. That was shocking driving.', fx: { mor: [[mine.find((r) => t.drivers[r.di] && t.drivers[r.di].name === rivalHit.who)?.di ?? a.di, 'high']], drama: rivalHit.vs }, eff: 'Your driver feels backed (morale HIGH). The other team will read this.' },
-      { txt: 'A racing incident. These things happen.', fx: {}, eff: 'Nothing changes' },
-      { txt: 'Ours. We will apologise to them.', fx: { money: 0.6 }, eff: 'Fair play: +$0.6M from the sponsors' }] };
-    else if (fail) q = { k: 'fail', q: `Another ${fail.cause}. Are you worried about reliability?`, o: [
-      { txt: 'Yes. We are pushing our engine people very hard.', fx: { rel: 1 }, eff: '+1 reliability' },
-      { txt: 'No. Bad luck, that is racing.', fx: {}, eff: 'Nothing changes' },
-      { txt: 'Our engine supplier has some explaining to do.', fx: { rel: 2, money: -0.6 }, eff: '+2 reliability, but it costs $0.6M to sort out' }] };
-    else if (pitErr) q = { k: 'pit', q: 'That pit stop cost you dearly. What happened?', o: [
-      { txt: 'Human error. We win and lose as a team.', fx: { mor: [[a.di, 'med']] }, eff: 'The crew appreciates it' },
-      { txt: 'Unacceptable. Heads will roll.', fx: { money: -0.3 }, eff: '-$0.3M in extra pit stop practice' },
-      { txt: 'Honestly? The wheel gun has a mind of its own.', fx: { money: 0.3 }, eff: 'The internet loves it: +$0.3M' }] };
-    else if (mine.every((r) => r.dnf || r.pos > 10)) q = { k: 'bad', q: `A tough day for ${t.name}. Where did it go wrong?`, o: [
-      { txt: 'We let our drivers down. That is on the team.', fx: { mor: [[a.di, d1.morale === 'low' ? 'med' : d1.morale], ...(d2 ? [[b.di, d2.morale === 'low' ? 'med' : d2.morale]] : [])] }, eff: 'Drivers feel backed (low morale lifted)' },
-      { txt: `${(d2 && b.pos < 99 ? d2 : d1).name} has to do better.`, fx: { mor: [[(d2 ? b : a).di, 'low']] }, eff: `${(d2 || d1).code} morale LOW` },
-      { txt: 'The car is just not quick enough. We need upgrades.', fx: { money: -0.8 }, eff: 'Sponsors get nervous: -$0.8M' }] };
-    else q = { k: 'mid', q: a.pos <= 3 ? `A podium for ${d1.name}. Happy?` : 'Points on the board today. Happy with that?', o: [
-      { txt: 'Solid. We take it and move on.', fx: {}, eff: 'Nothing changes' },
-      { txt: 'Not good enough. We are here to win.', fx: { mor: [[a.di, 'high']], money: -0.3 }, eff: `${d1.code} fired up (morale HIGH), -$0.3M on extra testing` },
-      { txt: 'The car is getting better every week.', fx: { money: 0.5 }, eff: 'Sponsors like that: +$0.5M' }] };
-    G.press[t.i] = { ...q, ans: null, gp: R.track.gp, r: G.round + 1 };
+    try { q = pickd.x.q(c); } catch (e) { q = PRESS_Q.find((x) => x.k === 'points').q(c); }
+    q.o = q.o.map((o) => ({ ...o, fx: { ...o.fx, mor: (o.fx.mor || []).filter(([di]) => di >= 0 && t.drivers[di]) } }));
+    G.pressHist[t.i] = [pickd.x.k, ...recent].slice(0, 4);
+    G.press[t.i] = { k: pickd.x.k, q: q.q, o: q.o, by: pick(REPORTERS), ans: null, gp: R.track.gp, r: G.round + 1 };
     if (!t.owner) answerPress(G, t.i, Math.floor(Math.random() * 3), true);   // AI principals answer on the spot
   }
 }

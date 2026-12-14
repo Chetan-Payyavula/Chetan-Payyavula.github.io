@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261214031201';
+const BUILD = '20261214033407';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -1429,7 +1429,7 @@ function dashAlerts(t) {
 function pressCard(t, compact) {
   const s = S(), P = s.press && s.press[t.i];
   if (!P || (compact && P.ans != null)) return '';
-  return `<section class="panel press"><h4>🎤 PRESS CONFERENCE · ${esc(t.name)}</h4><p class="q">"${esc(P.q)}"</p>
+  return `<section class="panel press"><h4>🎤 PRESS CONFERENCE · ${esc(t.name)}</h4>${P.by ? `<p class="hint by">${esc(P.by.charAt(0).toUpperCase() + P.by.slice(1))} asks:</p>` : ''}<p class="q">"${esc(P.q)}"</p>
     ${P.o.map((o, i) => `<button class="pressopt ${P.ans === i ? 'on' : ''}" data-press="${i}" data-seat="${t.seat}" ${P.ans != null ? 'disabled' : ''}><b>"${esc(o.txt)}"</b><small>${esc(o.eff)}</small></button>`).join('')}
     ${P.ans === -1 ? '<p class="hint">No comment.</p>' : P.ans == null ? '<p class="hint">Skip it and it counts as "no comment" when the next weekend starts.</p>' : ''}</section>`;
 }
