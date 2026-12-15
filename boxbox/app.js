@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261214234125';
+const BUILD = '20261215000005';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -355,7 +355,7 @@ function handleCmd(cmd, origin) {
   const R = G.race;
   const myCar = () => { const c = R && R.cars[cmd.car]; return controls(p, c) ? c : null; };
   switch (cmd.t) {
-    case 'ers': { const c = myCar(); if (c && G.phase === 'race' && Sim.ERS[cmd.mode]) c.ers = cmd.mode; break; }
+    case 'ers': { const c = myCar(); if (!c || G.phase !== 'race') return; if (cmd.mode === 'eng') c.ersAuto = true; else if (Sim.ERS[cmd.mode]) { c.ers = cmd.mode; c.ersAuto = false; } break; }
     case 'otarm': { const c = myCar(); if (c && G.phase === 'race') c.otArm = !!cmd.on; break; }
     case 'spectate': {                                // watch only: no team
       if (G.phase !== 'lobby') return;
@@ -640,7 +640,8 @@ function drawCarShape(ctx, x, y, ang, L, t, me, st = {}) {
   const body = lv.body || t.body || t.color, acc = lv.accent || t.accent || '#111', acc2 = lv.accent2 || t.accent2 || acc;
   const tc = st.tyre && TYRES[st.tyre] ? TYRES[st.tyre].color : null, dmg = st.dmg || 0;
   ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
-  if (st.drs) { ctx.fillStyle = 'rgba(60,255,120,.28)'; ctx.beginPath(); ctx.ellipse(-0.62 * L, 0, 0.2 * L, 0.11 * L, 0, 0, Math.PI * 2); ctx.fill(); }   // DRS: slipstream glow behind the car
+  if (st.drs && !st.en) { ctx.fillStyle = 'rgba(60,255,120,.28)'; ctx.beginPath(); ctx.ellipse(-0.62 * L, 0, 0.2 * L, 0.11 * L, 0, 0, Math.PI * 2); ctx.fill(); }   // DRS: slipstream glow behind the car
+  if (st.en === 'deploy' || st.en === 'ot') { const g = ctx.createRadialGradient(-0.6 * L, 0, 0, -0.6 * L, 0, 0.34 * L); g.addColorStop(0, st.en === 'ot' ? 'rgba(190,110,255,.75)' : 'rgba(61,220,255,.6)'); g.addColorStop(1, 'rgba(61,220,255,0)'); ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(-0.66 * L, 0, 0.34 * L, 0.16 * L, 0, 0, Math.PI * 2); ctx.fill(); }
   if (me) { ctx.shadowColor = 'rgba(255,255,255,.9)'; ctx.shadowBlur = L * 0.25; }
   const tyre = (cx, cy, l, w, side) => {
     ctx.fillStyle = '#0c0c0e'; rr(ctx, cx - l / 2, cy - w / 2, l, w, w * 0.3); ctx.fill();
@@ -707,6 +708,7 @@ function drawCarShape(ctx, x, y, ang, L, t, me, st = {}) {
   // rear wing: the top flap opens with DRS
   ctx.fillStyle = '#141417'; rr(ctx, -0.5 * L, -0.15 * L, 0.09 * L, 0.3 * L, L * 0.012); ctx.fill();
   ctx.fillStyle = body; ctx.fillRect(-0.49 * L, -0.12 * L, 0.05 * L, 0.24 * L);
+  if ((st.en === 'harvest' || st.en === 'superclip') && Math.floor(performance.now() / 160) % 2) { ctx.fillStyle = '#ff2a2a'; ctx.shadowColor = '#ff2a2a'; ctx.shadowBlur = L * 0.3; ctx.fillRect(-0.5 * L, -0.05 * L, 0.05 * L, 0.1 * L); ctx.shadowBlur = 0; }   // rear light flashes while harvesting
   if (st.drs) { ctx.fillStyle = '#3cff78'; ctx.fillRect(-0.455 * L, -0.12 * L, 0.012 * L, 0.24 * L); }
   ctx.fillStyle = acc; ctx.fillRect(-0.5 * L, -0.15 * L, 0.09 * L, 0.028 * L); ctx.fillRect(-0.5 * L, 0.122 * L, 0.09 * L, 0.028 * L);
   ctx.fillStyle = st.wet ? (Math.floor(performance.now() / 180) % 2 ? '#ff2a2a' : '#5a0000') : '#3a0b0b'; ctx.fillRect(-0.53 * L, -0.015 * L, 0.025 * L, 0.03 * L);   // rain light
@@ -1061,7 +1063,7 @@ function drawMap(cv, ti, cars, opts = {}) {
       if (!opts.mini) labels.push({ c, x, y, me: false, team: { color: '#ffcc00' }, prio: 0, sc: true });
       continue;
     }
-    if (big) drawCarShape(ctx, x, y, it.ang, Lpx, team, me, { tyre: opts.quali ? c.tyre : c.tyre, drs: !opts.quali && (c.drs || (opts.x26 && c.st === 'run')) && inDrs(ti, it.fr), dmg: c.damage, wet: (opts.wet || 0) > 0.25 });
+    if (big) drawCarShape(ctx, x, y, it.ang, Lpx, team, me, { tyre: opts.quali ? c.tyre : c.tyre, drs: !opts.quali && (c.drs || (opts.x26 && c.st === 'run')) && inDrs(ti, it.fr), en: opts.x26 && !opts.quali && !opts.replay && c.en ? energyNow(c, opts.t, ti).state : null, dmg: c.damage, wet: (opts.wet || 0) > 0.25 });
     else {
       const r = opts.mini ? (me ? 3.6 : 2.6) : me ? 6.5 : human ? 5.5 : 4.5;
       ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = team.color; ctx.fill();
@@ -1953,7 +1955,7 @@ function renderLive() {
       const gtxt = c.st === 'dnf' ? 'OUT' : c.st === 'fin' ? (c.pos === 1 ? 'WINNER' : '🏁') : App.gapMode === 'behind' ? (g.behind || '') : c.pos === 1 ? (App.gapMode === 'leader' ? 'LEADER' : 'INTERVAL') : App.gapMode === 'ahead' ? (g.ahead || '') : (g.leader || '');
       return `<div class="tr ${mineIds.has(c.id) ? 'me' : own ? 'hum' : ''} ${c.st === 'dnf' ? 'out' : ''} ${App.watch === c.id ? 'watch' : ''}" data-follow="${c.id}"><span class="p">${c.pos}</span><span class="cb" style="background:${tm.color}"></span><b class="cd">${c.code}</b>
         <span class="gp">${inPit ? '<em class="pitb">PIT</em>' : esc(gtxt)}${c.pen ? `<em class="penb">+${c.pen}s</em>` : ''}${c.damage >= 10 ? '<em class="dmgb">⚠</em>' : ''}</span>
-        <span class="ty"><i style="color:${TYRES[c.tyre].color}">${c.tyre}</i> ${c.st === 'dnf' ? '' : health + '%'}</span><span class="md">${is26() && c.st === 'run' && c.soc != null ? `${c.ot ? '<em class="otm">⚡</em>' : ''}<i class="bat" style="--b:${c.soc}%;--bc:${c.soc < 15 ? '#ff3b3b' : c.soc < 35 ? '#ffb020' : '#3ddcff'}" title="Battery ${c.soc}%"></i>` : drsOpen(c, t, v.ti) ? '<em class="drs">D</em>' : c.st === 'run' ? { push: 'P', normal: 'B', save: 'C' }[c.mode] : ''}</span></div>`;
+        <span class="ty"><i style="color:${TYRES[c.tyre].color}">${c.tyre}</i> ${c.st === 'dnf' ? '' : health + '%'}</span><span class="md">${is26() && c.st === 'run' && c.soc != null ? (() => { const e = energyNow(c, t, v.ti), b = e.soc; return `${e.state === 'ot' ? '<em class="otm">⚡</em>' : e.state === 'clip' ? '<em class="clp">!</em>' : ''}<i class="bat ${e.state === 'harvest' || e.state === 'superclip' ? 'chg' : ''}" style="--b:${b}%;--bc:${b < 15 ? '#ff3b3b' : b < 35 ? '#ffb020' : '#3ddcff'}" title="Battery ${b}%"></i>`; })() : drsOpen(c, t, v.ti) ? '<em class="drs">D</em>' : c.st === 'run' ? { push: 'P', normal: 'B', save: 'C' }[c.mode] : ''}</span></div>`;
     }).join('') + (v.fastest && v.fastest.car != null ? `<div class="flap">FASTEST LAP ${esc(v.cars.find((c) => c.id === v.fastest.car)?.code || '')} ${Sim.fmtLap(v.fastest.t)}</div>` : ''));
     setHTML($('#battles'), battlesHTML(v, t, mineIds));
     const cars = myCars().sort((a, b) => a.ti - b.ti || a.di - b.di);
@@ -2078,7 +2080,7 @@ function mfdHTML(c, tm, v, t) {
       <div class="kv"><span>LAPS LED</span><b>${c.led || 0}</b></div>
       <div class="kv"><span>TRACK LIMITS</span><b class="${(c.tl || 0) >= 3 ? 'bad' : (c.tl || 0) === 2 ? 'gold' : ''}">${(c.tl || 0) >= 4 ? `${c.tl} · PENALISED` : `${c.tl || 0} / 3`}</b></div>
       ${c.comp && c.comp.w ? `<div class="kv"><span>ICE · TC · MGU-K · ES · GB</span><b class="${c.comp.max >= 95 ? 'bad' : c.comp.max >= 75 ? 'gold' : ''}">${PK().map((k) => c.comp.w[k]).join(' · ')}%${c.comp.risk > 0.02 ? ` · ${Math.round(c.comp.risk * 100)}% RISK` : ''}</b></div>` : ''}
-      ${is26() ? `<div class="kv"><span>BATTERY · ERS</span><b class="${(c.soc ?? 70) < 15 ? 'bad' : (c.soc ?? 70) < 35 ? 'gold' : ''}">${c.soc ?? 70}% · ${(Sim.ERS[c.ers || 'bal'] || {}).name.toUpperCase()}${c.clip ? ' · CLIPPING' : ''}</b></div>
+      ${is26() ? `<div class="kv"><span>BATTERY · ERS</span><b class="${energyNow(c, t, v.ti).soc < 15 ? 'bad' : energyNow(c, t, v.ti).soc < 35 ? 'gold' : ''}">${energyNow(c, t, v.ti).soc}% · ${c.ersAuto ? 'ENGINEER: ' : ''}${(Sim.ERS[c.ers || 'bal'] || {}).name.toUpperCase()} · MGU-K ${energyNow(c, t, v.ti).kw} kW</b></div>
       <div class="kv"><span>OVERTAKE MODE</span><b class="${c.ot ? 'good' : c.otAvail ? 'gold' : ''}">${c.ot ? 'ACTIVE THIS LAP' : c.otAvail ? 'IN RANGE' : c.otArm ? 'ARMED' : 'OFF'}</b></div>
       <div class="kv"><span>ACTIVE AERO</span><b>X-MODE ON THE STRAIGHTS · Z-MODE IN THE CORNERS</b></div>`
       : `<div class="kv"><span>DRS</span><b class="${drsOpen(c, t, v.ti) ? 'good' : c.drs ? 'gold' : ''}">${drsOpen(c, t, v.ti) ? 'OPEN' : c.drs ? 'ENABLED: OPENS IN THE NEXT ZONE (WITHIN 1s)' : 'CLOSED'}</b></div>`}
@@ -2136,19 +2138,62 @@ function racePanel(c, tm, v, t, g) {
       : `<button class="pitbox" data-box="${nxt}" data-car="${c.id}" data-seat="${c.seat}"><small>PIT THIS LAP FOR ${TYRES[nxt].name.toUpperCase()}S</small><b>BOX BOX</b></button>`}
     <div class="pace">${[['push', 'PUSH', '+0.0s'], ['normal', 'BALANCED', '+0.15s'], ['save', 'CONSERVE', '+0.35s']].map(([m, l, d]) => `<button class="${c.mode === m ? 'on' : ''} m-${m}" data-mode="${m}" data-car="${c.id}" data-seat="${c.seat}">${l}<small>${d}</small></button>`).join('')}</div>
     ${v.minStops === 0 ? '<div class="rule done">SPRINT: NO MANDATORY PIT STOP</div>' : needStop ? `<div class="rule ${v.laps - v.lap <= 3 ? 'urgent' : ''}">⚠ MANDATORY PIT STOP${(v.minStops || 1) > 1 ? `S: ${c.stops}/${v.minStops} DONE` : ' NOT DONE'}: box ${(v.minStops || 1) > 1 ? 'twice' : 'once'} and use a 2nd dry compound, or DISQUALIFIED${v.laps - v.lap <= 3 ? ` · ${Math.max(0, v.laps - v.lap)} LAPS LEFT` : ''}</div>` : '<div class="rule done">✓ MANDATORY PIT STOP DONE</div>'}
-    ${is26() ? ersHTML(c) : ''}
+    ${is26() ? ersHTML(c, t) : ''}
     <label class="eng"><input type="checkbox" data-auto="${c.id}" data-seat="${c.seat}" ${c.auto ? 'checked' : ''}> ENGINEER RUNS THIS CAR</label>
     <div class="radio">📻 ${esc(c.advice || '')}</div>${c.radioMsg ? `<div class="radio drv">🎙️ ${esc(c.code)}: ${esc(c.radioMsg)}</div>` : ''}`}
   </div>`;
 }
+// 2026 regs, live: where on the lap each car deploys (straights) and harvests (braking zones). The sim fixes how much
+// energy a lap uses and wins back; the screen spreads it over the lap so the battery moves in real time.
+const enCache = {};
+function energyProfile(ti) {
+  if (enCache[ti]) return enCache[ti];
+  const P = trackPath(ti), B = 240, dep = new Float32Array(B), har = new Float32Array(B), sup = new Float32Array(B), kind = new Uint8Array(B);
+  const idxAt = (f) => { const d = (((f % 1) + 1) % 1) * P.len; let i = 0; while (i < P.n - 1 && P.cum[i + 1] < d) i++; return i; };
+  const tAt = (f) => Math.abs(P.turn[idxAt(f)] || 0);
+  for (let b = 0; b < B; b++) {
+    const f = (b + 0.5) / B, here = tAt(f);
+    let brake = false; for (let k = 1; k <= 6; k++) if (tAt(f + k * 0.004) > 0.3) { brake = true; break; }   // a corner just ahead: braking zone
+    if (brake && here < 0.3) { har[b] = 1; kind[b] = 2; }
+    else if (here < 0.1) { dep[b] = 1; kind[b] = 1; let toEnd = 0; for (let k = 1; k <= 12; k++) { if (tAt(f + k * 0.004) >= 0.1) break; toEnd++; } if (toEnd < 5) sup[b] = 1; }
+    else { dep[b] = 0.25; kind[b] = 3; }                               // corner exits: a little deployment
+  }
+  const cum = (a) => { const o = new Float32Array(B + 1); for (let b = 0; b < B; b++) o[b + 1] = o[b] + a[b]; const tot = o[B] || 1; for (let b = 0; b <= B; b++) o[b] /= tot; return o; };
+  return (enCache[ti] = { B, kind, D: cum(dep), H: cum(har), sup });
+}
+const KW = { harvest: 120, bal: 250, deploy: 350, sc: 0 };
+function energyNow(c, t, ti) {
+  const en = c.en;
+  if (!en || c.st !== 'run') return { soc: c.soc ?? 70, state: 'idle', kw: 0 };
+  const E = energyProfile(ti), f = Math.max(0, Math.min(0.999, (vProgress(c, t) || 0) - (c.lap || 0)));
+  const b = Math.floor(f * E.B), fb = f * E.B - b, lerp = (A) => A[b] + (A[b + 1] - A[b]) * fb;
+  let soc = en.s0 + en.h * lerp(E.H) - en.u * lerp(E.D), clip = false;
+  if (soc <= 0.5) { soc = 0; clip = true; }
+  soc = Math.max(0, Math.min(100, soc));
+  const k = E.kind[b];
+  let state = 'coast', kw = 0;
+  if (en.m === 'sc') { state = 'harvest'; kw = -60; }
+  else if (k === 2) { state = 'harvest'; kw = -Math.round(250 + (en.h - 24) * 3); }
+  else if (k === 1 || k === 3) {
+    if (clip) { state = 'clip'; kw = 0; }
+    else if (en.m === 'harvest' && E.sup[b]) { state = 'superclip'; kw = -150; }
+    else { state = en.ot ? 'ot' : 'deploy'; kw = en.ot ? 350 : Math.round(KW[en.m] * (k === 3 ? 0.6 : 1)); }
+  }
+  return { soc: Math.round(soc), state, kw, f, kind: k };
+}
 // 2026 regs: battery state of charge, how hard to deploy it, and overtake mode
 const is26 = () => !!(S() && S().settings && S().settings.regs === '2026');
-function ersHTML(c) {
-  const soc = c.soc ?? 70, col = soc < 15 ? '#ff3b3b' : soc < 35 ? '#ffb020' : '#3ddcff', v = S().race, tr = TRACKS[v.ti];
-  const net = Math.round(Sim.harvestOf({ track: tr }, c) - Sim.ERS.bal.use);
-  return `<div class="ers"><div class="ersh"><span>⚡ BATTERY</span><b style="color:${col}">${soc}%</b>${c.clip ? '<em class="bad">CLIPPING</em>' : ''}${c.ot ? '<em class="ot">OVERTAKE MODE</em>' : c.otAvail ? '<em class="ot dim">IN RANGE</em>' : ''}</div>
+function ersHTML(c, t) {
+  const v = S().race, tr = TRACKS[v.ti], live = energyNow(c, t, v.ti), soc = live.soc, col = soc < 15 ? '#ff3b3b' : soc < 35 ? '#ffb020' : '#3ddcff';
+  const net = Math.round(Sim.harvestOf({ track: tr }, c) - Sim.ERS.bal.use), en = c.en || { h: 0, u: 0 };
+  const ST = { deploy: ['⚡ DEPLOYING', 'dep'], ot: ['⚡ OVERTAKE · FULL POWER', 'ot'], harvest: ['🔋 HARVESTING', 'har'], superclip: ['🔋 SUPER-CLIPPING', 'har'], clip: ['⚠ CLIPPING · NO BOOST', 'clip'], coast: ['· CORNERING', 'idle'], idle: ['-', 'idle'] }[live.state] || ['-', 'idle'];
+  const E = energyProfile(v.ti), strip = Array.from({ length: 60 }, (_, i) => { const k = E.kind[Math.floor((i / 60) * E.B)]; return `<i class="k${k}"></i>`; }).join('');
+  const AUTO = c.ersAuto, SUB = { harvest: 'RECHARGE', bal: 'MEDIUM', deploy: 'HOTLAP' };
+  return `<div class="ers"><div class="ersh"><span>⚡ BATTERY</span><b class="livesoc" style="color:${col}">${soc}%</b><em class="es ${ST[1]}">${ST[0]}</em><b class="kw ${live.kw < 0 ? 'neg' : ''}">MGU-K ${live.kw > 0 ? '+' : ''}${live.kw} kW</b></div>
     <div class="soc"><i style="width:${soc}%;background:${col}"></i></div>
-    <div class="ersm">${Object.entries(Sim.ERS).map(([k, e]) => `<button class="${(c.ers || 'bal') === k ? 'on' : ''}" data-ers="${k}" data-car="${c.id}" data-seat="${c.seat}">${e.name.toUpperCase()}<small>${e.pace > 0 ? '+' : e.pace < 0 ? '−' : '±'}${Math.abs(e.pace).toFixed(2)}s · ${e.use}%</small></button>`).join('')}</div>
+    <div class="estrip">${strip}<b style="left:${((live.f || 0) * 100).toFixed(1)}%"></b></div>
+    <div class="elap">THIS LAP · ⚡ DEPLOY <b>${(en.u * 0.18).toFixed(1)} MJ</b> · 🔋 HARVEST <b>${(en.h * 0.18).toFixed(1)} MJ</b> · END OF LAP <b>${Math.round(c.soc ?? soc)}%</b>${c.ot ? ' · <span class="otx">OVERTAKE MODE</span>' : c.otAvail ? ' · <span class="otx dim">IN RANGE</span>' : ''}</div>
+    <div class="ersm four">${Object.entries(Sim.ERS).map(([k, e]) => `<button class="${!AUTO && (c.ers || 'bal') === k ? 'on' : ''}" data-ers="${k}" data-car="${c.id}" data-seat="${c.seat}">${e.name.toUpperCase()}<small>${SUB[k]} · ${e.pace > 0 ? '+' : e.pace < 0 ? '−' : '±'}${Math.abs(e.pace).toFixed(2)}s</small></button>`).join('')}<button class="${AUTO ? 'on eng' : ''}" data-ers="eng" data-car="${c.id}" data-seat="${c.seat}">🎧 ENGINEER<small>${AUTO ? `RUNNING ${(Sim.ERS[c.ers || 'bal'] || {}).name.toUpperCase()}` : 'LET HIM DECIDE'}</small></button></div>
     <button class="otbtn ${c.otArm ? 'on' : ''}" data-otarm="${c.id}" data-on="${c.otArm ? 0 : 1}" data-seat="${c.seat}">⚡ OVERTAKE MODE: ${c.otArm ? 'ARMED' : 'OFF'}<small>${c.otArm ? `fires automatically within 1s of the car ahead (needs ${Sim.OT_MIN}%+)` : 'saving the battery'}</small></button>
     <small class="hint">This track gives back ~${Math.round(Sim.harvestOf({ track: tr }, c))}% a lap under braking: balanced is ${net >= 0 ? `+${net}` : net}% a lap.</small></div>`;
 }

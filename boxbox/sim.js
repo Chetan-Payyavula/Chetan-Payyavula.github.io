@@ -934,7 +934,7 @@ const harvestOf = (R, car) => 24 + 22 * (1 - R.track.pw) + (car.mode === 'save' 
 function ers26(G, car, L, gapAhead, sc, vsc, pit, raw0) {
   const R = G.race, d = getDriver(G, car), team = getTeam(G, car), start = car.cross[L - 1];
   if (car.soc == null) car.soc = 70;
-  if (sc || vsc) { car.ot = false; car.otAvail = false; car.clip = false; car.soc = clamp(car.soc + 18, 0, 100); return 0; }
+  if (sc || vsc) { const s0 = car.soc; car.ot = false; car.otAvail = false; car.clip = false; car.soc = clamp(car.soc + 18, 0, 100); car.en = { L, s0: +s0.toFixed(1), h: +(car.soc - s0).toFixed(1), u: 0, ot: false, m: 'sc' }; return 0; }
   const mode = ERS[car.ers || 'bal'] || ERS.bal, harvest = harvestOf(R, car);
   car.otAvail = L >= 2 && !pit && gapAhead < 1.0;
   const wantOT = car.otAvail && car.otArm !== false && car.soc >= OT_MIN;
@@ -945,23 +945,29 @@ function ers26(G, car, L, gapAhead, sc, vsc, pit, raw0) {
     if (!car.clip && team.owner) feed(G, `📻 ${d.code}: we're clipping, battery's empty on the straights. Harvest!`, 'radio', start + raw0 * 0.4);
     car.clip = true;
   } else car.clip = false;
+  const s0 = car.soc;
   car.soc = +clamp(avail - use, 0, 100).toFixed(1);
+  car.en = { L, s0: +s0.toFixed(1), h: +harvest.toFixed(1), u: +use.toFixed(1), ot: wantOT, m: car.ers || 'bal', clip: !!car.clip };
   car.ot = wantOT;
   if (wantOT) { (R.fx || (R.fx = [])).push({ k: 'ot', id: car.id, t: start + raw0 * 0.15 }); car.otUsed = (car.otUsed || 0) + 1; }
   if (team.owner && car.soc < 15 && !car.lowBatMsg && (car.ers || 'bal') !== 'harvest') { car.lowBatMsg = true; feed(G, `📻 Engineer to ${d.code}: battery at ${Math.round(car.soc)}%. Switch to harvest for a lap or two.`, 'radio', start + raw0 * 0.6); }
   if (car.soc > 40) car.lowBatMsg = false;
   return pace;
 }
-function aiErs(G, car, L) {                                           // AI energy management
-  const R = G.race, net = harvestOf(R, car) - ERS.bal.use, soc = car.soc ?? 70;
+function aiErs(G, car, L) {                                           // AI / engineer energy management
+  const R = G.race, net = harvestOf(R, car) - ERS.bal.use, soc = car.soc ?? 70, before = car.ers || 'bal';
   const A = aheadOf(R, car, L, car.cross[L - 1]), gapA = A ? car.cross[L - 1] - A.cross[L - 1] : 99;
   const B = R.cars.find((c) => c !== car && c.status === 'run' && c.lap === car.lap && c.cross[L - 1] > car.cross[L - 1] && c.cross[L - 1] - car.cross[L - 1] < 0.8);
-  if (soc < 22) car.ers = 'harvest';
-  else if ((gapA < 1.5 || B) && soc > 40) car.ers = 'deploy';
-  else if (soc > 78) car.ers = 'deploy';
-  else if (net < -4 && soc < 50) car.ers = 'harvest';
-  else car.ers = 'bal';
+  let why;
+  if (soc < 22) { car.ers = 'harvest'; why = `battery at ${Math.round(soc)}%, recharge mode this lap`; }
+  else if (gapA < 1.5 && soc > 40) { car.ers = 'deploy'; why = `full deployment, ${getDriver(G, A).code} is ${gapA.toFixed(1)} s ahead. Go get him`; }
+  else if (B && soc > 40) { car.ers = 'deploy'; why = `deploy to defend, ${getDriver(G, B).code} is ${(B.cross[L - 1] - car.cross[L - 1]).toFixed(1)} s behind`; }
+  else if (soc > 78) { car.ers = 'deploy'; why = `battery's full, use it: hotlap mode`; }
+  else if (net < -4 && soc < 50) { car.ers = 'harvest'; why = `we're draining ${-net}% a lap here, harvest to top it up`; }
+  else { car.ers = 'bal'; why = 'medium deployment, keep the battery level'; }
   car.otArm = true;
+  const t = getTeam(G, car);
+  if (t.owner && car.ersAuto && car.ers !== before) feed(G, `📻 Engineer to ${getDriver(G, car).code}: ${why}.`, 'team', car.cross[L - 1] + 1, t.i);
 }
 function apply26(G) {                                                 // new regs: new power units, aero reset closer together
   if (!is26(G) || G.applied26) return;
@@ -1098,7 +1104,7 @@ function computeLap(G, car, L) {
   const start = car.cross[L - 1];
   const w = wetness(R.W, L);
   if (car.auto) aiDecide(G, car, L);
-  if (is26(G) && (car.auto || !getTeam(G, car).owner)) aiErs(G, car, L);
+  if (is26(G) && (car.auto || car.ersAuto || !getTeam(G, car).owner)) aiErs(G, car, L);
   const sc = scLap(R, L), vsc = vscActive(R) || (!!R.sc && !sc);      // announced but not out yet: no overtaking, like a VSC
   let raw = sc ? R.track.base * 1.4 + rnd(0, 0.3) : vsc && R.vsc ? R.track.base * 1.3 + rnd(0, 0.15) : lapTime(G, car, L, w);
   if (sc) {                                                          // behind the safety car the field closes up nose to tail
@@ -1829,7 +1835,7 @@ function raceView(G) {
       id: c.id, ti: c.ti, di: c.di, code: d.code, name: d.name, pos: i + 1, grid: c.grid, lap: c.lap, st: c.status,
       s: c.cross[L - 1], e: isFinite(c.cross[L]) ? c.cross[L] : null, p: c.pure[L] || null, pit: !!c.pitArr[L],
       dnfT: c.dnf ? c.dnf.t : null, dnfF: c.dnf ? c.dnf.f : null, dnfCause: c.dnf ? c.dnf.cause : null,
-      drs: !!c.drs && c.status === 'run', order: c.order || null, led: c.led || 0, tl: c.tl || 0, soc: c.soc != null ? Math.round(c.soc) : null, ers: c.ers || 'bal', ot: !!c.ot, otAvail: !!c.otAvail, otArm: c.otArm !== false, clip: !!c.clip, react: c.react || null, comp: compView(G, c), pitlane: !!c.pitlane, gridPen: c.gridPen || 0, damage: c.damage || 0, pen: c.pen || 0, fuelLeft: c.fuelLeft, morale: d.morale || 'med', ovr: ovrOf(d), home: isHome(tm, d, R.track.gp), radioMsg: c.radioMsg || null, tyre: c.tyre, wear: +c.wear.toFixed(3), w0: +(c.w0 ?? 0).toFixed(3), age: c.age, stops: c.stops, mode: c.mode, auto: c.auto, df: c.df,
+      drs: !!c.drs && c.status === 'run', order: c.order || null, led: c.led || 0, tl: c.tl || 0, soc: c.soc != null ? Math.round(c.soc) : null, ers: c.ers || 'bal', ot: !!c.ot, otAvail: !!c.otAvail, otArm: c.otArm !== false, clip: !!c.clip, en: c.en || null, ersAuto: !!c.ersAuto, react: c.react || null, comp: compView(G, c), pitlane: !!c.pitlane, gridPen: c.gridPen || 0, damage: c.damage || 0, pen: c.pen || 0, fuelLeft: c.fuelLeft, morale: d.morale || 'med', ovr: ovrOf(d), home: isHome(tm, d, R.track.gp), radioMsg: c.radioMsg || null, tyre: c.tyre, wear: +c.wear.toFixed(3), w0: +(c.w0 ?? 0).toFixed(3), age: c.age, stops: c.stops, mode: c.mode, auto: c.auto, df: c.df,
       sec: c.sec[L] || null, lsec: c.sec[L - 1] || null, bsec: c.bsec, pst: c.pitArr[L] && c.pitInfo ? +c.pitInfo.stat.toFixed(2) : null, po: !!c.pitArr[L - 1],
       box: c.pitAt === L ? c.nextTyre : c.box, boxLap: c.pitAt === L ? L : c.box ? L + 1 : null,
       last: c.last, best: c.best, used: c.used, wetUsed: c.wetUsed,
