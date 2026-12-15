@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261215063524';
+const BUILD = '20261215063604';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -1444,7 +1444,7 @@ function hqCar(t) {
         <div class="pb">${bar(t.nextCar || 0, 0, 5)}<small>STEP ${t.nextCar || 0} / 5 · +${(t.nextCar || 0) * 3} AERO/POWER BANKED</small></div>
         <button class="btn red" data-invest="1" data-seat="${t.seat}" ${(t.nextCar || 0) >= 5 || t.money < Sim.nextCarCost(t) ? 'disabled' : ''}>${(t.nextCar || 0) >= 5 ? 'MAXED' : money(Sim.nextCarCost(t))}</button></div></section>
     <section class="panel"><h4>LEAGUE CAR RANKING</h4>${ranked.map((x, i) => `<div class="kv ${x.i === t.i ? 'meline' : ''}"><span>P${i + 1} <i class="sw" style="background:${x.color}"></i>${esc(x.name)}</span><b>${((x.aero + x.power) / 2).toFixed(1)}</b></div>`).join('')}
-      <p class="hint">Power tracks reward the engine, twisty tracks reward aero. Gains shrink as your car gets closer to the limit (full gain up to 87, half at 92, almost nothing past 96). AI factories develop every race too.</p></section>
+      <p class="hint">Power tracks reward the engine, twisty tracks reward aero. Gains shrink as your car gets closer to the limit (full gain up to 87, half at 92, almost nothing past 96). AI teams develop by buying parts under their own caps.</p></section>
   </div>`;
 }
 const bt = (t, u) => Math.max(1, (u.races || 1) - ((t.staff.eng || 0) >= 3 ? 1 : 0));
