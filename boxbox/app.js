@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261215001525';
+const BUILD = '20261215050712';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -232,7 +232,7 @@ function unpackCars(o) {
   return o;
 }
 const SLOW_STICKY = new Set(['teams', 'history', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta', 'replays', 'seasonPrize']);
-const STICKY = ['pred', 'predPts', 'teams', 'feed', 'history', 'players', 'calendar', 'settings', 'results', 'seasonPrize', 'ready', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta', 'replays'];
+const STICKY = ['seasonClips', 'pred', 'predPts', 'teams', 'feed', 'history', 'players', 'calendar', 'settings', 'results', 'seasonPrize', 'ready', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta', 'replays'];
 // hall of fame across every career played on this device (the host's), merged with this game's seasons
 function hofList() {
   const G = App.G;
@@ -251,7 +251,7 @@ function snapshot() {
     phase: G.phase, code: G.code, online: App.online, round: G.round, calendar: G.calendar, settings: G.settings,
     players: G.players, ready: G.ready, feed: G.feed.slice(-40), results: G.results, history: G.history,
     season: G.season, seasonPrize: G.seasonPrize, market: G.market, staffMarket: G.staffMarket, news: G.news || [],
-    replays: G.replays || [], pred: G.pred || {}, predPts: G.predPts || {},
+    replays: G.replays || [], seasonClips: G.phase === 'final' ? G.seasonClips || [] : [], pred: G.pred || {}, predPts: G.predPts || {},
     press: G.press || null, dotd: G.dotd ? { ...G.dotd, shares: Sim.dotdShares(G) } : null, deals: G.deals || [], awards: G.awards || null, hall: G.hall || [], hof: hofList(),
     meta: { rules: G.rules || {}, ruleChanges: G.ruleChanges || [], retired: G.retired || [], retiredNow: G.retiredNow || [], alloc: Sim.compAlloc(G), perRace: +Sim.compPerRace(G).toFixed(1), capCar: Sim.capCar(G), capDrv: Sim.capDrv(G) },
     teams: G.teams.map((t) => ({ ...t, drivers: t.drivers.map((d) => ({ ...d })) })),
@@ -266,6 +266,12 @@ function hostTick() {
   lastTick = now;
   const G = App.G;
   if (G.phase !== 'race' && G.phase !== 'quali') return;
+  if (G.phase === 'race' && G.race.lights > 0) {                  // five red lights... and away we go
+    G.race.lights = Math.max(0, G.race.lights - dt);
+    if (!G.race.lights && G.race.goMsg) { Sim.feed(G, G.race.goMsg, 'sc'); G.race.goMsg = null; }
+    if (now - App.lastSent > 150) broadcast();
+    return;
+  }
   const before = G.phase;
   Sim.advance(G, dt);
   if (G.phase !== before) { changed(); return; }
@@ -497,6 +503,7 @@ function handleCmd(cmd, origin) {
       if (r.ok) Sim.feed(G, `🤝 ${r.msg}`, 'chat');
       break;
     }
+    case 'helmet': if (team && Sim.setHelmet(G, team.i, +cmd.di, cmd.h)) break; return;
     case 'livery': if (team && G.phase === 'hq' && Sim.setLivery(G, team.i, cmd.livery)) Sim.feed(G, cmd.livery && cmd.livery.reset ? `${team.name} go back to their original livery.` : `${team.name} unveil a new livery!`, 'chat'); break;
     case 'invest': if (team && G.phase === 'hq' && Sim.investNext(G, team.i)) Sim.feed(G, `${team.name} put money into next season's car.`, 'chat'); break;
     case 'nextseason': if (isHost && G.phase === 'final') Sim.startSeason(G, true); break;
@@ -1176,7 +1183,7 @@ const lvl3 = (v) => (v < 0.34 ? 0 : v < 0.67 ? 1 : 2);
 function topbar(center, right = '') {
   const s = S(), t = myTeams().find((x) => x.seat === App.seat) || myTeams()[0];
   return `<header class="tb">
-    <div class="tb-l">${quitBtn()}${s.phase !== 'lobby' ? '<button class="ib" data-act="standings" title="Standings">🏆</button>' : ''}${s.code ? `<span class="room">ROOM <b>${esc(s.code)}</b></span>` : ''}</div>
+    <div class="tb-l">${quitBtn()}${s.phase !== 'lobby' ? '<button class="ib" data-act="standings" title="Standings">🏆</button>' : ''}${soundBtn()}${s.code ? `<span class="room">ROOM <b>${esc(s.code)}</b></span>` : ''}</div>
     <div class="tb-c">${center ?? (t ? `<b class="tname">${esc(t.name).toUpperCase()}</b>` : '<b class="tname">BOX BOX</b>')}</div>
     <div class="tb-r">${right}${t ? `<div class="bal"><small>TEAM BALANCE</small><b>${money(t.money)}</b></div>` : ''}<div class="season"><b>Season</b><small>${s.phase === 'lobby' ? 'Setup' : `Round ${Math.min(s.round + 1, s.calendar.length)} / ${s.calendar.length}`}</small></div></div>
   </header>`;
@@ -1195,7 +1202,8 @@ function render() {
     const views = { lobby: renderLobby, hq: renderHQ, prerace: renderPrerace, results: renderResults, final: renderFinal };
     setHTML(root, views[phase]());
     if (phase === 'prerace') requestAnimationFrame(() => { const cv = $('#premap'); if (cv) drawMap(cv, s.race.ti, null, { mini: true }); });
-    if (phase === 'results') requestAnimationFrame(drawChart);
+    if (phase === 'results') requestAnimationFrame(() => { drawChart(); startCeremony(); });
+    if (phase === 'final' && App.reviewSeen !== (s.season || 1)) { App.reviewSeen = s.season || 1; setTimeout(openReview, 600); }
     if (phase === 'hq' && App.tab === 'dashboard') requestAnimationFrame(() => { const cv = $('#nextmap'); if (cv) drawMap(cv, s.calendar[s.round], null, { mini: true }); });
   }
   renderModal();
@@ -1412,7 +1420,7 @@ function hqDriverCards(t) {
     const mine = p.car == null || p.car === di, cost = Sim.trainCost(d, t);
     return `<section class="panel drvcard">
       <h4>DRIVER ${di + 1}</h4>
-      <div class="dhead"><div class="helmet" style="--c:${t.color};--a:${t.accent2}"></div><div><div class="dn">${esc(d.name)}</div><div class="dm">${esc(d.code)} · ${esc(t.name)}${driverOwner(t.i, di) ? ` · DRIVEN BY ${esc(driverOwner(t.i, di).toUpperCase())}` : ''}</div>
+      <div class="dhead"><div class="helmw">${helmetSVG(helmetOf(t, d), 58)}</div><div><div class="dn">${esc(d.name)}</div><div class="dm">${esc(d.code)} · ${esc(t.name)}${driverOwner(t.i, di) ? ` · DRIVEN BY ${esc(driverOwner(t.i, di).toUpperCase())}` : ''}</div>
         <div class="dm">${d.points} PTS · ${d.wins} WINS · ${d.podiums} PODIUMS · OVR ${ovr(d)}${ovrTrend(d)} · SALARY ${money(Sim.salaryOf(d))}/RACE</div>
         <div class="dm">AGE ${d.age || '?'} · MORALE ${moraleTag(d)} · CONTRACT ${d.contract ? `${d.contract.years} SEASON${d.contract.years === 1 ? '' : 'S'} LEFT` : '-'}${d.dotdS ? ` · DRIVER OF THE DAY ×${d.dotdS}` : ''}</div></div></div>
       <div class="train"><span class="gold">TRAIN DRIVER</span><small>CAP ${money(t.capDrv || 0)} / ${money(capD())} THIS SEASON</small><small>+1 to a skill · ${money(cost)} (gets dearer each session${t.staff.coach ? `, coach −${t.staff.coach * 10}%` : ''})</small></div>
@@ -1745,6 +1753,129 @@ const LIVERY_PRESETS = [
   { name: 'Carbon Black', pattern: 'split', body: '#121212', accent: '#2b2b2b', accent2: '#ffd400' },
   { name: 'Tropical', pattern: 'fade', body: '#00b38a', accent: '#ffe14d', accent2: '#ff4f8b' },
 ];
+/* ===================== sound =====================
+   Everything is synthesised live with Web Audio (no sound files): the engine note of the car the camera follows
+   (revs and gear changes from where it is on the lap), the start lights, team radio beeps, pit guns, the safety car
+   alarm, crowd noise, the chequered flag and a podium fanfare. 🔊 in the top bar mutes it. */
+const Snd = { on: store.get('boxbox.sound') !== '0', ctx: null, eng: null, seenFeed: 0, lastLight: 0, lastSC: false, lastPit: {}, rev: 0.3 };
+function sctx() {
+  if (!Snd.on) return null;
+  if (!Snd.ctx) {
+    try { const A = window.AudioContext || window.webkitAudioContext; Snd.ctx = new A(); Snd.out = Snd.ctx.createGain(); Snd.out.gain.value = 0.55; Snd.out.connect(Snd.ctx.destination); }
+    catch (e) { Snd.on = false; return null; }
+  }
+  if (Snd.ctx.state === 'suspended') Snd.ctx.resume();
+  return Snd.ctx;
+}
+function noiseBuf(ac) { if (Snd.nb) return Snd.nb; const b = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; return (Snd.nb = b); }
+function tone(f, dur, { type = 'sine', vol = 0.2, at = 0, slide = null, attack = 0.005 } = {}) {
+  const ac = sctx(); if (!ac) return;
+  const t0 = ac.currentTime + at, o = ac.createOscillator(), g = ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t0); if (slide) o.frequency.exponentialRampToValueAtTime(slide, t0 + dur);
+  g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(vol, t0 + attack); g.gain.exponentialRampToValueAtTime(0.0008, t0 + dur);
+  o.connect(g); g.connect(Snd.out); o.start(t0); o.stop(t0 + dur + 0.05);
+}
+function noise(dur, { f = 1000, q = 1, vol = 0.2, at = 0, type = 'bandpass', swell = false, f2 = null } = {}) {
+  const ac = sctx(); if (!ac) return;
+  const t0 = ac.currentTime + at, src = ac.createBufferSource(), bp = ac.createBiquadFilter(), g = ac.createGain();
+  src.buffer = noiseBuf(ac); src.loop = true; bp.type = type; bp.frequency.setValueAtTime(f, t0); if (f2) bp.frequency.exponentialRampToValueAtTime(f2, t0 + dur); bp.Q.value = q;
+  g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(vol, t0 + (swell ? dur * 0.4 : 0.01)); g.gain.exponentialRampToValueAtTime(0.0008, t0 + dur);
+  src.connect(bp); bp.connect(g); g.connect(Snd.out); src.start(t0); src.stop(t0 + dur + 0.05);
+}
+const SFX = {
+  light: () => tone(880, 0.22, { type: 'square', vol: 0.12 }),
+  go: () => { noise(2.4, { f: 400, q: 0.6, vol: 0.35, swell: true, type: 'lowpass', f2: 3000 }); noise(3.5, { f: 1200, q: 0.4, vol: 0.12, at: 0.2, swell: true }); },
+  radio: () => { noise(0.06, { f: 2500, q: 2, vol: 0.12 }); tone(1046, 0.07, { type: 'square', vol: 0.06, at: 0.05 }); tone(1318, 0.09, { type: 'square', vol: 0.06, at: 0.13 }); },
+  pit: () => { for (let i = 0; i < 4; i++) noise(0.18, { f: 3200 - i * 300, q: 3, vol: 0.18, at: 0.15 + i * 0.32 }); },
+  sc: () => { for (let i = 0; i < 3; i++) { tone(740, 0.22, { type: 'triangle', vol: 0.12, at: i * 0.5 }); tone(587, 0.22, { type: 'triangle', vol: 0.12, at: i * 0.5 + 0.25 }); } },
+  pass: () => tone(300, 0.35, { type: 'sawtooth', vol: 0.05, slide: 900 }),
+  crash: () => { noise(0.5, { f: 200, q: 0.7, vol: 0.4, type: 'lowpass' }); noise(0.9, { f: 2500, q: 0.8, vol: 0.12, at: 0.05 }); },
+  cheer: () => { noise(4.5, { f: 1500, q: 0.35, vol: 0.32, swell: true }); noise(4, { f: 600, q: 0.5, vol: 0.18, swell: true, at: 0.3 }); },
+  fanfare: () => {                                                  // an original little brass fanfare for the podium
+    const N = [[392, 0, 0.3], [523, 0.3, 0.3], [659, 0.6, 0.3], [784, 0.9, 0.8], [659, 1.7, 0.25], [784, 1.95, 1.2], [523, 3.2, 0.3], [659, 3.5, 0.3], [784, 3.8, 0.3], [1046, 4.1, 1.6]];
+    for (const [f, at, d] of N) { tone(f, d, { type: 'sawtooth', vol: 0.06, at, attack: 0.04 }); tone(f / 2, d, { type: 'triangle', vol: 0.08, at, attack: 0.04 }); }
+    [[262, 0.9], [349, 1.95], [392, 3.2], [523, 4.1]].forEach(([f, at]) => [1, 1.25, 1.5].forEach((m) => tone(f * m, 1.1, { type: 'triangle', vol: 0.035, at, attack: 0.08 })));
+  },
+  pop: () => { noise(0.08, { f: 900, q: 1, vol: 0.4, type: 'lowpass' }); noise(1.6, { f: 5000, q: 0.5, vol: 0.08, at: 0.05, swell: true }); },
+};
+// the engine note: a V6 hybrid buzz whose revs follow the car the camera is on (straights wind up through the gears,
+// corners drop the revs); the rest of the field and the crowd are a low rumble underneath
+function engineUpdate(v, live, phase) {
+  const ac = Snd.on ? sctx() : null;
+  const want = !!(ac && live && v && v.cars && (phase === 'race' || phase === 'quali') && !v.paused);
+  if (!want) { if (Snd.eng) { const e = Snd.eng; e.g.gain.setTargetAtTime(0, e.ac.currentTime, 0.15); e.ng.gain.setTargetAtTime(0, e.ac.currentTime, 0.15); setTimeout(() => { try { e.o1.stop(); e.o2.stop(); e.n.stop(); } catch (x) { /* already stopped */ } }, 600); Snd.eng = null; } return; }
+  if (!Snd.eng) {
+    const o1 = ac.createOscillator(), o2 = ac.createOscillator(), lp = ac.createBiquadFilter(), g = ac.createGain(), n = ac.createBufferSource(), nf = ac.createBiquadFilter(), ng = ac.createGain();
+    o1.type = 'sawtooth'; o2.type = 'square'; lp.type = 'lowpass'; lp.Q.value = 3; g.gain.value = 0;
+    o1.connect(lp); o2.connect(lp); lp.connect(g); g.connect(Snd.out);
+    n.buffer = noiseBuf(ac); n.loop = true; nf.type = 'bandpass'; nf.frequency.value = 500; nf.Q.value = 0.5; ng.gain.value = 0; n.connect(nf); nf.connect(ng); ng.connect(Snd.out);
+    o1.start(); o2.start(); n.start();
+    Snd.eng = { ac, o1, o2, lp, g, n, ng };
+  }
+  const e = Snd.eng, now = ac.currentTime, t = viewT();
+  let target = 0.25;
+  const fc = v.cars.find((c) => c.id === (Cam.mode === 'me' ? (myCars()[0] || {}).id : Cam.target)) || v.cars[0];
+  if (v.lights > 0) target = 0.28 + Math.random() * 0.12;            // revving on the grid
+  else if (fc && fc.st === 'run') {
+    const pr = phase === 'quali' ? qProgressCar(fc, t) : vProgress(fc, t), f = pr == null ? 0 : (((pr % 1) + 1) % 1);
+    const P = Sim.energyProfile26(TRACKS[v.ti]), b = Math.min(P.B - 1, Math.floor(f * P.B)), k = P.kind[b];
+    target = k === 1 ? 0.6 + 0.4 * (P.runPos[b] || 0) : k === 2 ? 0.35 : 0.5;
+    if (fc.pit || v.sc) target = Math.min(target, 0.32);
+  }
+  Snd.rev += (target - Snd.rev) * 0.08;
+  const gears = 8, x = Snd.rev * gears, gear = Math.min(gears, Math.floor(x) + 1), inGear = x - Math.floor(x);
+  const rpm = 0.55 + 0.45 * inGear, f0 = 95 + rpm * 230 + gear * 6;
+  e.o1.frequency.setTargetAtTime(f0, now, 0.03); e.o2.frequency.setTargetAtTime(f0 * 0.5, now, 0.03);
+  e.lp.frequency.setTargetAtTime(500 + rpm * 1900, now, 0.05);
+  e.g.gain.setTargetAtTime(0.045 + rpm * 0.03, now, 0.08);
+  e.ng.gain.setTargetAtTime(phase === 'race' ? 0.03 : 0.015, now, 0.3);
+}
+// one-off sounds from what's happening: new team radio, my pit stops, the safety car, crashes, the flag
+function soundEvents(s) {
+  if (!Snd.on) return;
+  const v = s.phase === 'race' ? s.race : null, mine = new Set(myCars().map((c) => c.id)), myT = new Set(myTeams().map((t) => t.i));
+  if (v && v.lights > 0) { const n = Math.min(5, Math.floor((5.2 - v.lights) / 0.8) + 1); if (n > Snd.lastLight && n <= 5) { SFX.light(); Snd.lastLight = n; } }
+  else if (v && Snd.lastLight === 5) { SFX.go(); Snd.lastLight = 6; }
+  if (!v) Snd.lastLight = 0;
+  if (v && v.cars) {
+    const scNow = !!(v.sc || v.vsc); if (scNow && !Snd.lastSC) SFX.sc(); Snd.lastSC = scNow;
+    for (const c of v.cars) if (mine.has(c.id) && c.pit && Snd.lastPit[c.id] !== c.lap) { Snd.lastPit[c.id] = c.lap; SFX.pit(); }
+  }
+  const fd = s.feed || []; let newest = Snd.seenFeed;
+  for (const f of fd) {
+    if (!(f.id > Snd.seenFeed)) continue; newest = Math.max(newest, f.id);
+    if (Snd.seenFeed === 0) continue;                                // don't replay the backlog on join
+    if (f.k === 'radio' || (f.to != null && myT.has(f.to))) SFX.radio();
+    else if (/CHEQUERED FLAG/.test(f.txt)) SFX.cheer();
+    else if (/crashed out|IN THE WALL|CONTACT!/.test(f.txt)) SFX.crash();
+  }
+  Snd.seenFeed = newest || Snd.seenFeed || 1;
+}
+function soundBtn() { return `<button class="ib snd" data-act="sound" title="${Snd.on ? 'Mute' : 'Sound on'}">${Snd.on ? '🔊' : '🔇'}</button>`; }
+
+// helmet drawing (side view), used in the designer, the driver cards, the podium and the season review
+let helmetN = 0;
+function helmetOf(t, d) { return (d && d.helmet) || Sim.defaultHelmet(t || {}, d || {}); }
+function helmetSVG(H, size = 64, extra = '') {
+  const id = 'hm' + ++helmetN, c1 = H.c1, c2 = H.c2, c3 = H.c3;
+  const pat = {
+    stripe: `<rect x="0" y="36" width="100" height="9" fill="${c2}"/><rect x="0" y="45" width="100" height="3" fill="${c3}"/>`,
+    halo: `<path d="M0 0H100V26C70 18 35 18 0 30Z" fill="${c2}"/><path d="M0 30C35 18 70 18 100 26V30C70 22 35 22 0 34Z" fill="${c3}"/>`,
+    split: `<path d="M0 0H62L28 80H0Z" fill="${c2}"/><path d="M62 0H68L34 80H28Z" fill="${c3}"/>`,
+    chevron: `<path d="M8 40L34 18L60 40L60 50L34 28L8 50Z" fill="${c2}"/><path d="M8 54L34 32L60 54L60 60L34 38L8 60Z" fill="${c3}"/>`,
+    flame: `<path d="M0 62C14 52 18 40 30 44C24 34 36 26 44 30C42 22 54 18 58 26C62 18 72 22 70 32C80 30 84 40 78 48C90 46 96 56 100 62V80H0Z" fill="${c2}"/><path d="M0 70C16 62 26 56 40 60C46 52 60 52 66 60C76 56 88 60 100 70V80H0Z" fill="${c3}"/>`,
+    stars: `${[[22, 26, 7], [44, 16, 5], [34, 50, 6], [64, 58, 5], [16, 46, 4]].map(([x, y, r]) => `<path d="M${x} ${y - r}L${x + r * 0.3} ${y - r * 0.3}L${x + r} ${y}L${x + r * 0.3} ${y + r * 0.3}L${x} ${y + r}L${x - r * 0.3} ${y + r * 0.3}L${x - r} ${y}L${x - r * 0.3} ${y - r * 0.3}Z" fill="${c2}"/>`).join('')}<rect x="0" y="64" width="100" height="4" fill="${c3}"/>`,
+    dots: `${Array.from({ length: 14 }, (_, i) => `<circle cx="${8 + (i % 5) * 13 + (Math.floor(i / 5) % 2) * 6}" cy="${18 + Math.floor(i / 5) * 14}" r="${3.4 - Math.floor(i / 5) * 0.6}" fill="${i % 3 ? c2 : c3}"/>`).join('')}`,
+    wave: `<path d="M0 40C20 30 35 50 55 40C70 33 85 44 100 38V50C85 56 70 45 55 52C35 62 20 42 0 52Z" fill="${c2}"/><path d="M0 56C20 46 35 66 55 56C70 49 85 60 100 54V58C85 64 70 53 55 60C35 70 20 50 0 60Z" fill="${c3}"/>`,
+  }[H.p] || '';
+  return `<svg class="hsvg" ${extra} width="${size}" height="${Math.round(size * 0.8)}" viewBox="0 0 100 80" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="${id}"><path d="M8 56C6 28 26 6 54 6C80 6 96 24 96 48V60C96 67 91 72 84 72H22C14 72 9 66 8 56Z"/></clipPath>
+    <linearGradient id="${id}g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".35"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".35"/></linearGradient></defs>
+    <g clip-path="url(#${id})"><rect width="100" height="80" fill="${c1}"/>${pat}<rect width="100" height="80" fill="url(#${id}g)"/></g>
+    <path d="M8 56C6 28 26 6 54 6C80 6 96 24 96 48V60C96 67 91 72 84 72H22C14 72 9 66 8 56Z" fill="none" stroke="#000" stroke-opacity=".5" stroke-width="2"/>
+    <path d="M54 30H94C95.5 35 96 40 96 46H62C56 46 52 40 54 30Z" fill="${H.v}" stroke="#000" stroke-opacity=".6" stroke-width="1.5"/><path d="M58 33H90" stroke="#fff" stroke-opacity=".35" stroke-width="2"/>
+    <rect x="18" y="72" width="62" height="5" rx="2" fill="#111"/>
+    ${H.n ? `<text x="30" y="64" font-family="Montserrat, sans-serif" font-weight="900" font-size="15" fill="${c3}" stroke="${c2}" stroke-width=".8">${H.n}</text>` : ''}</svg>`;
+}
 function curLivery() {
   const t = myTeams().find((x) => x.seat === App.seat) || myTeams()[0];
   return App.liv || (t && t.livery) || { pattern: 'classic', body: t ? t.body : '#e10600', accent: t ? t.accent : '#111111', accent2: t ? t.accent2 : '#ffffff' };
@@ -1758,8 +1889,22 @@ function hqLivery(t) {
       <button class="btn green big full" data-livsave="1" data-seat="${t.seat}">SAVE LIVERY</button>
       <button class="btn dark full" data-livreset="1" data-seat="${t.seat}" style="margin-top:8px" ${!t.livery && !App.liv ? 'disabled' : ''}>RESET TO ORIGINAL LIVERY</button>
       <p class="hint">Your livery shows on track, in the lobby and on the podium for everyone in the room.</p></section>
-    <section class="panel"><h4>SPECIAL LIVERIES</h4>${LIVERY_PRESETS.map((p, i) => `<button class="preset" data-livpre="${i}"><img src="${carImg(t.i, p)}" alt=""><b>${esc(p.name)}</b></button>`).join('')}</section></div>`;
+    <section class="panel"><h4>SPECIAL LIVERIES</h4>${LIVERY_PRESETS.map((p, i) => `<button class="preset" data-livpre="${i}"><img src="${carImg(t.i, p)}" alt=""><b>${esc(p.name)}</b></button>`).join('')}</section></div>
+    ${helmetDesigner(t)}`;
 }
+function helmetDesigner(t) {
+  const seats = myDriversIn(t), di = App.hdi != null && seats.some((x) => x.di === App.hdi) ? App.hdi : (seats[0] || { di: 0 }).di, d = t.drivers[di];
+  const H = (App.helm && App.helm.di === di && App.helm.ti === t.i ? App.helm.h : null) || helmetOf(t, d);
+  return `<section class="panel helmd"><h4>🪖 HELMET DESIGNER</h4>
+    <div class="setting"><span>DRIVER</span>${seats.map(({ d: x, di: k }) => `<button class="chip ${k === di ? 'on' : ''}" data-hdi="${k}">${esc(x.name)}</button>`).join('')}</div>
+    <div class="hgrid"><div class="hprev">${helmetSVG(H, 230, 'id="hprev"')}</div>
+    <div><div class="setting"><span>DESIGN</span>${Sim.HELMET_PATTERNS.map((k) => `<button class="chip ${H.p === k ? 'on' : ''}" data-hpat="${k}">${k.toUpperCase()}</button>`).join('')}</div>
+      <div class="setting"><span>COLOURS</span>${[['c1', 'BASE'], ['c2', 'MAIN STRIPE'], ['c3', 'DETAIL'], ['v', 'VISOR']].map(([k, l]) => `<label class="col">${l}<input type="color" data-hcol="${k}" value="${H[k]}"></label>`).join('')}
+        <label class="col">NUMBER<input type="number" min="0" max="99" data-hnum="1" value="${H.n || 0}"></label></div>
+      <button class="btn green big full" data-hsave="${di}" data-seat="${t.seat}">SAVE ${esc(d.name.toUpperCase())}'S HELMET</button>
+      <p class="hint">Helmets show on the podium, in the season review and on the driver cards, for everyone in the room.</p></div></div></section>`;
+}
+function myDriversIn(t) { const cars = myCars().filter((c) => c.ti === t.i); return (cars.length ? cars : t.drivers.map((d, di) => ({ di }))).map((c) => ({ d: t.drivers[c.di], di: c.di })); }
 function hqStaff(t) {
   return `<div class="grid21"><section class="panel"><h4>STAFF</h4>
     ${Object.entries(STAFF).map(([k, st]) => { const lv = t.staff[k] || 0; return `<div class="part staff">
@@ -1890,7 +2035,7 @@ function renderLive() {
     camMode(myCars().length ? 'me' : 'tv');
     root.innerHTML = `
     <div class="live">
-      <aside class="tower"><div class="twh">${quitBtn()}<button class="ib" data-act="standings" title="Standings">🏆</button>${s.code ? `<span class="room">ROOM <b>${esc(s.code)}</b></span>` : ''}</div>
+      <aside class="tower"><div class="twh">${quitBtn()}<button class="ib" data-act="standings" title="Standings">🏆</button>${soundBtn()}${s.code ? `<span class="room">ROOM <b>${esc(s.code)}</b></span>` : ''}</div>
         ${quali ? '' : '<div class="gapsel"><span>GAP</span>' + [['leader', 'LEADER'], ['ahead', 'AHEAD'], ['behind', 'BEHIND']].map(([k, l]) => `<button data-gapmode="${k}">${l}</button>`).join('') + '</div>'}
         <div id="tower"></div></aside>
       <main class="stage">
@@ -1930,7 +2075,9 @@ function renderLive() {
   } else {
     const lapPct = Sim.clamp((v.lap - 1 + (v.cars[0] ? (vProgress(v.cars[0], t) % 1) : 0)) / v.laps, 0, 1);
     const flag = v.over ? ['chq', 'CHEQUERED FLAG'] : v.sc ? ['sc', v.scCar === false ? 'SAFETY CAR DEPLOYED' : 'SAFETY CAR'] : v.vsc ? ['sc', 'VIRTUAL SAFETY CAR'] : v.lap >= v.laps ? ['final', 'FINAL LAP'] : v.countdown > 0 ? ['wait', 'FORMATION'] : ['green', 'GREEN FLAG'];
-    setHTML($('#hud'), `<div class="hbox lapbox"><small>LAP</small><b>${Math.max(1, v.lap)}<span>/${v.laps}</span></b><i class="pbar"><i style="width:${(lapPct * 100).toFixed(1)}%"></i></i></div>
+    const gl = v.lights > 0 ? Math.min(5, Math.floor((5.2 - v.lights) / 0.8) + 1) : 0;
+    const gantry = v.lights > 0 || (v.lap === 0 && t < 4) ? `<div class="gantry ${v.lights > 0 ? '' : 'out'}">${[1, 2, 3, 4, 5].map((k) => `<i class="${k <= gl ? 'on' : ''}"><b></b><b></b></i>`).join('')}<span>${v.lights > 0 ? '' : 'LIGHTS OUT AND AWAY WE GO!'}</span></div>` : '';
+    setHTML($('#hud'), `${gantry}<div class="hbox lapbox"><small>LAP</small><b>${Math.max(1, v.lap)}<span>/${v.laps}</span></b><i class="pbar"><i style="width:${(lapPct * 100).toFixed(1)}%"></i></i></div>
       <div class="hbox flag ${flag[0]}">${flag[1]}</div>
       <div class="hbox gpb"><b>${esc(tr.gp)}</b><small>${esc(tr.name)} · ROUND ${s.round + 1}/${s.calendar.length} · ${Sim.degClass(tr).toUpperCase()} TYRE WEAR</small></div>${wx}${speeds}`);
   }
@@ -2296,14 +2443,113 @@ function playersTable(compact) {
 }
 
 // podium ceremony: the top three rise onto the steps, confetti, champagne, then on to the results
+// the podium celebration: steps rise, the top three walk out in their helmets, the anthem fanfare, trophies are
+// lifted P3, P2, then the winner, and then the champagne goes everywhere
+const TROPHY = (c1, c2) => `<svg viewBox="0 0 60 80" class="trs"><path d="M12 6H48V20C48 34 40 42 30 42C20 42 12 34 12 20Z" fill="${c1}" stroke="${c2}" stroke-width="2"/><path d="M12 10C2 10 2 26 14 28M48 10C58 10 58 26 46 28" fill="none" stroke="${c1}" stroke-width="4"/><rect x="26" y="42" width="8" height="16" fill="${c1}"/><rect x="16" y="58" width="28" height="7" rx="2" fill="${c2}"/><rect x="12" y="65" width="36" height="9" rx="2" fill="#2a2a2a"/><path d="M20 12H24V28C24 31 21 31 20 28Z" fill="#fff" opacity=".45"/></svg>`;
+const BOTTLE = `<svg viewBox="0 0 24 70" class="bot"><path d="M9 2H15V16C15 20 21 22 21 30V66C21 68 19 69 17 69H7C5 69 3 68 3 66V30C3 22 9 20 9 16Z" fill="#0d4d2c" stroke="#062b18"/><rect x="8.5" y="2" width="7" height="12" fill="#d8b24a"/><rect x="5" y="36" width="14" height="14" fill="#f2e6c0"/><path d="M6 33H18" stroke="#d8b24a" stroke-width="2"/></svg>`;
+const SUIT = (c, a) => `<svg viewBox="0 0 80 90" class="suit"><path d="M18 20C18 10 62 10 62 20L68 60C68 64 64 66 60 64L56 46V88H24V46L20 64C16 66 12 64 12 60Z" fill="${c}"/><path d="M36 14H44L43 88H37Z" fill="${a}" opacity=".85"/><path d="M18 22L12 60M62 22L68 60" stroke="${a}" stroke-width="3" opacity=".6"/><rect x="26" y="30" width="10" height="5" rx="1" fill="#fff" opacity=".8"/><rect x="45" y="30" width="10" height="5" rx="1" fill="#fff" opacity=".8"/></svg>`;
 function ceremonyHTML(tr, pod, key) {
-  const conf = Array.from({ length: 70 }, (_, i) => `<i style="left:${(i * 37) % 100}%;background:${['#e10600', '#ffd400', '#fff', '#00d2be', '#ff8000', pod[0].color][i % 6]};animation-delay:${((i * 0.13) % 3).toFixed(2)}s;animation-duration:${(2.6 + (i % 7) * 0.35).toFixed(2)}s"></i>`).join('');
-  const step = (i) => `<div class="cs s${i + 1}" style="--c:${pod[i].color}"><div class="cd"><img src="${carImg(pod[i].ti)}" alt=""><b>${esc(pod[i].name)}</b><small>${esc(pod[i].team)}</small>${i === 0 ? '<span class="bub">🍾</span>' : ''}</div><div class="blk"><span>${i + 1}</span></div></div>`;
-  return `<div class="cere" data-pod="${key}"><div class="conf">${conf}</div>
-    <div class="cbox"><h2>🏆 ${esc(tr.gp).toUpperCase()} PODIUM</h2>
-      <p class="anth">🎵 The anthem plays for <b>${esc(pod[0].name)}</b> and <b>${esc(pod[0].team)}</b></p>
+  const s = S(), conf = Array.from({ length: 90 }, (_, i) => `<i style="left:${(i * 37) % 100}%;background:${['#e10600', '#ffd400', '#fff', '#00d2be', '#ff8000', pod[0].color][i % 6]};animation-delay:${(3 + ((i * 0.13) % 3)).toFixed(2)}s;animation-duration:${(2.6 + (i % 5) * 0.5).toFixed(1)}s"></i>`).join('');
+  const team = (r) => s.teams[r.ti] || {}, drv = (r) => (team(r).drivers || [])[r.di];
+  const MET = [['#ffd400', '#a07800'], ['#d9dde3', '#8a8f96'], ['#d98a4a', '#7a4a20']];
+  const step = (i) => { const r = pod[i], t = team(r); return `<div class="cs s${i + 1}" style="--c:${r.color};--a:${t.accent2 || '#fff'}">
+      <div class="pdrv" data-pi="${i}"><div class="ptro">${TROPHY(MET[i][0], MET[i][1])}</div>
+        <div class="phel">${helmetSVG(helmetOf(t, drv(r)), i === 0 ? 92 : 78)}</div>${SUIT(r.color, t.accent2 || '#ffffff')}<div class="pbot">${BOTTLE}</div></div>
+      <div class="pname"><b>${esc(r.name)}</b><small>${esc(r.team)}${i === 0 ? '' : ` · ${esc(r.gap || '')}`}</small></div>
+      <div class="pstep"><span>${i + 1}</span></div></div>`; };
+  return `<div class="cere podc" data-pod="${key}"><div class="crowd"></div><div class="beams"><i></i><i></i><i></i></div><div class="conf">${conf}</div><canvas id="champ"></canvas>
+    <div class="cbox"><h2>🏆 ${esc(tr.gp).toUpperCase()}</h2>
+      <p class="anth">🎵 The anthem plays for <b>${esc(pod[0].name)}</b> · Constructors' trophy to <b style="color:${pod[0].color}">${esc(pod[0].team)}</b></p>
       <div class="steps">${step(1)}${step(0)}${step(2)}</div>
       <button class="btn" data-act="podclose">CONTINUE TO RESULTS</button></div></div>`;
+}
+/* ---------- season review: the year in a few minutes ---------- */
+const REV = { i: 0, raf: null, slides: [], playing: true, at: 0 };
+function reviewSlides() {
+  const s = S(), H = (s.history || []).filter((h) => h.rows && h.rows[0] && !Array.isArray(h.rows[0])).map((h) => ({ ...h, gp: (TRACKS[h.ti] || {}).gp || '' }));
+  const drivers = s.teams.flatMap((t) => t.drivers.map((d, di) => ({ d, t, di }))).sort((a, b) => b.d.points - a.d.points || (b.d.wins || 0) - (a.d.wins || 0));
+  const teams = s.teams.slice().sort((a, b) => b.points - a.points), champ = drivers[0], season = s.season || 1;
+  const winners = H.map((h) => { const w = h.rows.find((r) => r.pos === 1); const t = w ? s.teams[w.ti] : null; return { gp: (h.gp || '').replace(' GP', ''), code: w ? w.code : '-', color: t ? t.color : '#555' }; });
+  const uniq = new Set(winners.map((w) => w.code)).size;
+  const per = (f) => { const m = {}; for (const h of H) for (const r of h.rows) m[r.code] = (m[r.code] || 0) + f(r); return Object.entries(m).sort((a, b) => b[1] - a[1]); };
+  const byCode = Object.fromEntries(drivers.map((x) => [x.d.code, x]));
+  const comeback = H.flatMap((h) => h.rows.filter((r) => !r.st && r.g).map((r) => ({ code: r.code, gain: r.g - r.pos, gp: h.gp, pos: r.pos }))).sort((a, b) => b.gain - a.gain)[0];
+  const stat = (label, list, unit) => list[0] ? `<div class="rstat"><small>${label}</small><div class="rhel">${helmetSVG(helmetOf(byCode[list[0][0]]?.t, byCode[list[0][0]]?.d), 64)}</div><b>${esc(byCode[list[0][0]]?.d.name || list[0][0])}</b><em>${list[0][1]} ${unit}</em></div>` : '';
+  const slides = [];
+  slides.push({ d: 5, html: `<div class="rintro"><small>BOX BOX</small><h1>SEASON ${season}<br>REVIEW</h1><p>${H.length} grands prix · ${uniq} different winners</p></div>`, sfx: 'fanfare' });
+  slides.push({ d: 7, html: `<div class="rchamp" style="--c:${champ.t.color}"><small>WORLD CHAMPION</small><div class="rbig">${helmetSVG(helmetOf(champ.t, champ.d), 220)}</div><h1>${esc(champ.d.name)}</h1>
+      <p>${esc(champ.t.name)} · <b>${champ.d.points} pts</b> · ${champ.d.wins || 0} wins · ${champ.d.podiums || 0} podiums</p><p class="rcons">CONSTRUCTORS' CHAMPIONS: <b style="color:${teams[0].color}">${esc(teams[0].name)}</b> · ${teams[0].points} pts</p></div>`, sfx: 'cheer' });
+  slides.push({ d: Math.max(6, winners.length * 0.35 + 3), html: `<div class="rwin"><h2>EVERY WINNER</h2><div class="rgrid">${winners.map((w, i) => `<div style="--c:${w.color};animation-delay:${(i * 0.3).toFixed(1)}s"><small>R${i + 1} ${esc(w.gp)}</small><b>${esc(w.code)}</b></div>`).join('')}</div></div>` });
+  const clips = (s.seasonClips || []).slice().sort((a, b) => b.score - a.score).slice(0, 6).sort((a, b) => a.round - b.round);
+  if (clips.length) slides.push({ d: 3, html: `<div class="rintro"><small>THE MOMENTS</small><h1>BEST OF THE SEASON</h1></div>` });
+  for (const c of clips) slides.push({ clip: c, d: Math.min(16, (c.frames.t[c.frames.t.length - 1] - c.frames.t[0]) / Sim.SIM_RATE / 1.6 + 1.5), html: `<div class="rclip"><canvas id="revcv"></canvas><div class="rcap"><small>ROUND ${c.round + 1} · ${esc(c.gp).toUpperCase()}</small><b>${esc(c.title || '')}</b></div></div>` });
+  slides.push({ d: 8, html: `<div class="rstats"><h2>THE NUMBERS</h2><div class="rsgrid">${stat('MOST WINS', per((r) => (r.pos === 1 && !r.st ? 1 : 0)), 'wins')}${stat('MOST POLES', per((r) => (r.q === 1 ? 1 : 0)), 'poles')}${stat('MOST LAPS LED', per((r) => r.led || 0), 'laps')}${stat('MOST OVERTAKES', per((r) => r.pa || 0), 'passes')}${stat('FASTEST LAPS', per((r) => r.fl || 0), 'fastest laps')}
+      ${comeback && comeback.gain > 0 ? `<div class="rstat"><small>DRIVE OF THE YEAR</small><div class="rhel">${helmetSVG(helmetOf(byCode[comeback.code]?.t, byCode[comeback.code]?.d), 64)}</div><b>${esc(byCode[comeback.code]?.d.name || comeback.code)}</b><em>P${comeback.pos + comeback.gain} → P${comeback.pos} at the ${esc(comeback.gp)}</em></div>` : ''}</div></div>` });
+  const mine = s.teams.filter((t) => t.owner);
+  if (mine.length) slides.push({ d: 7, html: `<div class="rmine"><h2>YOUR SEASON</h2>${mine.map((t) => { const pos = teams.indexOf(t) + 1, best = Math.min(...H.flatMap((h) => h.rows.filter((r) => r.ti === t.i && !r.st).map((r) => r.pos)), 99); const w = H.reduce((a, h) => a + h.rows.filter((r) => r.ti === t.i && r.pos === 1 && !r.st).length, 0), p = H.reduce((a, h) => a + h.rows.filter((r) => r.ti === t.i && r.pos <= 3 && !r.st).length, 0);
+      return `<div class="rteam" style="--c:${t.color}"><b>${esc(t.name)}</b><span>P${pos} in the constructors · ${t.points} pts</span><span>${w} wins · ${p} podiums · best finish ${best < 99 ? 'P' + best : '-'}</span><span>${t.drivers.map((d) => `${helmetSVG(helmetOf(t, d), 40)} ${esc(d.name)} ${d.points} pts`).join(' &nbsp; ')}</span></div>`; }).join('')}</div>` });
+  slides.push({ d: 9, html: `<div class="rfinal"><h2>FINAL STANDINGS</h2><div class="rcols"><div>${drivers.slice(0, 5).map((x, i) => `<div class="rrow" style="--c:${x.t.color};animation-delay:${(i * 0.25).toFixed(2)}s"><span>${i + 1}</span>${helmetSVG(helmetOf(x.t, x.d), 34)}<b>${esc(x.d.name)}</b><em>${x.d.points}</em></div>`).join('')}</div>
+      <div>${teams.slice(0, 5).map((t, i) => `<div class="rrow" style="--c:${t.color};animation-delay:${(i * 0.25 + 0.4).toFixed(2)}s"><span>${i + 1}</span><b>${esc(t.name)}</b><em>${t.points}</em></div>`).join('')}</div></div><p class="rsee">SEE YOU IN SEASON ${season + 1} 🏁</p></div>`, sfx: 'cheer' });
+  return slides;
+}
+function openReview() {
+  closeReview();
+  REV.slides = reviewSlides(); REV.i = 0; REV.playing = true;
+  const el = document.createElement('div'); el.className = 'review'; el.id = 'review';
+  el.innerHTML = `<div class="rstage" id="rstage"></div><div class="rbar"><button data-rev="prev">◀</button><button data-rev="play" id="revplay">❚❚</button><button data-rev="next">▶</button><div class="rdots" id="rdots"></div><button data-rev="close">✕ CLOSE</button></div>`;
+  document.body.appendChild(el);
+  el.addEventListener('click', (e) => { const b = e.target.closest('[data-rev]'); if (!b) return; const k = b.dataset.rev; if (k === 'close') return closeReview(); if (k === 'play') { REV.playing = !REV.playing; b.textContent = REV.playing ? '❚❚' : '▶'; return; } showSlide(REV.i + (k === 'next' ? 1 : -1)); });
+  showSlide(0);
+  const loop = (now) => {
+    if (!document.getElementById('review')) return;
+    const sl = REV.slides[REV.i], dt = Math.min(0.1, (now - (REV.last || now)) / 1000); REV.last = now;
+    if (REV.playing) REV.at += dt;
+    if (sl && sl.clip) drawReviewClip(sl.clip);
+    if (sl && REV.at > sl.d) { if (REV.i < REV.slides.length - 1) showSlide(REV.i + 1); else REV.playing = false; }
+    REV.raf = requestAnimationFrame(loop);
+  };
+  REV.raf = requestAnimationFrame(loop);
+}
+function showSlide(i) {
+  REV.i = Math.max(0, Math.min(REV.slides.length - 1, i)); REV.at = 0; REV.cam = {}; REV.snap = true;
+  const sl = REV.slides[REV.i], st = document.getElementById('rstage'); if (!st) return;
+  st.innerHTML = `<div class="rslide">${sl.html}</div>`;
+  const dots = document.getElementById('rdots'); if (dots) dots.innerHTML = REV.slides.map((_, k) => `<i class="${k === REV.i ? 'on' : ''}"></i>`).join('');
+  if (sl.sfx && SFX[sl.sfx]) SFX[sl.sfx]();
+}
+function drawReviewClip(c) {
+  const cv = document.getElementById('revcv'); if (!cv) return;
+  const T = c.frames.t, t0 = T[0], t1 = T[T.length - 1], tt = Math.min(t1, t0 + REV.at * Sim.SIM_RATE * 1.6 * (Math.abs(t0 + REV.at * Sim.SIM_RATE * 1.6 - c.t0) < 3 ? 0.7 : 1));
+  drawMap(cv, c.ti, rpCarsAt(c, tt), { replay: true, t: tt, fx: c.fx, speed: 1, follow: c.focus, zoom: 7, rcam: REV.cam, snap: REV.snap, phase: 'race' });
+  REV.snap = false;
+}
+function closeReview() { const el = document.getElementById('review'); if (el) el.remove(); if (REV.raf) cancelAnimationFrame(REV.raf); REV.raf = null; }
+
+// champagne: spray from each bottle in arcs over the others and into the crowd
+function startCeremony() {
+  const el = document.querySelector('.podc'); if (!el || el.dataset.go) return;
+  el.dataset.go = '1';
+  const timers = [setTimeout(() => SFX.fanfare(), 1300), setTimeout(() => SFX.cheer(), 2800), setTimeout(() => SFX.pop(), 5600), setTimeout(() => SFX.cheer(), 6000)];
+  const cv = el.querySelector('#champ'), ctx = cv.getContext('2d'), P = [];
+  const fit = () => { cv.width = innerWidth; cv.height = innerHeight; }; fit();
+  const t0 = performance.now();
+  const loop = (now) => {
+    if (!document.body.contains(el)) { timers.forEach(clearTimeout); return; }
+    const t = (now - t0) / 1000; ctx.clearRect(0, 0, cv.width, cv.height);
+    if (t > 5.6 && t < 13) el.querySelectorAll('.pbot').forEach((b, i) => {
+      const r = b.getBoundingClientRect(), x = r.left + r.width * 0.5, y = r.top + 4, dir = i === 1 ? -1 : 1, wob = Math.sin(t * 3 + i) * 0.5;
+      for (let k = 0; k < 7; k++) P.push({ x, y, vx: (dir * (2 + Math.random() * 5) + wob * 3), vy: -(7 + Math.random() * 6), life: 1, r: 1 + Math.random() * 2.6, foam: Math.random() < 0.3 });
+    });
+    for (let i = P.length - 1; i >= 0; i--) {
+      const p = P[i]; p.vy += 0.28; p.x += p.vx; p.y += p.vy; p.life -= 0.012;
+      if (p.life <= 0 || p.y > cv.height) { P.splice(i, 1); continue; }
+      ctx.globalAlpha = Math.max(0, p.life); ctx.fillStyle = p.foam ? '#fffbe8' : '#f7dc6f';
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (p.foam ? 1.8 : 1), 0, 7); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    if (t < 16 || P.length) requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
 }
 function renderResults() {
   const s = S(), r = s.results, tr = TRACKS[r.ti];
@@ -2410,6 +2656,7 @@ function renderFinal() {
       ${coop ? `<h1>${won ? 'YOU BEAT THE AI! 🏆' : 'THE AI WINS THIS TIME'}</h1><p>PLAYERS ${total} PTS · ${esc(ai[0] ? ai[0].name : '')} ${ai[0] ? ai[0].points : 0} PTS</p>` : ''}
       <h2>${esc(drivers[0].name)}</h2><p>DRIVERS' CHAMPION · ${esc(drivers[0].t.name)} · ${drivers[0].points} PTS</p>
       <p>CONSTRUCTORS' CHAMPION: <b style="color:${teams[0].color}">${esc(teams[0].name)}</b></p>
+      <button class="btn green big revbtn" data-act="review">🎬 WATCH THE SEASON ${s.season || 1} REVIEW</button>
       ${!coop && humans.length ? `<h3>BRAGGING RIGHTS</h3>${playersTable()}` : ''}
       ${isHost() ? `<div class="finbtns"><button class="btn green big" data-act="nextseason">START SEASON ${(s.season || 1) + 1} · KEEP CAREER</button><button class="btn dark" data-act="newseason">NEW GAME FROM SCRATCH</button></div>` : '<p class="hint">Waiting for the host to start the next season…</p>'}
     </div>
@@ -2426,6 +2673,7 @@ function renderFinal() {
 // on a button that was just replaced. The change also shows immediately instead of after the host's next update.
 const FAST = '[data-ers],[data-otarm],[data-cmpref],[data-cmpmine],[data-cmpclear],[data-qtow],[data-order],[data-side],[data-qstay],[data-mode],[data-next],[data-box],[data-cancel],[data-qrun],[data-qtyre],[data-qmode],[data-speed],[data-act="pause"],[data-cam],[data-gapmode],.tr[data-follow],.bt[data-follow],.follow';
 let fastPress = { el: null, at: 0 };
+document.addEventListener('pointerdown', () => { if (Snd.on && (!Snd.ctx || Snd.ctx.state !== 'running')) sctx(); }, { capture: true });
 document.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
   const b = e.target.closest(FAST);
@@ -2487,6 +2735,9 @@ function handlePress(b, e) {
   if (d.press != null) return act({ t: 'press', i: +d.press, seat });
   if (d.dotd != null) return act({ t: 'dotd', id: +d.dotd, seat });
   if (d.chart) { App.chart = d.chart; App.built = null; render(); return; }
+  if (d.hdi != null) { App.hdi = +d.hdi; App.helm = null; App.built = null; render(); return; }
+  if (d.hpat) { const t = myTeams().find((x) => x.seat === seat) || myTeams()[0]; const di = App.hdi ?? myDriversIn(t)[0].di; const cur = (App.helm && App.helm.di === di && App.helm.ti === t.i) ? App.helm.h : helmetOf(t, t.drivers[di]); App.helm = { ti: t.i, di, h: { ...cur, p: d.hpat } }; App.built = null; render(); return; }
+  if (d.hsave != null) { const t = myTeams().find((x) => x.seat === seat) || myTeams()[0]; const di = +d.hsave; const h = (App.helm && App.helm.di === di && App.helm.ti === t.i) ? App.helm.h : helmetOf(t, t.drivers[di]); App.helm = null; toast('Helmet saved'); return act({ t: 'helmet', di, h, seat }); }
   if (d.predslot != null) { const sel = [0, 1, 2].map((k) => { const el = document.querySelector(`[data-predpick="${k}"]`); return el ? +el.value : -1; }); if (sel.some((v) => v < 0) || new Set(sel).size < 3) return toast('Pick three different drivers.'); return act({ t: 'pred', picks: sel, seat }); }
   if (d.acad != null) return act({ t: 'acad', mi: +d.acad, seat });
   if (d.acadrel != null) return act({ t: 'acadrel', ai: +d.acadrel, seat });
@@ -2556,6 +2807,8 @@ function handlePress(b, e) {
   switch (d.act) {
     case 'start': case 'go': case 'pause': case 'unpick': case 'newseason': case 'nextseason': return act({ t: d.act });
     case 'ready': return act({ t: 'ready', seat });
+    case 'review': openReview(); return;
+    case 'sound': Snd.on = !Snd.on; store.set('boxbox.sound', Snd.on ? '1' : '0'); if (Snd.on) { sctx(); SFX.radio(); } else engineUpdate(null, false); App.built = null; render(); return;
     case 'spectate': return act({ t: 'spectate', seat });
     case 'addlocal': { const n = $('#lname').value.trim(); act({ t: 'addlocal', name: n || undefined }); return; }
     case 'standings': App.modal = App.modal ? null : 'standings'; renderModal(); return;
@@ -2574,6 +2827,15 @@ function handlePress(b, e) {
     default:
   }
 }
+document.addEventListener('input', (e) => {
+  const ds = e.target.dataset || {};
+  if (ds.hcol || ds.hnum) {
+    const t = myTeams().find((x) => x.seat === App.seat) || myTeams()[0]; if (!t) return;
+    const di = App.hdi ?? myDriversIn(t)[0].di, cur = (App.helm && App.helm.di === di && App.helm.ti === t.i) ? App.helm.h : helmetOf(t, t.drivers[di]);
+    App.helm = { ti: t.i, di, h: { ...cur, ...(ds.hcol ? { [ds.hcol]: e.target.value } : { n: +e.target.value || 0 }) } };
+    const pv = document.querySelector('.hprev'); if (pv) pv.innerHTML = helmetSVG(App.helm.h, 230, 'id="hprev"');
+  }
+});
 document.addEventListener('input', (e) => { const k = e.target.dataset && e.target.dataset.livcol; if (k) { App.liv = { ...curLivery(), [k]: e.target.value }; const img = document.querySelector('.livprev'); const tm = myTeams().find((x) => x.seat === App.seat) || myTeams()[0]; if (img && tm) img.src = carImg(tm.i, App.liv); } });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && App.modal) { App.modal = null; renderModal(); } });
 
@@ -2588,6 +2850,7 @@ function setBusy(msg) { const el = $('#busy'); el.hidden = !msg; el.textContent 
 let lastUi = 0;
 function frame(now) {
   const s = S();
+  try { engineUpdate(s && (s.phase === 'race' ? s.race : s.phase === 'quali' ? s.quali : null), !!document.getElementById('map'), s && s.phase); if (s) soundEvents(s); } catch (e) { /* sound is optional */ }
   const v = s && (s.phase === 'race' ? s.race : s.phase === 'quali' ? s.quali : null);
   if (v) {
     const cv = $('#map');

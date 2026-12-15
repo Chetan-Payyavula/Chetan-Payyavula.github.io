@@ -413,7 +413,7 @@ function startSeason(G, carry) {
   for (const t of G.teams) { if (!t.owner) { aiSpend(G, t); aiSponsors(G, t); } else refreshOffers(G, t); }
   G.history = [];
   if (!carry || !G.market) initMarket(G);
-  G.predPts = {}; G.pred = {};
+  G.predPts = {}; G.pred = {}; G.seasonClips = [];
   for (const t of G.teams) {
     if (t.rep == null) t.rep = REP0[t.i] ?? 60;
     for (const d of [...t.drivers, ...(t.academy || [])]) for (const k of SKILL_KEYS) if (d[k] > 99) d[k] = 99;   // repairs the old starts bug
@@ -849,6 +849,7 @@ function startRace(G) {
   const R = G.race;
   G.phase = 'race';
   G.ready = {};
+  R.lights = 5.2;                                                       // five red lights, then lights out (counted down in real time by the host)
   for (const c of R.cars) {
     c.cross[0] = c.pitlane ? R.cars.length * 0.28 + 4 : (c.grid - 1) * 0.28;     // pit lane starters wait for the field to pass
     c.used = [c.tyre];
@@ -858,7 +859,7 @@ function startRace(G) {
     c.fuelLeft = c.fuel;
     if (!TYRES[c.tyre].slick) c.wetUsed = true;
   }
-  feed(G, `Lights out and away we go in the ${R.track.gp}${R.kind === 'sprint' ? ' SPRINT' : ''}!`, 'sc');
+  R.goMsg = `Lights out and away we go in the ${R.track.gp}${R.kind === 'sprint' ? ' SPRINT' : ''}!`;   // posted when the lights go out
   const ord = R.cars.slice().sort((a, b) => a.grid - b.grid);
   for (const c of ord) computeLap(G, c, 1);
 }
@@ -884,6 +885,7 @@ function freezeOrder(G, tI) {
 function deploySC(G, reason) {
   const R = G.race, lead = leaderLap(R), from = lead + 2;              // incident on lap N: the safety car picks up the leader on lap N+1
   R.sc = { from, until: from + (Math.random() < 0.5 ? 2 : 3), at: R.t };  // 3-4 laps behind it while the debris is cleared
+  comm(G, 'scout', {}, R.t + 2, true);
   R.neutral = (R.neutral || 0) + 1;
   freezeOrder(G, R.t);
   feed(G, `SAFETY CAR DEPLOYED${reason ? `: ${reason}` : ''}. No overtaking. The safety car will pick up the leader on lap ${from}.`, 'sc');
@@ -1321,17 +1323,21 @@ function computeLap(G, car, L) {
           }
           feed(G, txt, 'dnf', at);
           (R.fx || (R.fx = [])).push({ k: 'contact', id: car.id, vs: A.id, t: at });
+          if ((A.pos || 99) <= 10) comm(G, 'contact', { a: d.name, b: dA.name }, at, (A.pos || 99) <= 5);
           car.inc = (car.inc || 0) + 1;
           if (car.dnf) { arr = Infinity; break; }
           if (Math.random() < 0.5) { arr = aEnd + rnd(0.5, 2); break; }      // lost the move in the chaos
         }
         if (Math.random() < p) {
           if (divebomb || L === 1) R.events.push({ k: divebomb ? 'divebomb' : 'pass', who: d.name, vs: dA.name, lap: L });
-          if (A.pos === 1 || (R.cars.filter((o) => o.status === 'run' && o.cross[L - 1] < A.cross[L - 1]).length === 0)) R.events.push({ k: 'lead', who: d.name, vs: dA.name, lap: L });
+          const forLead = R.cars.every((o) => o === A || o.status !== 'run' || !(o.cross[L - 1] < A.cross[L - 1]));   // A crossed the line first: it was leading
+          if (forLead) R.events.push({ k: 'lead', who: d.name, vs: dA.name, lap: L });
           arr = Math.min(arr, aEnd - 0.12);
           const sA = A.cross[L - 1], eA = aEnd, sB = start, eB = arr, lenA = eA - sA, lenB = eB - sB;
           const at = lenA !== lenB ? (sB * lenA - sA * lenB) / (lenA - lenB) : (sB + eB) / 2;
           passEvent(G, car, A, clamp(at, sB, eB));
+          if (forLead && !sc && !vsc) comm(G, 'leadchange', { a: d.name.toUpperCase(), b: dA.name }, clamp(at, sB, eB), true);
+          else if ((A.pos || 99) <= 3 && L > 1) comm(G, 'podium', { a: d.name, b: dA.name, p: A.pos }, clamp(at, sB, eB));
           car.passes = (car.passes || 0) + 1;
           (R.fx || (R.fx = [])).push({ k: divebomb ? 'divebomb' : 'pass', id: car.id, vs: A.id, t: clamp(at, sB, eB) });
           A = aheadOf(R, car, L, A.cross[L - 1] - 1e-6);
@@ -1610,6 +1616,16 @@ function saveReplays(G) {
   const fl = R.fastest && R.fastest.car != null ? { code: getDriver(G, R.cars[R.fastest.car]).code, t: fmtLap(R.fastest.t) } : null;
   const sess = { round: G.round, gp: R.track.gp, ti: R.ti, kind: R.kind, laps: R.laps, pod, fl, clips: R.highlights.slice().sort((a, b) => a.t0 - b.t0) };
   G.replays = [...(G.replays || []).filter((x) => x.round === G.round && x.kind !== R.kind), sess];
+  // the season review keeps the best moment of every grand prix (trimmed to the cars that matter)
+  if (R.kind === 'gp') {
+    const BEST = { lead: 10, divebomb: 9, contact: 8, crash: 8, duel: 6, restart: 5, pass: 4, spin: 4, fail: 3, puncture: 3 };
+    const best = R.highlights.filter((h) => BEST[h.k]).sort((a, b) => BEST[b.k] - BEST[a.k] || b.t0 - a.t0)[0];
+    if (best) {
+      const keep = new Set([...best.focus, ...best.cars.slice(0, 5).map((x) => x.id)]);
+      const clip = { ...best, cars: best.cars.filter((x) => keep.has(x.id)), frames: { t: best.frames.t, p: Object.fromEntries(Object.entries(best.frames.p).filter(([id]) => keep.has(+id))) }, gp: R.track.gp, round: G.round, ti: R.ti, score: BEST[best.k] };
+      G.seasonClips = [...(G.seasonClips || []).filter((x) => x.round !== G.round), clip];
+    }
+  }
 }
 
 /* ---------------- running the race ---------------- */
@@ -1652,6 +1668,7 @@ function retire(G, car) {
   car.dnfLap = car.lap;
   const crash = /crash|spin|collision/.test(car.dnf.cause);
   feed(G, `${d.name} (${t.short}) is OUT: ${car.dnf.cause} on lap ${car.lap + 1}.`, 'dnf');
+  if (!/retired/.test(car.dnf.cause)) comm(G, /crash|spin|collision/.test(car.dnf.cause) ? 'crash' : 'failure', { a: d.name.toUpperCase() }, car.dnf.t + 0.5, (car.pos || 99) <= 8);
   R.events.push({ k: 'dnf', who: d.name, team: t.name, cause: car.dnf.cause, lap: car.lap + 1 });
   // Real F1: a car parked in the wall usually brings out the safety car (more often on street tracks), a car that
   // stops with a failure is usually a VSC or nothing at all, and a car retired by the team just drives into the pits.
@@ -1682,10 +1699,12 @@ function completeLap(G, car) {
       const first = !R.fastest.car;
       R.fastest = { t: lt, car: car.id, lap: L, who: d.name };
       if (!first && team.owner !== null) feed(G, `Fastest lap for ${d.name} (${team.short}): ${fmtLap(lt)}.`, 'fl');
+      if (!first && L > R.laps * 0.4 && Math.random() < 0.5) comm(G, 'fl', { a: d.name, t: fmtLap(lt) }, car.cross[L] + 1);
     }
   }
   if (car.pitAt === L) {
     const p = car.pitInfo || {};
+    if ((car.pos || 99) === 1 && !car.scArr[L]) comm(G, 'pitlead', { a: d.name, tb: TYRES[car.nextTyre || car.tyre].name.toLowerCase() + 's' }, car.cross[L] - 8);
     car.tyre = car.nextTyre || car.tyre;
     car.wear = 0; car.age = 0; car.stops++;
     if (p.repair || car.damage) { const was = p.repair || car.damage; car.damage = 0; if (team.owner) feed(G, `${d.code}: ${was}% damage repaired in the stop (+${repairTime(was).toFixed(1)} s).`, 'pit'); }
@@ -1713,43 +1732,79 @@ function completeLap(G, car) {
     }
     if (R.vsc && lead >= R.vsc.until) { R.vsc = null; feed(G, 'VSC ending. GREEN FLAG!', 'sc'); }
     const w = wetness(R.W, lead + 1), wPrev = wetness(R.W, lead);
-    if (w > 0.15 && wPrev <= 0.15) feed(G, 'RAIN is falling! The track is getting wet.', 'rain');
+    if (w > 0.15 && wPrev <= 0.15) { feed(G, 'RAIN is falling! The track is getting wet.', 'rain'); comm(G, 'rain', {}, car.cross[L] + 3, true); }
     if (w <= 0.15 && wPrev > 0.15) feed(G, 'The rain has stopped and a dry line is appearing.', 'rain');
     if (R.sc && lead + 1 === R.sc.from) feed(G, 'The safety car is out and has picked up the leader. The field is bunching up behind it.', 'sc');
     if (R.sc && lead + 1 === R.sc.until && R.sc.until > R.sc.from) feed(G, 'SAFETY CAR IN THIS LAP. Get ready for the restart!', 'sc');
-    if (R.sc && lead >= R.sc.until) { (R.fx || (R.fx = [])).push({ k: 'restart', id: car.id, t: car.cross[L] + 1 }); R.sc = null; R.scEnd = lead; feed(G, 'Safety car is in. GREEN FLAG, racing resumes!', 'sc'); }
+    if (R.sc && lead >= R.sc.until) { (R.fx || (R.fx = [])).push({ k: 'restart', id: car.id, t: car.cross[L] + 1 }); R.sc = null; R.scEnd = lead; comm(G, 'restart', { a: d.name }, car.cross[L] + 1.5, true); feed(G, 'Safety car is in. GREEN FLAG, racing resumes!', 'sc'); }
     if (lead === R.laps - 1) feed(G, 'FINAL LAP!', 'sc');
     commentary(G, lead);
   }
   if (L >= R.laps || car.cross[L] >= R.finishT) {
     car.status = 'fin';
     R.finishOrder.push(car.id);
-    if (R.finishOrder.length === 1) { feed(G, `CHEQUERED FLAG! ${d.name} wins ${R.kind === 'sprint' ? 'the SPRINT ' : ''}for ${team.name}!`, 'sc'); radio(G, car, 'win'); }
+    if (R.finishOrder.length === 1) {
+      feed(G, `CHEQUERED FLAG! ${d.name} wins ${R.kind === 'sprint' ? 'the SPRINT ' : ''}for ${team.name}!`, 'sc'); radio(G, car, 'win');
+      comm(G, 'win', { a: d.name.toUpperCase(), gp: (R.track.gp + (R.kind === 'sprint' ? ' sprint' : '')).toUpperCase(), t: team.name.toUpperCase() }, car.cross[L], 'force');
+      R.commWin = { a: d.name, g: car.grid || '?' };
+    } else if (R.finishOrder.length === 3 && R.commWin) {
+      const [b, c] = R.finishOrder.slice(1, 3).map((id) => getDriver(G, R.cars[id]).name);
+      comm(G, 'winreact', { ...R.commWin, b, c }, car.cross[L] + 2, 'force');
+    }
     return;
   }
   computeLap(G, car, L + 1);
 }
 
 /* ---------------- commentary ---------------- */
+// commentary: two voices. MIKE calls the action, ELLIE (a former race engineer) reads the strategy.
+const VOICES = { pbp: 'MIKE', col: 'ELLIE' };
 const COMM = {
-  start: ['What a start from {a}! Up {n} places on the opening lap.', '{a} has made a flyer, gaining {n} places already.', 'Lights out and {a} is the big mover: +{n} on lap one!'],
-  bad: ['A nightmare first lap for {a}, down {n} places.', '{a} has gone backwards at the start, {n} places lost.'],
-  lead: ['{a} leads by {g} seconds and looks in total control.', 'A comfortable gap at the front: {a} is {g} seconds clear.', '{a} is managing the race from the front, {g} seconds up the road.'],
-  close: ['{b} is all over the back of {a} for the lead! Just {g} seconds between them.', 'The fight for the win is ON: {b} is {g} seconds behind {a}.', '{a} can see {b} in his mirrors, the gap is only {g}.'],
-  battle: ['Great battle for P{p}: {b} is {g} seconds behind {a}.', 'Keep an eye on P{p}, {b} is hunting {a} down. Gap: {g}.', '{a} is defending hard from {b} for P{p}. {g} seconds in it.'],
-  tyres: ['{a} is on {ta} that are {aa} laps old, {b} has fresh {tb}. This could get interesting.', 'Tyre offset alert: {a} on old {ta}, {b} on {tb} only {ab} laps old.'],
-  half: ['We are at half distance. {a} leads, {b} is second, {c} third.', 'Halfway through the race and it is {a} from {b} and {c}.'],
-  five: ['Five laps to go! Can anyone stop {a}?', 'Five laps left. {a} leads, {b} needs a miracle.'],
-  sc: ['The safety car has bunched them up. {a} will have to do it all again at the restart.'],
+  start: ['What a start from {a}! Up {n} places on the opening lap!', '{a} has made an absolute flyer, {n} places gained already!', 'Lights out and away we go... and {a} is the big mover, +{n} on lap one!', 'Look at {a}! Threading the needle through the first corners, {n} places up!'],
+  bad: ['A nightmare opening lap for {a}, down {n} places.', '{a} has gone backwards at the start: {n} places lost. That will hurt.', 'Oh dear, {a} got swamped off the line. Down {n}.'],
+  lead: ['{a} leads by {g} seconds and looks in total control.', 'A comfortable gap at the front: {a} is {g} seconds clear.', '{a} is managing this from the front, {g} seconds up the road.', 'Metronomic from {a}. {g} seconds the gap and growing.'],
+  close: ['{b} is all over the back of {a} for the lead! Just {g} seconds between them!', 'The fight for the win is ON: {b} is {g} seconds behind {a}!', '{a} under real pressure now, {b} within {g}!'],
+  battle: ['Great battle for P{p}: {b} is {g} seconds behind {a}.', 'Keep an eye on P{p}, {b} is hunting {a} down. Gap: {g}.', '{a} is defending hard for P{p}, {b} is right there.', 'P{p} is the fight to watch: {a} and {b}, {g} apart.'],
+  tyres: ['{a} is on {ta} that are {aa} laps old, {b} has fresh {tb}. That tyre offset could decide it.', 'Tyre offset alert: {a} on old {ta}, {b} on {tb} only {ab} laps old. {b} should have the grip.', 'Look at the tyre ages: {aa} laps for {a}, {ab} for {b}. Advantage {b}.'],
+  half: ['We are at half distance. {a} leads, {b} is second, {c} third.', 'Halfway through and it is {a} from {b} and {c}. Plenty still to play for.'],
+  five: ['Five laps to go! Can anyone stop {a}?', 'Five laps left. {a} leads, {b} needs a miracle.', 'Five to go. The tension is building at the front.'],
+  sc: ['The safety car has bunched them up. {a} will have to do it all again at the restart.', "That safety car has wiped out {a}'s lead. Game on."],
+  leadchange: ['{a} GOES PAST {b}! WE HAVE A NEW LEADER!', 'AND {a} TAKES THE LEAD! What a move on {b}!', 'INTO THE LEAD! {a} gets it done on {b}!', '{a} sweeps by {b}... {a} LEADS THE GRAND PRIX!'],
+  podium: ['{a} through on {b}, and that is a move for a podium spot!', 'Up into P{p} goes {a}, {b} has no answer.'],
+  contact: ['CONTACT! {a} and {b} have touched!', 'Oh, they have banged wheels! {a} and {b}!', 'That was too close. {a} into {b}!'],
+  crash: ["{a} IS IN THE WALL! That's the end of {a}'s race!", 'OH NO! {a} has crashed out!', 'BIG MOMENT for {a}... and it is over. Into the barrier.', '{a} has lost it! Race over for {a}.'],
+  failure: ["Smoke from the back of {a}'s car! Something has let go.", "{a} is slowing... and parking it. That's a failure."],
+  scout: ["SAFETY CAR! SAFETY CAR! The race is neutralised.", "Here's the safety car. Strategy calls on the pit wall, everyone!", "That brings out the safety car. Cheap pit stop, anyone?"],
+  vsc: ['Virtual safety car. Everybody slow down.', "It's a VSC: delta times on, no overtaking."],
+  restart: ['GREEN FLAG! {a} gets the restart away!', 'And we are racing again! {a} bolts at the restart!', 'Safety car in, here we go! {a} leads them away!'],
+  fl: ['Purple sector after purple sector, {a} sets the fastest lap: {t}.', 'Fastest lap for {a}, a {t}. The tyres are working.', '{a} lights up the timing screens: {t}.'],
+  pitlead: ['The leader {a} pits! Fresh {tb} for the run to the end.', '{a} dives into the pits from the lead. Will the undercut work for the cars behind?', "{a} is in! Let's see where {a} comes out."],
+  rain: ["It's starting to rain! This changes everything.", 'Spots of rain on the visors. Inters at the ready?', "Here comes the rain! Who gambles first?"],
+  final: ['FINAL LAP! {a} leads, {g} seconds to {b}!', 'Last lap! One more lap for {a}!', 'The white flag... sorry, wrong sport. FINAL LAP! {a} leads!'],
+  win: ["AND IT'S {a}! {a} WINS THE {gp}!", 'CHEQUERED FLAG! {a} WINS THE {gp} FOR {t}!', '{a} crosses the line... VICTORY at the {gp}!'],
+  winreact: ['What a drive from {a}. Started P{g}, and {b} and {c} complete the podium.', 'A superb win for {a}. {b} second, {c} third.', '{a} was simply untouchable. {b} and {c} join on the podium.'],
 };
+function say(G, voice, txt, at, big) {
+  const R = G.race; if (!R || !txt) return;
+  const now = at ?? R.t;
+  if (!big && R.commT != null && Math.abs(now - R.commT) < 14) return;   // they don't talk over each other
+  if (big && big !== 'force' && R.commT != null && Math.abs(now - R.commT) < 1.5) return;
+  R.commT = now;
+  feed(G, `🎙️ ${VOICES[voice]}: ${txt}`, 'comm', at);
+}
+function comm(G, kind, o, at, big, voice) {
+  const L = COMM[kind]; if (!L) return;
+  const txt = pick(L).replace(/\{(\w+)\}/g, (m, x) => (o[x] != null ? o[x] : m));
+  say(G, voice || (['tyres', 'half', 'fl', 'pitlead', 'rain', 'winreact', 'lead', 'sc'].includes(kind) ? 'col' : 'pbp'), txt, at, big);
+}
 function commentary(G, lead) {
   const R = G.race;
-  if (lead < 1 || lead >= R.laps || (R.commLap != null && lead - R.commLap < 2)) return;
+  if (lead < 1 || lead >= R.laps || (R.commLap != null && lead - R.commLap < 2 && lead !== R.laps - 1)) return;
   // the order and gaps as the cars cross the line on this lap (lapped cars aside)
   const run = R.cars.filter((c) => !c.dnf && c.status !== 'dnf' && isFinite(c.cross[lead])).sort((a, b) => a.cross[lead] - b.cross[lead]);
   if (run.length < 3) return;
   const nm = (c) => getDriver(G, c).name, gap = (a, b) => Math.max(0, b.cross[lead] - a.cross[lead]);
-  const fill = (k, o) => pick(COMM[k]).replace(/\{(\w+)\}/g, (m, x) => (o[x] != null ? o[x] : m));
+  const fill = (k, o) => ({ k, o });
   let line = null;
   if (lead === 1) {
     const moves = run.map((c, i) => ({ c, d: (c.grid || i + 1) - (i + 1) })).sort((a, b) => b.d - a.d);
@@ -1768,9 +1823,10 @@ function commentary(G, lead) {
       line = Math.abs(a.age - b.age) >= 10 && Math.random() < 0.5 ? fill('tyres', { a: nm(a), b: nm(b), ta: TYRES[a.tyre].name + 's', tb: TYRES[b.tyre].name + 's', aa: a.age, ab: b.age }) : fill('battle', { a: nm(a), b: nm(b), p: b2.i, g: b2.g.toFixed(1) });
     } else if (g1 > 4) line = fill('lead', { a: nm(run[0]), g: g1.toFixed(1) });
   }
+  if (lead === R.laps - 1 && run[1]) line = fill('final', { a: nm(run[0]), b: nm(run[1]), g: gap(run[0], run[1]).toFixed(1) });
   if (!line) return;
   R.commLap = lead;
-  feed(G, `🎙️ ${line}`, 'comm');
+  comm(G, line.k, line.o, undefined, line.k === 'final');
 }
 
 /* ---------------- morale ---------------- */
@@ -1830,6 +1886,19 @@ function setLivery(G, ti, L) {
   if (L && L.reset) { delete t.livery; return true; }                // back to the team's original colours
   if (!L || !LIVERY_PATTERNS.includes(L.pattern) || ![L.body, L.accent, L.accent2].every(hex)) return false;
   t.livery = { pattern: L.pattern, body: L.body, accent: L.accent, accent2: L.accent2 };
+  return true;
+}
+
+// helmets: pattern, three colours, visor and race number, for each driver
+const HELMET_PATTERNS = ['stripe', 'halo', 'split', 'chevron', 'flame', 'stars', 'dots', 'wave'];
+function defaultHelmet(t, d) {
+  const h = hash(d.name || 'x');
+  return { p: HELMET_PATTERNS[h % HELMET_PATTERNS.length], c1: h % 3 === 0 ? '#ffffff' : t.body || t.color, c2: t.accent2 || '#ffffff', c3: t.accent || '#111111', v: ['#1a1a1a', '#3a2a7a', '#7a4a00', '#0f3d4d'][h % 4], n: d.num || (h % 98) + 2 };
+}
+function setHelmet(G, ti, di, H) {
+  const t = G.teams[ti], d = t && t.drivers[di], hex = (x) => /^#[0-9a-f]{6}$/i.test(x);
+  if (!d || !H || !HELMET_PATTERNS.includes(H.p) || ![H.c1, H.c2, H.c3, H.v].every(hex)) return false;
+  d.helmet = { p: H.p, c1: H.c1, c2: H.c2, c3: H.c3, v: H.v, n: clamp(Math.round(+H.n || 0), 0, 99) };
   return true;
 }
 
@@ -1918,7 +1987,7 @@ function raceView(G) {
   });
   const lead = Math.min(R.laps, R.leaderLap + (R.finishOrder.length ? 0 : 1));
   return {
-    ti: R.ti, laps: R.laps, lap: lead, t, speed: R.speed, paused: R.paused, countdown: R.countdown, over: R.over,
+    ti: R.ti, laps: R.laps, lap: lead, t, speed: R.speed, paused: R.paused, countdown: R.countdown, over: R.over, lights: R.lights > 0 ? +R.lights.toFixed(2) : 0,
     sc: !!R.sc, scCar: !!R.sc && leaderLap(R) + 1 >= R.sc.from, scFrom: R.sc ? R.sc.from : null, vsc: !!R.vsc, kind: R.kind, minStops: R.minStops, wprof: wetProfile(R.W, Math.max(1, lead)).map((x) => +x.toFixed(2)), wnext: wetProfile(R.W, Math.max(1, lead) + 3).map((x) => +x.toFixed(2)), cell: R.W.cell && R.W.rain ? { c: +((R.W.cell.c + R.W.cell.drift * Math.max(1, lead) + 10) % 1).toFixed(3), width: R.W.cell.width, full: R.W.cell.full } : null,
     w: +wetness(R.W, Math.max(1, lead)).toFixed(2), forecast: R.W.forecast, fastest: R.fastest, bsec: R.bsec || [null, null, null], cars,
     fx: (R.fx || []).filter((f) => f.t > t - 12).slice(-40).map((f) => ({ ...f, t: +f.t.toFixed(2) })),
@@ -2906,7 +2975,7 @@ const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd
   buy, nextRound, driverStandings, teamStandings, fmtLap, feed, upgradeCost, getDriver, getTeam, engineerCall, wearRate,
   COMP_MODES, PARTS, PART_KEYS, PART_LIFE, compPower, okComps, compAlloc, compPerRace, initComps, fitComp, newComp, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
   answerPress, resolvePress, voteDotd, dotdShares, resolveDotd, ageAndRetire, proposeDeal, answerDeal, makeAwards, AGES, ownerOf,
-  rateDrivers, TEAM_CAP, teamCap, fixStarts, is26, ERS, PU_OF, PU26, harvestMJ, OT_MIN, ES_CAP, energyProfile26, lapEnergy, ersSwitch, aiErs, setPrediction, joinAcademy, releaseJunior, promoteJunior, academyFee, ACADEMY_MAX, academyWage, repOf, repStars, REP0, carProg, deploySC, deployVSC, scLap, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
+  rateDrivers, TEAM_CAP, teamCap, HELMET_PATTERNS, defaultHelmet, setHelmet, fixStarts, is26, ERS, PU_OF, PU26, harvestMJ, OT_MIN, ES_CAP, energyProfile26, lapEnergy, ersSwitch, aiErs, setPrediction, joinAcademy, releaseJunior, promoteJunior, academyFee, ACADEMY_MAX, academyWage, repOf, repStars, REP0, carProg, deploySC, deployVSC, scLap, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
   refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, salaryOf, withSkills };
 if (typeof module !== 'undefined') module.exports = Sim;
 if (typeof window !== 'undefined') window.Sim = Sim;
