@@ -306,7 +306,11 @@ function wearLoss(x) {
 // low / medium / high degradation tracks: 6% / 8% / 10% a lap on mediums at balanced pace
 const degClass = (track) => (track.deg >= 1.12 ? 'high' : track.deg >= 0.92 ? 'med' : 'low');
 const DEG_BASE = { low: 0.06, med: 0.08, high: 0.10 };
-const DEG_COST = 3.2;                // how hard a worn tyre hurts in a race: makes a second stop pay off on high-deg tracks
+const DEG_COST = 3.2;
+// night races: Singapore, Las Vegas and Qatar run under floodlights; Bahrain and Abu Dhabi start at sunset and finish in the dark.
+// hot = Singapore (humid even at night: tired drivers fade hard), cold = Las Vegas (tyres hard to switch on), dusk = the track cools through the race
+const NIGHT = { 'Singapore GP': 'hot', 'Las Vegas GP': 'cold', 'Qatar GP': 'night', 'Bahrain GP': 'dusk', 'Abu Dhabi GP': 'dusk' };
+const nightWear = (R, lap) => ({ cold: 0.82, night: 0.92, hot: 1, dusk: 1 - 0.16 * Math.min(1, Math.max(0, lap / (R.laps || 1))) })[R.night] || 1;                // how hard a worn tyre hurts in a race: makes a second stop pay off on high-deg tracks
 const WARMUP = { S: 0.2, M: 0.45, H: 0.8 }, PEAK = { S: 0.25, M: 0.2, H: 0.1 };   // hards are slow to warm up, softs bite straight away
 const MODES = { push: { pace: 0, wear: 1.15 }, normal: { pace: 0.15, wear: 1 }, save: { pace: 0.35, wear: 0.85 } };
 const degFrac = (track) => clamp((track.deg - 0.7) / 0.6, 0, 1);
@@ -450,7 +454,7 @@ function newRace(G, kindIn) {
       // and on any lap length: low-deg tracks are one-stops, high-deg tracks (Bahrain, Qatar, Barcelona, Suzuka...) two-stops
     paused: false, countdown: 4, sc: null, finishT: Infinity,
     fastest: { t: Infinity, car: null, lap: 0 }, finishOrder: [], over: false, leaderLap: 0, cars: [], overAt: null, Q: null,
-    kind, minStops: kind === 'sprint' ? 0 : TWO_STOP_GPS.includes(track.gp) ? 2 : 1, qseg: kind === 'sprint' ? [{ n: 'SQ', len: 900, keep: 0 }] : QSEG, vsc: null, events: [],
+    kind, night: NIGHT[track.gp] || null, minStops: kind === 'sprint' ? 0 : TWO_STOP_GPS.includes(track.gp) ? 2 : 1, qseg: kind === 'sprint' ? [{ n: 'SQ', len: 900, keep: 0 }] : QSEG, vsc: null, events: [],
   };
   G.race = R;
   G.phase = 'quali';
@@ -851,7 +855,7 @@ function wearRate(G, car, c, mode) {
   if (TYRES[c].slick && w > 0.2) r *= 0.8;
   r *= 1 - 0.06 * ((getTeam(G, car).on || {}).suspension || 0) - 0.04 * ((getTeam(G, car).staff || {}).engineer || 0);
   if (car.order === 'attack') r *= 1.25;
-  return r * MODES[mode || car.mode].wear * (R.wearScale || 1) * rule(G, 'wear', 1);
+  return r * MODES[mode || car.mode].wear * (R.wearScale || 1) * rule(G, 'wear', 1) * nightWear(R, car.lap || 0);
 }
 
 function startRace(G) {
@@ -1071,9 +1075,11 @@ function lapTime(G, car, L, w) {
   let t = R.track.base + carPerf(G, car) + driverPace(G, car) + (is26(G) ? 1.0 : 0);
   t += TYRES[car.tyre].pace + wearLoss(car.wear) * (R.degCost || 1);
   if (car.stops > 0 && TYRES[car.tyre].slick) {               // after a stop: cold tyres on the out-lap, then a lap at peak grip
-    if (car.age === 0) t += WARMUP[car.tyre];
-    else if (car.age === 1) t -= PEAK[car.tyre];
+    if (car.age === 0) t += WARMUP[car.tyre] * (R.night === 'cold' ? 2.2 : 1);
+    else if (car.age === 1) t -= R.night === 'cold' ? -0.35 : PEAK[car.tyre];      // Vegas: still not switched on a lap later
   }
+  if (R.night === 'cold' && L === 1) t += 0.8;                          // Vegas: the first lap on cold tyres
+  if (car.coldLaps) t += 0.45 * car.coldLaps;                           // Vegas: tyres cooled behind the safety car
   const prof = wetProfile(R.W, L), wf = (1.25 - d.wet / 200) * (car.df === 'high' ? 0.9 : car.df === 'low' ? 1.08 : 1);
   t += prof.reduce((a, x) => a + wetLoss(car.tyre, x) * wf + x * 3, 0) / prof.length;      // part-wet laps: slicks lose time in the wet bits, inters in the dry bits
   t += Math.max(0, car.fuelLeft ?? (R.laps - L + 1) * 1.5) * 0.035;                         // fuel load: 1.5 kg a lap, 0.035 s per kg
@@ -1082,7 +1088,7 @@ function lapTime(G, car, L, w) {
   t += MODES[car.mode].pace + dfLoss(R.track, car.df);
   t += (90 - d.brake) * R.track.pw * 0.02;                     // late braking pays on stop-start tracks
   t += gauss() * (0.12 + (100 - Math.min(99, d.cons + MORALE_FX[d.morale || 'med'].cons + ((getTeam(G, car).staff || {}).tp || 0))) * 0.005);
-  t += Math.max(0, (L - 1) / R.laps - 0.5) * (95 - d.fit) * 0.04;   // tired drivers fade late on
+  t += Math.max(0, (L - 1) / R.laps - 0.5) * (95 - d.fit) * 0.04 * (R.night === 'hot' ? 2.5 : 1);   // tired drivers fade late on (Singapore's heat and humidity: much more)
   if (L === 1) t += 3.5 + gauss() * 0.45 - (d.starts - 85) * 0.035;
   return t;
 }
@@ -1238,6 +1244,7 @@ function computeLap(G, car, L) {
   // tyre wear this lap
   car.wear += wearRate(G, car, car.tyre, sc || vsc ? 'save' : car.mode) * (sc || vsc ? 0.5 : 1);
   car.age += 1;
+  if (car.coldLaps) car.coldLaps -= 1;
   // punctures: a risk once the tyres are below 20%, certain at 0%
   const life = 1 - car.wear;
   if (life < 0.2 && !car.box && (life <= 0 || Math.random() < 0.01 + ((0.2 - life) / 0.2) ** 2 * 0.35)) {
@@ -1769,7 +1776,8 @@ function completeLap(G, car) {
     if (w <= 0.15 && wPrev > 0.15) feed(G, 'The rain has stopped and a dry line is appearing.', 'rain');
     if (R.sc && lead + 1 === R.sc.from) feed(G, 'The safety car is out and has picked up the leader. The field is bunching up behind it.', 'sc');
     if (R.sc && lead + 1 === R.sc.until && R.sc.until > R.sc.from) feed(G, 'SAFETY CAR IN THIS LAP. Get ready for the restart!', 'sc');
-    if (R.sc && lead >= R.sc.until) { (R.fx || (R.fx = [])).push({ k: 'restart', id: car.id, t: car.cross[L] + 1 }); R.sc = null; R.scEnd = lead; comm(G, 'restart', { a: d.name }, car.cross[L] + 1.5, true); feed(G, 'Safety car is in. GREEN FLAG, racing resumes!', 'sc'); }
+    if (R.sc && lead >= R.sc.until) { (R.fx || (R.fx = [])).push({ k: 'restart', id: car.id, t: car.cross[L] + 1 }); R.sc = null; R.scEnd = lead;
+      if (R.night === 'cold') R.cars.forEach((x) => { if (x.status === 'run') x.coldLaps = 2; }); comm(G, 'restart', { a: d.name }, car.cross[L] + 1.5, true); feed(G, 'Safety car is in. GREEN FLAG, racing resumes!', 'sc'); }
     if (lead === R.laps - 1) feed(G, 'FINAL LAP!', 'sc');
     commentary(G, lead);
   }
@@ -1793,6 +1801,10 @@ function completeLap(G, car) {
 // commentary: two voices. MIKE calls the action, ELLIE (a former race engineer) reads the strategy.
 const VOICES = { pbp: 'MIKE', col: 'ELLIE' };
 const COMM = {
+  n_hot: ['Marina Bay under the lights, and it is still 30 degrees out there. Fitness will decide this one late on.', 'Singapore at night: the toughest race of the year on the body. Watch for drivers fading in the last third.'],
+  n_cold: ['Las Vegas under the neon, and the track is freezing. Nobody wants to be on cold tyres tonight.', 'Cold, dark and fast on the Strip. Tyre warm-up is everything here, especially after a safety car.'],
+  n_night: ['Racing under the floodlights in {gp}. Cooler air, kinder tyres tonight.', '{gp} under the lights, and the cooler track should help the tyres go longer.'],
+  n_dusk: ['The sun is going down over {gp}. The track will cool as we go, and the tyres will last longer at the end.', 'A sunset start in {gp}. By the chequered flag we will be racing in the dark.'],
   start: ['What a start from {a}! Up {n} places on the opening lap!', '{a} has made an absolute flyer, {n} places gained already!', 'Lights out and away we go... and {a} is the big mover, +{n} on lap one!', 'Look at {a}! Threading the needle through the first corners, {n} places up!'],
   bad: ['A nightmare opening lap for {a}, down {n} places.', '{a} has gone backwards at the start: {n} places lost. That will hurt.', 'Oh dear, {a} got swamped off the line. Down {n}.'],
   lead: ['{a} leads by {g} seconds and looks in total control.', 'A comfortable gap at the front: {a} is {g} seconds clear.', '{a} is managing this from the front, {g} seconds up the road.', 'Metronomic from {a}. {g} seconds the gap and growing.'],
@@ -1840,6 +1852,7 @@ function commentary(G, lead) {
   const fill = (k, o) => ({ k, o });
   let line = null;
   if (lead === 1) {
+    if (R.night) comm(G, 'n_' + R.night, { gp: R.track.gp.replace(' GP', '') }, run[0].cross[1] - 3, true, 'col');
     const moves = run.map((c, i) => ({ c, d: (c.grid || i + 1) - (i + 1) })).sort((a, b) => b.d - a.d);
     if (moves[0].d >= 3) line = fill('start', { a: nm(moves[0].c), n: moves[0].d });
     else { const w = moves[moves.length - 1]; if (w.d <= -4) line = fill('bad', { a: nm(w.c), n: -w.d }); }
@@ -1995,7 +2008,7 @@ function raceView(G) {
   if (G.phase === 'prerace') {                     // before the start: the qualifying order
     const grid = R.cars.slice().sort((a, b) => a.grid - b.grid);
     return {
-      ti: R.ti, laps: R.laps, lap: 0, t: 0, speed: R.speed, paused: false, countdown: R.countdown, over: false, sc: false, kind: R.kind, minStops: R.minStops,
+      ti: R.ti, laps: R.laps, lap: 0, t: 0, night: R.night, speed: R.speed, paused: false, countdown: R.countdown, over: false, sc: false, kind: R.kind, minStops: R.minStops,
       w: +R.W.w0.toFixed(2), forecast: R.W.forecast, fastest: null,
       cars: grid.map((c) => { const d = getDriver(G, c); return { id: c.id, ti: c.ti, di: c.di, code: d.code, name: d.name, pos: c.grid, grid: c.grid, qpos: c.qpos, gridPen: c.gridPen || 0, pitlane: !!c.pitlane, comp: compView(G, c), tyre: c.tyre, fuel: c.fuel, auto: c.auto, ovr: ovrOf(d), home: isHome(getTeam(G, c), d, R.track.gp), q: c.q, qElim: c.qElim, qgap: c.q != null && grid[0].q != null ? +(c.q - grid[0].q).toFixed(3) : null }; }),
     };
@@ -3058,6 +3071,6 @@ const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd
   COMP_MODES, PARTS, PART_KEYS, PART_LIFE, compPower, okComps, compAlloc, compPerRace, initComps, fitComp, newComp, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
   answerPress, resolvePress, voteDotd, dotdShares, resolveDotd, ageAndRetire, proposeDeal, answerDeal, makeAwards, AGES, ownerOf,
   rateDrivers, TEAM_CAP, teamCap, HELMET_PATTERNS, defaultHelmet, setHelmet, fixStarts, is26, ERS, PU_OF, PU26, harvestMJ, OT_MIN, ES_CAP, energyProfile26, lapEnergy, ersSwitch, aiErs, setPrediction, joinAcademy, releaseJunior, promoteJunior, academyFee, ACADEMY_MAX, academyWage, repOf, repStars, REP0, carProg, deploySC, deployVSC, scLap, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
-  refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, devGain, declineChance, rebaseDev, planDry, salaryOf, withSkills };
+  refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, devGain, declineChance, rebaseDev, planDry, NIGHT, salaryOf, withSkills };
 if (typeof module !== 'undefined') module.exports = Sim;
 if (typeof window !== 'undefined') window.Sim = Sim;

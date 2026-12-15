@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261215092459';
+const BUILD = '20261215160524';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -724,6 +724,7 @@ function drawCarShape(ctx, x, y, ang, L, t, me, st = {}) {
   if (st.drs) { ctx.fillStyle = '#3cff78'; ctx.fillRect(-0.455 * L, -0.12 * L, 0.012 * L, 0.24 * L); }
   ctx.fillStyle = acc; ctx.fillRect(-0.5 * L, -0.15 * L, 0.09 * L, 0.028 * L); ctx.fillRect(-0.5 * L, 0.122 * L, 0.09 * L, 0.028 * L);
   ctx.fillStyle = st.wet ? (Math.floor(performance.now() / 180) % 2 ? '#ff2a2a' : '#5a0000') : '#3a0b0b'; ctx.fillRect(-0.53 * L, -0.015 * L, 0.025 * L, 0.03 * L);   // rain light
+  if (st.night) { ctx.fillStyle = '#ff3a3a'; ctx.shadowColor = '#ff2020'; ctx.shadowBlur = L * 0.6; ctx.fillRect(-0.535 * L, -0.03 * L, 0.03 * L, 0.06 * L); ctx.shadowBlur = 0; }   // rear light glowing under the floodlights
   if (me) { ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(1.2, L * 0.02); ctx.beginPath(); ctx.ellipse(0, 0, 0.56 * L, 0.3 * L, 0, 0, Math.PI * 2); ctx.globalAlpha = 0.35; ctx.stroke(); ctx.globalAlpha = 1; }
   ctx.restore();
 }
@@ -806,6 +807,41 @@ function grass(ctx) {
   return (grassPat = ctx.createPattern(c, 'repeat'));
 }
 
+// night races: how dark it is (0 day .. 1 full night). Sunset races (Bahrain, Abu Dhabi) get darker lap by lap.
+const nightKind = (ti) => (Sim.NIGHT || {})[(TRACKS[ti] || {}).gp] || null;
+const NIGHT_TAG = { hot: '🌙 NIGHT RACE · HOT & HUMID', cold: '🌙 NIGHT RACE · COLD TRACK', night: '🌙 NIGHT RACE', dusk: '🌅 SUNSET RACE' };
+function nightLevel(ti, opts) {
+  const k = nightKind(ti); if (!k) return 0;
+  if (k !== 'dusk') return 1;
+  if (opts.quali) return 0.55;
+  const v = S() && S().race; const p = v && v.laps ? Math.min(1, (v.lap || 0) / v.laps) : 0.8;
+  return 0.45 + 0.55 * p;
+}
+// darkness over the whole scene, then pools of floodlight along the circuit (drawn additively so the track glows)
+function drawNight(ctx, dpr, W, H, z, cx, cy, P, bx, by, TW, k, dusk) {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = `rgba(4,8,26,${(0.68 * k).toFixed(3)})`; ctx.fillRect(0, 0, W, H);
+  if (dusk && k < 0.97) {                                   // sunset: a warm orange wash, strongest at the top of the screen, fading as night falls
+    const f = (1 - k) / 0.55, g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, `rgba(255,120,45,${(0.5 * f).toFixed(3)})`); g.addColorStop(0.55, `rgba(255,90,60,${(0.22 * f).toFixed(3)})`); g.addColorStop(1, `rgba(140,60,120,${(0.15 * f).toFixed(3)})`);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  }
+  if (!P._lights) { P._lights = []; const N = 90; for (let i = 0; i < N; i++) { const f = i / N; P._lights.push({ a: pointAt(P, f), b: pointAt(P, (f + 0.003) % 1), side: i % 2 ? 1 : -1, main: f < 0.05 || f > 0.95 }); } }
+  ctx.globalCompositeOperation = 'lighter';
+  const r = TW * 2.6, rs = r * z;
+  for (const L of P._lights) {
+    const x0 = bx(L.a), y0 = by(L.a), dx = bx(L.b) - x0, dy = by(L.b) - y0, l = Math.hypot(dx, dy) || 1;
+    for (const sd of L.main ? [1, -1] : [L.side]) {
+      const x = x0 + (-dy / l) * TW * 1.15 * sd, y = y0 + (dx / l) * TW * 1.15 * sd, sx = (x - cx) * z + W / 2, sy = (y - cy) * z + H / 2;
+      if (sx < -rs || sy < -rs || sx > W + rs || sy > H + rs) continue;
+      const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, rs);
+      g.addColorStop(0, `rgba(255,236,200,${(0.26 * k).toFixed(3)})`); g.addColorStop(0.45, `rgba(255,226,180,${(0.12 * k).toFixed(3)})`); g.addColorStop(1, 'rgba(255,220,170,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(sx, sy, rs, 0, Math.PI * 2); ctx.fill();
+      if (z > 2.5) { ctx.fillStyle = `rgba(255,250,235,${(0.9 * k).toFixed(3)})`; ctx.beginPath(); ctx.arc(sx + (-dy / l) * TW * 0.9 * sd * z, sy + (dx / l) * TW * 0.9 * sd * z, Math.max(1, TW * 0.09 * z), 0, Math.PI * 2); ctx.fill(); }   // the light tower
+    }
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
 function drawMap(cv, ti, cars, opts = {}) {
   const ctx = cv.getContext('2d'), P = trackPath(ti);
   const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
@@ -1040,6 +1076,8 @@ function drawMap(cv, ti, cars, opts = {}) {
     void nx0; void ny0;
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const nightK = opts.mini ? 0 : nightLevel(ti, opts);
+  if (nightK > 0) drawNight(ctx, dpr, W, H, z, cx, cy, P, bx, by, TW, nightK, nightKind(ti) === 'dusk');
   // cars
   items.sort((a, b) => (mine.has(a.c.id) ? 1 : 0) - (mine.has(b.c.id) ? 1 : 0));
   const Lpx = TW * 0.62 * z, big = !opts.mini && Lpx >= 12;
@@ -1075,7 +1113,7 @@ function drawMap(cv, ti, cars, opts = {}) {
       if (!opts.mini) labels.push({ c, x, y, me: false, team: { color: '#ffcc00' }, prio: 0, sc: true });
       continue;
     }
-    if (big) drawCarShape(ctx, x, y, it.ang, Lpx, team, me, { tyre: opts.quali ? c.tyre : c.tyre, drs: !opts.quali && (c.drs || (opts.x26 && c.st === 'run')) && inDrs(ti, it.fr), en: opts.x26 && !opts.quali && !opts.replay && c.en ? energyNow(c, opts.t, ti).state : null, dmg: c.damage, wet: (opts.wet || 0) > 0.25 });
+    if (big) drawCarShape(ctx, x, y, it.ang, Lpx, team, me, { night: nightK > 0.35, tyre: opts.quali ? c.tyre : c.tyre, drs: !opts.quali && (c.drs || (opts.x26 && c.st === 'run')) && inDrs(ti, it.fr), en: opts.x26 && !opts.quali && !opts.replay && c.en ? energyNow(c, opts.t, ti).state : null, dmg: c.damage, wet: (opts.wet || 0) > 0.25 });
     else {
       const r = opts.mini ? (me ? 3.6 : 2.6) : me ? 6.5 : human ? 5.5 : 4.5;
       ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = team.color; ctx.fill();
@@ -1329,7 +1367,7 @@ function hqDashboard(t) {
       <div class="kv" style="margin-top:8px"><span>PLAYERS</span><b>${esc(ownerName(t))}</b></div></section>
     <section class="panel next"><h4>NEXT WEEKEND</h4>
       <div class="nw"><div><div class="gp">${esc(tr.gp)}</div><div class="cn">${esc(tr.name)}</div></div><div class="meta">${Sim.raceLaps(tr, s.settings.dist)} LAPS · ROUND ${s.round + 1} OF ${s.calendar.length}</div></div>
-      <div class="badges">${Sim.SPRINT_GPS.includes(tr.gp) ? '<span class="bdg spr">SPRINT WEEKEND</span>' : ''}${Sim.TWO_STOP_GPS.includes(tr.gp) ? '<span class="bdg two">2 STOPS MANDATORY</span>' : ''}${t.drivers.some((d) => Sim.isHome(t, d, tr.gp)) ? '<span class="bdg home">🏠 HOME RACE −0.2s</span>' : ''}</div>
+      <div class="badges">${nightKind(TRACKS.indexOf(tr)) ? `<span class="bdg night">${NIGHT_TAG[nightKind(TRACKS.indexOf(tr))]}</span>` : ''}${Sim.SPRINT_GPS.includes(tr.gp) ? '<span class="bdg spr">SPRINT WEEKEND</span>' : ''}${Sim.TWO_STOP_GPS.includes(tr.gp) ? '<span class="bdg two">2 STOPS MANDATORY</span>' : ''}${t.drivers.some((d) => Sim.isHome(t, d, tr.gp)) ? '<span class="bdg home">🏠 HOME RACE −0.2s</span>' : ''}</div>
       <div class="nwrow"><canvas id="nextmap" class="nextmap"></canvas><div class="lvls">
         <div><span>OVERTAKING</span>${lvlBar(2 - lvl3(tr.ot), ['HARD', 'MEDIUM', 'EASY'], ['bad', 'mid', 'good'][2 - lvl3(tr.ot)])}</div>
         <div><span>TYRE WEAR</span>${lvlBar(tr.deg > 1.1 ? 2 : tr.deg > 0.9 ? 1 : 0, ['LOW', 'MEDIUM', 'HIGH'], ['good', 'mid', 'bad'][tr.deg > 1.1 ? 2 : tr.deg > 0.9 ? 1 : 0])}</div>
@@ -1981,7 +2019,7 @@ function hqStandings() { return standingsTables() + `<section class="panel"><h4>
 function hqCalendar() {
   const s = S();
   return `<section class="panel"><h4>CALENDAR</h4><table class="cal"><thead><tr><th>ROUND</th><th>GRAND PRIX</th><th>CIRCUIT</th><th>EVENT</th><th>STATUS</th><th>WINNER</th></tr></thead><tbody>
-    ${s.calendar.map((ti, i) => { const tr = TRACKS[ti], h = s.history[i]; const st = h ? 'DONE' : i === s.round ? 'NEXT' : 'PENDING'; return `<tr class="${st === 'NEXT' ? 'next' : ''}"><td>${String(i + 1).padStart(2, '0')}</td><td><b>${esc(tr.gp)}</b></td><td>${esc(tr.name)}</td><td>${Sim.raceLaps(tr, s.settings.dist)} LAPS</td><td class="${st.toLowerCase()}">${st}</td><td>${h ? `${esc(h.winner)} · ${esc(h.wteam)}` : ''}</td></tr>`; }).join('')}
+    ${s.calendar.map((ti, i) => { const tr = TRACKS[ti], h = s.history[i]; const st = h ? 'DONE' : i === s.round ? 'NEXT' : 'PENDING'; return `<tr class="${st === 'NEXT' ? 'next' : ''}"><td>${String(i + 1).padStart(2, '0')}</td><td><b>${esc(tr.gp)}</b>${nightKind(ti) ? ` <span title="${NIGHT_TAG[nightKind(ti)]}">${nightKind(ti) === 'dusk' ? '🌅' : '🌙'}</span>` : ''}</td><td>${esc(tr.name)}</td><td>${Sim.raceLaps(tr, s.settings.dist)} LAPS</td><td class="${st.toLowerCase()}">${st}</td><td>${h ? `${esc(h.winner)} · ${esc(h.wteam)}` : ''}</td></tr>`; }).join('')}
   </tbody></table></section>`;
 }
 
@@ -2072,7 +2110,7 @@ function renderLive() {
     const left = v.flag - t, segPct = Sim.clamp(1 - left / (v.len || 1), 0, 1);
     setHTML($('#hud'), `<div class="hbox lapbox"><small>${v.segName}</small><b>${v.brk > 0 ? `0:${String(Math.ceil(v.brk)).padStart(2, '0')}` : left > 0 ? clock(left) : 'FLAG'}</b><i class="pbar"><i style="width:${(segPct * 100).toFixed(1)}%"></i></i></div>
       <div class="hbox flag ${v.brk > 0 ? 'wait' : left > 0 ? 'green' : 'chq'}">${v.brk > 0 ? 'STARTING' : left > 0 ? (v.keep ? `BOTTOM ${22 - v.keep} OUT` : 'POLE SHOOTOUT') : 'CHEQUERED'}</div>
-      <div class="hbox gpb"><b>${esc(tr.gp)}</b><small>QUALIFYING · ${esc(tr.name)} · ROUND ${s.round + 1}/${s.calendar.length}</small></div>${wx}${speeds}`);
+      <div class="hbox gpb"><b>${esc(tr.gp)}</b><small>QUALIFYING${nightKind(TRACKS.indexOf(tr)) ? ` · ${nightKind(TRACKS.indexOf(tr)) === 'dusk' ? '🌅 SUNSET' : '🌙 NIGHT'}` : ''} · ${esc(tr.name)} · ROUND ${s.round + 1}/${s.calendar.length}</small></div>${wx}${speeds}`);
   } else {
     const lapPct = Sim.clamp((v.lap - 1 + (v.cars[0] ? (vProgress(v.cars[0], t) % 1) : 0)) / v.laps, 0, 1);
     const flag = v.over ? ['chq', 'CHEQUERED FLAG'] : v.sc ? ['sc', v.scCar === false ? 'SAFETY CAR DEPLOYED' : 'SAFETY CAR'] : v.vsc ? ['sc', 'VIRTUAL SAFETY CAR'] : v.lap >= v.laps ? ['final', 'FINAL LAP'] : v.countdown > 0 ? ['wait', 'FORMATION'] : ['green', 'GREEN FLAG'];
@@ -2080,7 +2118,7 @@ function renderLive() {
     const gantry = v.lights > 0 || (v.lap === 0 && t < 4) ? `<div class="gantry ${v.lights > 0 ? '' : 'out'}">${[1, 2, 3, 4, 5].map((k) => `<i class="${k <= gl ? 'on' : ''}"><b></b><b></b></i>`).join('')}<span>${v.lights > 0 ? '' : 'LIGHTS OUT AND AWAY WE GO!'}</span></div>` : '';
     setHTML($('#hud'), `${gantry}<div class="hbox lapbox"><small>LAP</small><b>${Math.max(1, v.lap)}<span>/${v.laps}</span></b><i class="pbar"><i style="width:${(lapPct * 100).toFixed(1)}%"></i></i></div>
       <div class="hbox flag ${flag[0]}">${flag[1]}</div>
-      <div class="hbox gpb"><b>${esc(tr.gp)}</b><small>${esc(tr.name)} · ROUND ${s.round + 1}/${s.calendar.length} · ${Sim.degClass(tr).toUpperCase()} TYRE WEAR</small></div>${wx}${speeds}`);
+      <div class="hbox gpb"><b>${esc(tr.gp)}</b><small>${nightKind(TRACKS.indexOf(tr)) ? `${NIGHT_TAG[nightKind(TRACKS.indexOf(tr))]} · ` : ''}${esc(tr.name)} · ROUND ${s.round + 1}/${s.calendar.length} · ${Sim.degClass(tr).toUpperCase()} TYRE WEAR</small></div>${wx}${speeds}`);
   }
   const mineIds = new Set(myCars().map((c) => c.id));
   if (quali) {
