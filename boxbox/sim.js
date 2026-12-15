@@ -2270,13 +2270,16 @@ function investNext(G, ti) {
   return true;
 }
 
+// AI teams spread their development through the year like real ones: by round r they may have used about (r + 2) / rounds
+// of their cap (less ~$4M kept for repairs), so they don't make all their gains in the first few races
+const aiBudgetNow = (G, t) => (capCar(G, t) - 4) * Math.min(1, ((G.round || 0) + 2) / Math.max(1, (G.calendar || []).length || 1));
 // AI teams buy upgrades with their prize money, mostly the big aero/power parts, now and then something else
 function aiSpend(G, t) {
   if (G.staffMarket && Math.random() < 0.2) { const i = G.staffMarket.findIndex((c) => c.lv > (t.staff[c.role] || 0) && c.fee < t.money * 0.3); if (i >= 0) hireCandidate(G, t.i, i); }
   for (let n = 0; n < 3; n++) {
     if (Math.random() < 0.1) return;
     if (G.calendar.length && G.round >= G.calendar.length * 0.6 && Math.random() < 0.35 && investNext(G, t.i)) continue;
-    const opts = Object.keys(UPGRADES).filter((k) => (UPGRADES[k].max == null || t.lv[k] < UPGRADES[k].max) && t.money >= upgradeCost(k, t.lv[k], t) && (t.capCar || 0) + upgradeCost(k, t.lv[k], t) <= capCar(G, t) - 4);   // keeps ~$8M of the cap for upgraded engine parts
+    const opts = Object.keys(UPGRADES).filter((k) => (UPGRADES[k].max == null || t.lv[k] < UPGRADES[k].max) && t.money >= upgradeCost(k, t.lv[k], t) && (t.capCar || 0) + upgradeCost(k, t.lv[k], t) <= aiBudgetNow(G, t));   // keeps ~$8M of the cap for upgraded engine parts
     if (!opts.length) return;
     const main = opts.filter((k) => UPGRADES[k].fx.aero || UPGRADES[k].fx.power);
     buy(G, t.i, main.length && Math.random() < 0.75 ? pick(main) : pick(opts));
@@ -2921,18 +2924,22 @@ function initMarket(G) {
   ];
   refreshStaffMarket(G);
 }
-// saves from before the new development curve: take this season's parts off each car and put them back on with the
-// diminishing gains, and give AI teams the factory development they would have had for the rounds already raced
+// saves from before the new development curve: take this season's parts off each car and put them back on with the diminishing gains
 function rebaseDev(G) {
-  if (G.devV2 || !G.teams) return;
-  G.devV2 = 1;
+  if (!G.teams) return;
+  if (G.devV2 && !G.devV3) {                                           // rescaled while AI factories were on: take that factory credit back off
+    G.devV3 = 1;
+    for (const t of G.teams) if (!t.owner) for (const stat of ['aero', 'power']) t[stat] = +(t[stat] - (G.round || 0) * devGain(t[stat], 0.12)).toFixed(1);
+    return;
+  }
+  if (G.devV2) return;
+  G.devV2 = 1; G.devV3 = 1;
   for (const t of G.teams) {
     const on = t.on || {};
     for (const stat of ['aero', 'power']) {
       const parts = Object.keys(UPGRADES).filter((k) => UPGRADES[k].fx[stat] && on[k]).flatMap((k) => Array(on[k]).fill(UPGRADES[k].fx[stat])).sort((a, b) => b - a);
       let v = Math.max(70, t[stat] - parts.reduce((a, b) => a + b, 0));
       for (const fx of parts) v = Math.min(99, v + devGain(v, fx));
-      if (!t.owner) for (let r = 0; r < (G.round || 0); r++) v = Math.min(99, v + devGain(v, 0.12));
       t[stat] = +v.toFixed(1);
     }
   }
