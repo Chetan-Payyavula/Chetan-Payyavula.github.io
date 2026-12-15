@@ -928,34 +928,106 @@ function cornerAt(track) {
 const is26 = (G) => !!(G && G.settings && G.settings.regs === '2026');
 const PU_OF = { MCL: 'Mercedes', MER: 'Mercedes', WIL: 'Mercedes', ALP: 'Mercedes', FER: 'Ferrari', HAA: 'Ferrari', CAD: 'Ferrari', RBR: 'Red Bull Ford', RB: 'Red Bull Ford', AMR: 'Honda', AUD: 'Audi' };
 const PU26 = { Mercedes: { power: 2.5, rel: 0 }, Ferrari: { power: 1, rel: -1 }, 'Red Bull Ford': { power: -1, rel: -4 }, Honda: { power: -2, rel: -3 }, Audi: { power: -3, rel: -5 } };
-const ERS = { harvest: { name: 'Harvest', pace: 0.35, use: 12 }, bal: { name: 'Balanced', pace: 0, use: 30 }, deploy: { name: 'Deploy', pace: -0.3, use: 46 } };
-const OT_USE = 18, OT_MIN = 20;
-const harvestOf = (R, car) => 24 + 22 * (1 - R.track.pw) + (car.mode === 'save' ? 6 : 0);   // % of battery won back a lap
+// The power unit, 2026 style: a 4 MJ battery and a 350 kW MGU-K. Energy is won back under braking (up to ~8.5 MJ a
+// lap on stop-start tracks, less on fast ones) and spent on the straights. Full deployment empties the battery in about
+// 11 seconds, so on a long straight it runs dry ("clipping") unless you manage it. By the rules the electric power also
+// fades away towards the end of long straights at very high speed; overtake mode keeps full power for longer.
+const ES_CAP = 4.0;                                                    // MJ of usable battery
+const ERS = { harvest: { name: 'Harvest', sub: 'RECHARGE', kw: 70 }, bal: { name: 'Balanced', sub: 'MEDIUM', kw: 190 }, deploy: { name: 'Deploy', sub: 'HOTLAP', kw: 350 } };
+const OT_MIN = 20, E_REF = 7.0, S_PER_MJ = 0.14;                        // lap time: 0.14 s for every MJ actually deployed
+const harvestMJ = (track) => +(5.4 + 3.1 * (1 - track.pw)).toFixed(2);  // stop-start tracks give back the most under braking
+const EPROF = {};
+function energyProfile26(track) {
+  if (EPROF[track.name]) return EPROF[track.name];
+  const X = track.x || [], Y = track.y || [], n = X.length, B = 240;
+  const kind = new Uint8Array(B), runPos = new Float32Array(B), runLen = new Float32Array(B);
+  if (n < 10) { kind.fill(1); return (EPROF[track.name] = { B, kind, runPos, runLen, brakeN: 1 }); }
+  const cum = [0]; for (let i = 1; i <= n; i++) cum.push(cum[i - 1] + Math.hypot(X[i % n] - X[i - 1], Y[i % n] - Y[i - 1]));
+  const len = cum[n], head = X.map((x, i) => Math.atan2(Y[(i + 1) % n] - Y[i], X[(i + 1) % n] - x));
+  const turn = head.map((h, i) => { let d = head[(i + 3) % n] - head[(i - 3 + n) % n]; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return Math.abs(d); });
+  const tAt = (f) => { const d = (((f % 1) + 1) % 1) * len; let lo = 0, hi = n - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (cum[m] <= d) lo = m; else hi = m - 1; } return turn[lo]; };
+  for (let b = 0; b < B; b++) {
+    const f = (b + 0.5) / B, here = tAt(f);
+    let brake = false; for (let k = 1; k <= 6; k++) if (tAt(f + k * 0.004) > 0.3) { brake = true; break; }
+    kind[b] = brake && here < 0.3 ? 2 : here < 0.1 ? 1 : 3;            // 1 straight · 2 braking zone · 3 corner
+  }
+  for (let b = 0; b < B; b++) if (kind[b] === 1 && kind[(b - 1 + B) % B] !== 1) {   // each straight: how far along it we are
+    let L = 0; while (L < B && kind[(b + L) % B] === 1) L++;
+    for (let k = 0; k < L; k++) { runPos[(b + k) % B] = k / Math.max(1, L - 1); runLen[(b + k) % B] = L / B; }
+  }
+  return (EPROF[track.name] = { B, kind, runPos, runLen, brakeN: Math.max(1, kind.reduce((a, k) => a + (k === 2), 0)) });
+}
+// play out one lap of the battery: s0 (% at the line), mode, overtake mode, lap time; sw = {b, m} switches mode mid-lap
+function lapEnergy(track, s0, mode, ot, T, sw, keep) {
+  const P = energyProfile26(track), dt = Math.max(30, T || 90) / P.B, H = harvestMJ(track), hBin = H / P.brakeN;
+  let soc = (clamp(s0, 0, 100) / 100) * ES_CAP, delivered = 0, clipped = 0, wasted = 0, harvested = 0;
+  const trace = keep ? new Float32Array(P.B) : null, kw = keep ? new Int16Array(P.B) : null, st = keep ? new Uint8Array(P.B) : null;   // st: 1 deploy 2 harvest 3 clip 4 superclip 5 overtake 0 idle
+  for (let b = 0; b < P.B; b++) {
+    const m = sw && sw.b2 != null && b >= sw.b2 ? sw.m2 : sw && b >= sw.b ? sw.m : mode, k = P.kind[b], E = ERS[m] || ERS.bal;
+    let dem = 0, gain = 0, state = 0;
+    if (k === 2) { gain = hBin; state = 2; }
+    else {
+      let pw = E.kw * (k === 3 ? 0.45 : 1);
+      if (k === 1 && P.runLen[b] > 0.06) {                              // long straight: the electric power fades at top speed
+        const fade0 = ot ? 0.8 : 0.55;
+        if (P.runPos[b] > fade0) pw *= Math.max(0, 1 - (P.runPos[b] - fade0) / (1 - fade0));
+      }
+      if (ot && k === 1) pw = Math.max(pw, 350 * (P.runPos[b] > 0.8 ? Math.max(0, 1 - (P.runPos[b] - 0.8) / 0.2) : 1));
+      if (m === 'harvest' && k === 1 && P.runPos[b] > 0.7) { gain = 0.15 * dt; pw = 0; state = 4; }   // super-clipping: harvesting at the end of the straight
+      dem = (pw * dt) / 1000;
+      if (dem > 0) state = ot && k === 1 ? 5 : 1;
+    }
+    soc += gain; harvested += gain;
+    if (soc > ES_CAP) { wasted += soc - ES_CAP; soc = ES_CAP; }
+    const got = Math.min(dem, soc); soc -= got; delivered += got;
+    if (got < dem - 1e-6) { clipped += dem - got; state = 3; }
+    if (keep) { trace[b] = (soc / ES_CAP) * 100; kw[b] = state === 2 ? -Math.round(Math.min(350, (gain * 1000) / dt)) : state === 4 ? -150 : Math.round((got * 1000) / dt); st[b] = state; }
+  }
+  return { socEnd: +((soc / ES_CAP) * 100).toFixed(1), delivered: +delivered.toFixed(3), clipped: +clipped.toFixed(3), wasted: +wasted.toFixed(3), harvested: +harvested.toFixed(3), trace, kw, st };
+}
 function ers26(G, car, L, gapAhead, sc, vsc, pit, raw0) {
   const R = G.race, d = getDriver(G, car), team = getTeam(G, car), start = car.cross[L - 1];
   if (car.soc == null) car.soc = 70;
-  if (sc || vsc) { const s0 = car.soc; car.ot = false; car.otAvail = false; car.clip = false; car.soc = clamp(car.soc + 18, 0, 100); car.en = { L, s0: +s0.toFixed(1), h: +(car.soc - s0).toFixed(1), u: 0, ot: false, m: 'sc' }; return 0; }
-  const mode = ERS[car.ers || 'bal'] || ERS.bal, harvest = harvestOf(R, car);
+  if (sc || vsc) { const s0 = car.soc; car.ot = false; car.otAvail = false; car.clip = false; car.soc = clamp(car.soc + 45, 0, 100); car.en = { L, s0: +s0.toFixed(1), m: 'sc', ot: false, T: raw0, sc: 1 }; return 0; }
   car.otAvail = L >= 2 && !pit && gapAhead < 1.0;
-  const wantOT = car.otAvail && car.otArm !== false && car.soc >= OT_MIN;
-  let use = mode.use + (wantOT ? OT_USE : 0), pace = mode.pace + (wantOT ? -0.3 : 0);
-  const avail = car.soc + harvest;
-  if (avail < use) {                                                  // not enough energy: the boost runs out down the straights
-    pace += 0.9 * ((use - avail) / use); use = avail;
-    if (!car.clip && team.owner) feed(G, `📻 ${d.code}: we're clipping, battery's empty on the straights. Harvest!`, 'radio', start + raw0 * 0.4);
-    car.clip = true;
-  } else car.clip = false;
-  const s0 = car.soc;
-  car.soc = +clamp(avail - use, 0, 100).toFixed(1);
-  car.en = { L, s0: +s0.toFixed(1), h: +harvest.toFixed(1), u: +use.toFixed(1), ot: wantOT, m: car.ers || 'bal', clip: !!car.clip };
+  const wantOT = car.otAvail && car.otArm !== false && car.soc >= OT_MIN, mode = ERS[car.ers] ? car.ers : 'bal', s0 = car.soc;
+  const r = lapEnergy(R.track, s0, mode, wantOT, raw0);
+  car.soc = r.socEnd;
+  car.clip = r.clipped > 0.25;
+  car.en = { L, s0: +s0.toFixed(1), m: mode, ot: wantOT, T: +raw0.toFixed(2), del: r.delivered, hv: r.harvested, clip: r.clipped };
+  if (car.clip && !car.clipMsg && team.owner) { car.clipMsg = true; feed(G, `📻 ${d.code}: I'm clipping on the straights, no battery!`, 'radio', start + raw0 * 0.4); }
+  if (!car.clip) car.clipMsg = false;
   car.ot = wantOT;
   if (wantOT) { (R.fx || (R.fx = [])).push({ k: 'ot', id: car.id, t: start + raw0 * 0.15 }); car.otUsed = (car.otUsed || 0) + 1; }
-  if (team.owner && car.soc < 15 && !car.lowBatMsg && (car.ers || 'bal') !== 'harvest') { car.lowBatMsg = true; feed(G, `📻 Engineer to ${d.code}: battery at ${Math.round(car.soc)}%. Switch to harvest for a lap or two.`, 'radio', start + raw0 * 0.6); }
+  if (team.owner && car.soc < 12 && !car.lowBatMsg && mode !== 'harvest' && !car.ersAuto) { car.lowBatMsg = true; feed(G, `📻 Engineer to ${d.code}: battery's flat. Recharge mode for a lap.`, 'radio', start + raw0 * 0.6); }
   if (car.soc > 40) car.lowBatMsg = false;
-  return pace;
+  return -S_PER_MJ * (r.delivered - E_REF) + (r.clipped > 0.25 ? 0.12 : 0);
+}
+// switching mode mid-lap takes effect straight away: replay the rest of the lap with the new mode and move the finish
+function ersSwitch(G, car, mode, nowT) {
+  const R = G.race, L = car.lap + 1, en = car.en;
+  if (!is26(G) || !en || en.L !== L || en.sc || !ERS[mode] || car.status !== 'run' || car.pitAt === L) { car.ers = mode; return; }
+  const e = car.cross[L], s0t = car.cross[L - 1];
+  if (!isFinite(e) || nowT >= e - 0.5) { car.ers = mode; return; }
+  const P = energyProfile26(R.track), f = clamp((nowT - s0t) / (e - s0t), 0, 0.999), b = Math.floor(f * P.B);
+  const cur = lapEnergy(R.track, en.s0, en.m, en.ot, en.T, en.sw);
+  const nxt = lapEnergy(R.track, en.s0, en.sw && en.sw.b <= b ? en.sw.m : en.m, en.ot, en.T, { b, m: mode });
+  const sameStart = en.sw && en.sw.b <= b ? { b: en.sw.b, m: en.sw.m } : null;
+  // keep any earlier switch: lap = [start .. sw.b) old mode, [sw.b .. b) first switch, [b ..) new mode
+  const nxt2 = sameStart ? lapEnergy(R.track, en.s0, en.m, en.ot, en.T, { b: sameStart.b, m: sameStart.m, b2: b, m2: mode }) : nxt;
+  let dT = -S_PER_MJ * (nxt2.delivered - cur.delivered) + ((nxt2.clipped > 0.25 ? 0.12 : 0) - (cur.clipped > 0.25 ? 0.12 : 0));
+  const A = aheadOf(R, car, L, s0t);
+  if (A && isFinite(A.cross[L]) && e >= A.cross[L] && e + dT < A.cross[L] + 0.15) dT = Math.min(0, A.cross[L] + 0.15 - e);   // can't drive through the car ahead
+  car.cross[L] = +(e + dT).toFixed(3);
+  if (car.pure[L]) car.pure[L] += dT;
+  if (car.sec[L]) car.sec[L][2] = +(car.sec[L][2] + dT).toFixed(3);
+  car.en = { ...en, sw: sameStart ? { b: sameStart.b, m: sameStart.m, b2: b, m2: mode } : { b, m: mode }, del: nxt2.delivered, hv: nxt2.harvested, clip: nxt2.clipped };
+  car.soc = nxt2.socEnd; car.clip = nxt2.clipped > 0.25;
+  car.ers = mode;
+  if (L === R.laps && isFinite(car.cross[L])) R.finishT = Math.min(R.finishT, car.cross[L]);
 }
 function aiErs(G, car, L) {                                           // AI / engineer energy management
-  const R = G.race, net = harvestOf(R, car) - ERS.bal.use, soc = car.soc ?? 70, before = car.ers || 'bal';
+  const R = G.race, soc = car.soc ?? 70, before = car.ers || 'bal', net = Math.round(lapEnergy(R.track, 50, 'bal', false, R.track.base).socEnd - 50);
   const A = aheadOf(R, car, L, car.cross[L - 1]), gapA = A ? car.cross[L - 1] - A.cross[L - 1] : 99;
   const B = R.cars.find((c) => c !== car && c.status === 'run' && c.lap === car.lap && c.cross[L - 1] > car.cross[L - 1] && c.cross[L - 1] - car.cross[L - 1] < 0.8);
   let why;
@@ -2834,7 +2906,7 @@ const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd
   buy, nextRound, driverStandings, teamStandings, fmtLap, feed, upgradeCost, getDriver, getTeam, engineerCall, wearRate,
   COMP_MODES, PARTS, PART_KEYS, PART_LIFE, compPower, okComps, compAlloc, compPerRace, initComps, fitComp, newComp, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
   answerPress, resolvePress, voteDotd, dotdShares, resolveDotd, ageAndRetire, proposeDeal, answerDeal, makeAwards, AGES, ownerOf,
-  rateDrivers, TEAM_CAP, teamCap, fixStarts, is26, ERS, PU_OF, PU26, harvestOf, OT_MIN, setPrediction, joinAcademy, releaseJunior, promoteJunior, academyFee, ACADEMY_MAX, academyWage, repOf, repStars, REP0, carProg, deploySC, deployVSC, scLap, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
+  rateDrivers, TEAM_CAP, teamCap, fixStarts, is26, ERS, PU_OF, PU26, harvestMJ, OT_MIN, ES_CAP, energyProfile26, lapEnergy, ersSwitch, aiErs, setPrediction, joinAcademy, releaseJunior, promoteJunior, academyFee, ACADEMY_MAX, academyWage, repOf, repStars, REP0, carProg, deploySC, deployVSC, scLap, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
   refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, salaryOf, withSkills };
 if (typeof module !== 'undefined') module.exports = Sim;
 if (typeof window !== 'undefined') window.Sim = Sim;

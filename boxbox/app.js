@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261215000005';
+const BUILD = '20261215001525';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -355,7 +355,12 @@ function handleCmd(cmd, origin) {
   const R = G.race;
   const myCar = () => { const c = R && R.cars[cmd.car]; return controls(p, c) ? c : null; };
   switch (cmd.t) {
-    case 'ers': { const c = myCar(); if (!c || G.phase !== 'race') return; if (cmd.mode === 'eng') c.ersAuto = true; else if (Sim.ERS[cmd.mode]) { c.ers = cmd.mode; c.ersAuto = false; } break; }
+    case 'ers': {                                     // takes effect immediately, mid-lap
+      const c = myCar(); if (!c || G.phase !== 'race') return;
+      if (cmd.mode === 'eng') { c.ersAuto = true; const was = c.ers; Sim.aiErs(G, c, c.lap + 1); const m = c.ers; c.ers = was; Sim.ersSwitch(G, c, m, R.t); }
+      else if (Sim.ERS[cmd.mode]) { c.ersAuto = false; Sim.ersSwitch(G, c, cmd.mode, R.t); }
+      break;
+    }
     case 'otarm': { const c = myCar(); if (c && G.phase === 'race') c.otArm = !!cmd.on; break; }
     case 'spectate': {                                // watch only: no team
       if (G.phase !== 'lobby') return;
@@ -2145,57 +2150,36 @@ function racePanel(c, tm, v, t, g) {
 }
 // 2026 regs, live: where on the lap each car deploys (straights) and harvests (braking zones). The sim fixes how much
 // energy a lap uses and wins back; the screen spreads it over the lap so the battery moves in real time.
-const enCache = {};
-function energyProfile(ti) {
-  if (enCache[ti]) return enCache[ti];
-  const P = trackPath(ti), B = 240, dep = new Float32Array(B), har = new Float32Array(B), sup = new Float32Array(B), kind = new Uint8Array(B);
-  const idxAt = (f) => { const d = (((f % 1) + 1) % 1) * P.len; let i = 0; while (i < P.n - 1 && P.cum[i + 1] < d) i++; return i; };
-  const tAt = (f) => Math.abs(P.turn[idxAt(f)] || 0);
-  for (let b = 0; b < B; b++) {
-    const f = (b + 0.5) / B, here = tAt(f);
-    let brake = false; for (let k = 1; k <= 6; k++) if (tAt(f + k * 0.004) > 0.3) { brake = true; break; }   // a corner just ahead: braking zone
-    if (brake && here < 0.3) { har[b] = 1; kind[b] = 2; }
-    else if (here < 0.1) { dep[b] = 1; kind[b] = 1; let toEnd = 0; for (let k = 1; k <= 12; k++) { if (tAt(f + k * 0.004) >= 0.1) break; toEnd++; } if (toEnd < 5) sup[b] = 1; }
-    else { dep[b] = 0.25; kind[b] = 3; }                               // corner exits: a little deployment
-  }
-  const cum = (a) => { const o = new Float32Array(B + 1); for (let b = 0; b < B; b++) o[b + 1] = o[b] + a[b]; const tot = o[B] || 1; for (let b = 0; b <= B; b++) o[b] /= tot; return o; };
-  return (enCache[ti] = { B, kind, D: cum(dep), H: cum(har), sup });
+const enCache = new Map();
+function energyTrace(c, ti) {
+  const en = c.en, key = `${c.id}|${en.L}|${en.s0}|${en.m}|${en.ot}|${en.sw ? en.sw.b + en.sw.m + (en.sw.b2 ?? '') + (en.sw.m2 || '') : ''}`;
+  let tr = enCache.get(c.id);
+  if (!tr || tr.key !== key) { tr = { key, ...Sim.lapEnergy(TRACKS[ti], en.s0, en.m, en.ot, en.T, en.sw, true) }; enCache.set(c.id, tr); }
+  return tr;
 }
-const KW = { harvest: 120, bal: 250, deploy: 350, sc: 0 };
+const ST_NAME = ['idle', 'deploy', 'harvest', 'clip', 'superclip', 'ot'];
 function energyNow(c, t, ti) {
   const en = c.en;
-  if (!en || c.st !== 'run') return { soc: c.soc ?? 70, state: 'idle', kw: 0 };
-  const E = energyProfile(ti), f = Math.max(0, Math.min(0.999, (vProgress(c, t) || 0) - (c.lap || 0)));
-  const b = Math.floor(f * E.B), fb = f * E.B - b, lerp = (A) => A[b] + (A[b + 1] - A[b]) * fb;
-  let soc = en.s0 + en.h * lerp(E.H) - en.u * lerp(E.D), clip = false;
-  if (soc <= 0.5) { soc = 0; clip = true; }
-  soc = Math.max(0, Math.min(100, soc));
-  const k = E.kind[b];
-  let state = 'coast', kw = 0;
-  if (en.m === 'sc') { state = 'harvest'; kw = -60; }
-  else if (k === 2) { state = 'harvest'; kw = -Math.round(250 + (en.h - 24) * 3); }
-  else if (k === 1 || k === 3) {
-    if (clip) { state = 'clip'; kw = 0; }
-    else if (en.m === 'harvest' && E.sup[b]) { state = 'superclip'; kw = -150; }
-    else { state = en.ot ? 'ot' : 'deploy'; kw = en.ot ? 350 : Math.round(KW[en.m] * (k === 3 ? 0.6 : 1)); }
-  }
-  return { soc: Math.round(soc), state, kw, f, kind: k };
+  if (!en || c.st !== 'run') return { soc: Math.round(c.soc ?? 70), state: 'idle', kw: 0, f: 0 };
+  const P = Sim.energyProfile26(TRACKS[ti]), f = Math.max(0, Math.min(0.999, (vProgress(c, t) || 0) - (c.lap || 0)));
+  if (en.sc) { const soc = en.s0 + (Math.min(100, en.s0 + 45) - en.s0) * f; return { soc: Math.round(soc), state: 'harvest', kw: -60, f }; }
+  const tr = energyTrace(c, ti), b = Math.min(P.B - 1, Math.floor(f * P.B)), prev = b ? tr.trace[b - 1] : en.s0, fb = f * P.B - b;
+  return { soc: Math.round(prev + (tr.trace[b] - prev) * fb), state: ST_NAME[tr.st[b]] || 'idle', kw: tr.kw[b], f, tr };
 }
 // 2026 regs: battery state of charge, how hard to deploy it, and overtake mode
 const is26 = () => !!(S() && S().settings && S().settings.regs === '2026');
 function ersHTML(c, t) {
   const v = S().race, tr = TRACKS[v.ti], live = energyNow(c, t, v.ti), soc = live.soc, col = soc < 15 ? '#ff3b3b' : soc < 35 ? '#ffb020' : '#3ddcff';
-  const net = Math.round(Sim.harvestOf({ track: tr }, c) - Sim.ERS.bal.use), en = c.en || { h: 0, u: 0 };
-  const ST = { deploy: ['⚡ DEPLOYING', 'dep'], ot: ['⚡ OVERTAKE · FULL POWER', 'ot'], harvest: ['🔋 HARVESTING', 'har'], superclip: ['🔋 SUPER-CLIPPING', 'har'], clip: ['⚠ CLIPPING · NO BOOST', 'clip'], coast: ['· CORNERING', 'idle'], idle: ['-', 'idle'] }[live.state] || ['-', 'idle'];
-  const E = energyProfile(v.ti), strip = Array.from({ length: 60 }, (_, i) => { const k = E.kind[Math.floor((i / 60) * E.B)]; return `<i class="k${k}"></i>`; }).join('');
-  const AUTO = c.ersAuto, SUB = { harvest: 'RECHARGE', bal: 'MEDIUM', deploy: 'HOTLAP' };
-  return `<div class="ers"><div class="ersh"><span>⚡ BATTERY</span><b class="livesoc" style="color:${col}">${soc}%</b><em class="es ${ST[1]}">${ST[0]}</em><b class="kw ${live.kw < 0 ? 'neg' : ''}">MGU-K ${live.kw > 0 ? '+' : ''}${live.kw} kW</b></div>
+  const en = c.en || {}, ST = { deploy: ['⚡ DEPLOYING', 'dep'], ot: ['⚡ OVERTAKE · FULL 350 kW', 'ot'], harvest: ['🔋 HARVESTING', 'har'], superclip: ['🔋 SUPER-CLIPPING', 'har'], clip: ['⚠ CLIPPING · BATTERY EMPTY', 'clip'], idle: ['· COASTING', 'idle'] }[live.state] || ['-', 'idle'];
+  const P = Sim.energyProfile26(tr), strip = Array.from({ length: 60 }, (_, i) => `<i class="k${P.kind[Math.floor((i / 60) * P.B)]}"></i>`).join('');
+  const AUTO = c.ersAuto, mj = (soc / 100) * Sim.ES_CAP, cur = AUTO ? 'eng' : c.ers || 'bal';
+  return `<div class="ers" data-erscar="${c.id}"><div class="ersh"><span>⚡ BATTERY</span><b class="livesoc" style="color:${col}">${soc}%</b><small class="mj">${mj.toFixed(2)} / ${Sim.ES_CAP} MJ</small><em class="es ${ST[1]}">${ST[0]}</em><b class="kw ${live.kw < 0 ? 'neg' : ''}">MGU-K ${live.kw > 0 ? '+' : ''}${live.kw} kW</b></div>
     <div class="soc"><i style="width:${soc}%;background:${col}"></i></div>
     <div class="estrip">${strip}<b style="left:${((live.f || 0) * 100).toFixed(1)}%"></b></div>
-    <div class="elap">THIS LAP · ⚡ DEPLOY <b>${(en.u * 0.18).toFixed(1)} MJ</b> · 🔋 HARVEST <b>${(en.h * 0.18).toFixed(1)} MJ</b> · END OF LAP <b>${Math.round(c.soc ?? soc)}%</b>${c.ot ? ' · <span class="otx">OVERTAKE MODE</span>' : c.otAvail ? ' · <span class="otx dim">IN RANGE</span>' : ''}</div>
-    <div class="ersm four">${Object.entries(Sim.ERS).map(([k, e]) => `<button class="${!AUTO && (c.ers || 'bal') === k ? 'on' : ''}" data-ers="${k}" data-car="${c.id}" data-seat="${c.seat}">${e.name.toUpperCase()}<small>${SUB[k]} · ${e.pace > 0 ? '+' : e.pace < 0 ? '−' : '±'}${Math.abs(e.pace).toFixed(2)}s</small></button>`).join('')}<button class="${AUTO ? 'on eng' : ''}" data-ers="eng" data-car="${c.id}" data-seat="${c.seat}">🎧 ENGINEER<small>${AUTO ? `RUNNING ${(Sim.ERS[c.ers || 'bal'] || {}).name.toUpperCase()}` : 'LET HIM DECIDE'}</small></button></div>
-    <button class="otbtn ${c.otArm ? 'on' : ''}" data-otarm="${c.id}" data-on="${c.otArm ? 0 : 1}" data-seat="${c.seat}">⚡ OVERTAKE MODE: ${c.otArm ? 'ARMED' : 'OFF'}<small>${c.otArm ? `fires automatically within 1s of the car ahead (needs ${Sim.OT_MIN}%+)` : 'saving the battery'}</small></button>
-    <small class="hint">This track gives back ~${Math.round(Sim.harvestOf({ track: tr }, c))}% a lap under braking: balanced is ${net >= 0 ? `+${net}` : net}% a lap.</small></div>`;
+    <div class="elap">THIS LAP · ⚡ DEPLOYING <b>${(en.del ?? 0).toFixed(1)} MJ</b> · 🔋 HARVESTING <b>${(en.hv ?? 0).toFixed(1)} MJ</b> · AT THE LINE <b>${Math.round(c.soc ?? soc)}%</b>${(en.clip || 0) > 0.25 ? ' · <span class="bad">CLIPS ON THE STRAIGHTS</span>' : ''}${c.ot ? ' · <span class="otx">OVERTAKE MODE</span>' : c.otAvail ? ' · <span class="otx dim">IN RANGE</span>' : ''}</div>
+    <div class="ersm four">${Object.entries(Sim.ERS).map(([k, e]) => `<button class="${cur === k ? 'on' : ''}" data-ers="${k}" data-car="${c.id}" data-seat="${c.seat}">${e.name.toUpperCase()}<small>${e.sub} · ${e.kw} kW</small></button>`).join('')}<button class="${AUTO ? 'on eng' : ''}" data-ers="eng" data-car="${c.id}" data-seat="${c.seat}">🎧 ENGINEER<small>${AUTO ? `RUNNING ${(Sim.ERS[c.ers || 'bal'] || {}).name.toUpperCase()}` : 'LET HIM DECIDE'}</small></button></div>
+    <button class="otbtn ${c.otArm ? 'on' : ''}" data-otarm="${c.id}" data-on="${c.otArm ? 0 : 1}" data-seat="${c.seat}">⚡ OVERTAKE MODE: ${c.otArm ? 'ARMED' : 'OFF'}<small>${c.otArm ? `full 350 kW for longer on the straights, a lap at a time, when you cross the line within 1s of the car ahead (needs ${Sim.OT_MIN}%+)` : 'saving the battery'}</small></button>
+    <small class="hint">${esc(tr.name)} gives back ~${Sim.harvestMJ(tr).toFixed(1)} MJ a lap under braking. Switching mode works instantly, mid-lap. Deploy only gives power while there's charge: a 4 MJ battery lasts about 11 s at 350 kW.</small></div>`;
 }
 // pick up to 6 drivers in the timing tower; compare their best sectors to yours or to the fastest of the session
 function timesHTML(v, mine) {
@@ -2440,7 +2424,7 @@ function renderFinal() {
 /* ===================== input ===================== */
 // Race controls react on pointer-down: the panels redraw several times a second, and a click (down + up) can land
 // on a button that was just replaced. The change also shows immediately instead of after the host's next update.
-const FAST = '[data-cmpref],[data-cmpmine],[data-cmpclear],[data-qtow],[data-order],[data-side],[data-qstay],[data-mode],[data-next],[data-box],[data-cancel],[data-qrun],[data-qtyre],[data-qmode],[data-speed],[data-act="pause"],[data-cam],[data-gapmode],.tr[data-follow],.bt[data-follow],.follow';
+const FAST = '[data-ers],[data-otarm],[data-cmpref],[data-cmpmine],[data-cmpclear],[data-qtow],[data-order],[data-side],[data-qstay],[data-mode],[data-next],[data-box],[data-cancel],[data-qrun],[data-qtyre],[data-qmode],[data-speed],[data-act="pause"],[data-cam],[data-gapmode],.tr[data-follow],.bt[data-follow],.follow';
 let fastPress = { el: null, at: 0 };
 document.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
@@ -2461,6 +2445,8 @@ function optimistic(d) {
   if (d.qmode) c.qmode = d.qmode;
   if (d.qstay != null) c.stay = d.qstay === '1';
   if (d.order != null) c.order = d.order || null;
+  if (d.ers) { if (d.ers === 'eng') c.ersAuto = true; else { c.ers = d.ers; c.ersAuto = false; } App.built = null; }
+  if (d.otarm != null) c.otArm = d.on === '1';
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest('button, input[type=checkbox], .tr[data-follow], .bt[data-follow], .mback');
