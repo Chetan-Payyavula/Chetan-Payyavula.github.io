@@ -58,9 +58,9 @@ const TEAMS = [
 const TRACKS = typeof F1_TRACKS !== 'undefined' ? F1_TRACKS : require('./tracks.js');
 
 const TYRES = {
-  S: { name: 'Soft', color: '#ff3b3b', pace: 0, wr: [0.05, 0.08], slick: true },
-  M: { name: 'Medium', color: '#ffd21f', pace: 0.4, wr: [0.04, 0.07], slick: true },
-  H: { name: 'Hard', color: '#eeeeee', pace: 0.8, wr: [0.03, 0.06], slick: true },
+  S: { name: 'Soft', color: '#ff3b3b', pace: 0, wr: [0.06, 0.12], slick: true },          // wear per lap: [lowest-deg track, highest-deg track]
+  M: { name: 'Medium', color: '#ffd21f', pace: 0.4, wr: [0.035, 0.085], slick: true },
+  H: { name: 'Hard', color: '#eeeeee', pace: 0.8, wr: [0.022, 0.065], slick: true },
   I: { name: 'Intermediate', color: '#30c15b', pace: 0, wr: [0.04, 0.06], slick: false },
   W: { name: 'Wet', color: '#2f8fff', pace: 0, wr: [0.03, 0.05], slick: false },
 };
@@ -306,6 +306,7 @@ function wearLoss(x) {
 // low / medium / high degradation tracks: 6% / 8% / 10% a lap on mediums at balanced pace
 const degClass = (track) => (track.deg >= 1.12 ? 'high' : track.deg >= 0.92 ? 'med' : 'low');
 const DEG_BASE = { low: 0.06, med: 0.08, high: 0.10 };
+const DEG_COST = 3.2;                // how hard a worn tyre hurts in a race: makes a second stop pay off on high-deg tracks
 const WARMUP = { S: 0.2, M: 0.45, H: 0.8 }, PEAK = { S: 0.25, M: 0.2, H: 0.1 };   // hards are slow to warm up, softs bite straight away
 const MODES = { push: { pace: 0, wear: 1.15 }, normal: { pace: 0.15, wear: 1 }, save: { pace: 0.35, wear: 0.85 } };
 const degFrac = (track) => clamp((track.deg - 0.7) / 0.6, 0, 1);
@@ -444,7 +445,9 @@ function newRace(G, kindIn) {
   const laps = kind === 'sprint' ? Math.max(4, Math.round(raceLaps(track, G.settings.dist) / 3)) : raceLaps(track, G.settings.dist);
   const W = makeWeather(track, laps);
   const R = {
-    track, ti: G.calendar[G.round], laps, W, t: 0, speed: 1, wearScale: Math.min(1, 45 / (G.settings.dist || 45)),   // longer races, gentler wear per lap: about the same number of stops at any distance
+    track, ti: G.calendar[G.round], laps, W, t: 0, speed: 1, wearScale: 26 / raceLaps(track, G.settings.dist), degCost: DEG_COST * 26 / raceLaps(track, G.settings.dist),
+      // tyre wear and the cost of a worn tyre are set per GP-length race (normalised to 26 laps), so stop counts match real F1 at any distance
+      // and on any lap length: low-deg tracks are one-stops, high-deg tracks (Bahrain, Qatar, Barcelona, Suzuka...) two-stops
     paused: false, countdown: 4, sc: null, finishT: Infinity,
     fastest: { t: Infinity, car: null, lap: 0 }, finishOrder: [], over: false, leaderLap: 0, cars: [], overAt: null, Q: null,
     kind, minStops: kind === 'sprint' ? 0 : TWO_STOP_GPS.includes(track.gp) ? 2 : 1, qseg: kind === 'sprint' ? [{ n: 'SQ', len: 900, keep: 0 }] : QSEG, vsc: null, events: [],
@@ -766,6 +769,10 @@ function endQSeg(G) {
     const start = wetClass(R.W.w0);
     for (const c of R.cars) {
       c.tyre = start === 'D' ? (c.auto ? pick(R.kind === 'sprint' ? ['S', 'M', 'M'] : ['S', 'M', 'M', 'H']) : 'M') : start;
+      if (start === 'D' && R.kind === 'gp') {                         // engineers plan the race: a soft-or-medium two-stop vs a medium-hard one-stop...
+        const plan = planDry(G, { ...c, used: [], stops: 0, minStops: c.minStops ?? 1, wetUsed: false }, R.laps, 4);
+        if (plan) { c.stintLen = plan.lens[0]; c.plan = plan.cs.map((x, i) => `${x}${plan.lens[i]}`).join('-'); if (c.auto) c.tyre = plan.cs[0]; else if (c.tyre !== plan.cs[0]) c.stintLen = null; }
+      }
       c.mode = 'normal';
       const need = R.laps * 1.5;
       c.fuel = getTeam(G, c).owner && c.fuel != null ? c.fuel : +(need + (c.auto ? rnd(-1, 1.5) : 0.5)).toFixed(1);   // kg
@@ -1062,7 +1069,7 @@ function apply26(G) {                                                 // new reg
 function lapTime(G, car, L, w) {
   const R = G.race, d = getDriver(G, car);
   let t = R.track.base + carPerf(G, car) + driverPace(G, car) + (is26(G) ? 1.0 : 0);
-  t += TYRES[car.tyre].pace + wearLoss(car.wear);
+  t += TYRES[car.tyre].pace + wearLoss(car.wear) * (R.degCost || 1);
   if (car.stops > 0 && TYRES[car.tyre].slick) {               // after a stop: cold tyres on the out-lap, then a lap at peak grip
     if (car.age === 0) t += WARMUP[car.tyre];
     else if (car.age === 1) t -= PEAK[car.tyre];
@@ -1093,7 +1100,30 @@ function aheadOf(R, car, L, before) {
 // F1 rule: in a dry race every car must stop at least once and use two different dry compounds
 // (lifted if the car ran inters or wets). Break it and you're disqualified.
 const needsStop = (car) => car.minStops !== 0 && !car.wetUsed && (car.stops < (car.minStops ?? 1) || new Set(car.used.filter((c) => TYRES[c].slick)).size < 2);
+// strategy planner: the quickest way to run `left` laps on fresh tyres, 1 to 3 stints, using the same lap-time model as the race.
+// Plans within `spread` seconds of the best are treated as equal and one is picked at random, so the grid splits strategies.
+function planDry(G, car, left, spread = 0, only = 0) {
+  const R = G.race, C = ['S', 'M', 'H'], cost = {};
+  for (const c of C) {
+    const r = wearRate(G, car, c, 'normal'); cost[c] = [0]; let w = 0, t = 0;
+    for (let a = 0; a < left; a++) { t += TYRES[c].pace + wearLoss(w) * (R.degCost || 1) + (a === 0 ? WARMUP[c] : a === 1 ? -PEAK[c] : 0); w += r; cost[c].push(t); }
+  }
+  const pit = R.track.pitLoss, used = new Set(car.used.filter((c) => TYRES[c].slick));
+  const needNew = car.minStops !== 0 && !car.wetUsed && used.size < 2, minStints = 1 + Math.max(0, (car.minStops ?? 1) - car.stops - (car.used.length ? 1 : 0));
+  const ok = (cs) => !needNew || cs.some((c) => !used.has(c)) && new Set([...used, ...cs]).size >= 2;
+  const plans = [];
+  const add = (cs, lens) => { if (only && cs.length !== only) return; if (cs.length < minStints || !ok(cs) || lens.some((n) => n < 3)) return; plans.push({ cs, lens, t: cs.reduce((a, c, i) => a + cost[c][lens[i]], 0) + (cs.length - 1) * pit }); };
+  for (const a of C) add([a], [left]);
+  for (const a of C) for (const b of C) for (let p = 3; p <= left - 3; p++) add([a, b], [p, left - p]);
+  if (left >= 9) for (const a of C) for (const b of C) for (const c of C) for (let p = 3; p <= left - 6; p++) for (let q = 3; q <= left - p - 3; q++) add([a, b, c], [p, q, left - p - q]);
+  if (!plans.length) return null;
+  const best = Math.min(...plans.map((o) => o.t)), near = plans.filter((o) => o.t <= best + spread);
+  return pick(near);
+}
 function dryChoice(G, car, left) {
+  const plan = planDry(G, car, left);
+  if (plan) { car.stintLen = plan.lens[0]; car.plan = plan.cs.map((c, i) => `${c}${plan.lens[i]}`).join('-'); return plan.cs[0]; }
+  car.stintLen = null;
   // the fewest further stops first (a stint runs to ~62% wear), then the fastest compound that gets there
   const stopsLeft = Math.max(0, (car.minStops ?? 1) - car.stops - 1);
   const all = ['S', 'M', 'H'].map((c) => { const life = 0.6 / wearRate(G, car, c, 'normal'); return { c, life, stints: Math.max(1 + stopsLeft, Math.ceil(left / life)) }; });
@@ -1123,7 +1153,8 @@ function engineerCall(G, car, L) {
   car.thr = car.thr || rnd(0.56, 0.66);
   const endWear = car.wear + wearRate(G, car, car.tyre, 'normal') * left;
   if (mine === 'D') {
-    if ((car.wear > car.thr && left > 2 && endWear > 0.74) || (sc && car.wear > 0.3 && left > 4) || (endWear > 0.78 && car.wear > 0.45 && left > 3))
+    const due = car.stintLen ? car.age >= car.stintLen && left > 2 : car.wear > car.thr && left > 2 && endWear > 0.74;
+    if (due || (sc && car.wear > 0.3 && left > 4) || (!car.stintLen && endWear > 0.78 && car.wear > 0.45 && left > 3) || (car.wear > 0.95 && left > 2))
       return { box: dryChoice(G, car, left), why: sc ? 'sc' : 'tyres' };
     if (needsStop(car) && left > 1 && left <= 4 + Math.max(0, (car.minStops ?? 1) - car.stops - 1) * Math.max(4, Math.round(R.laps / 3))) return { box: dryChoice(G, car, left), why: 'rule' };
   } else if (car.wear > 0.8 && left > 3) return { box: car.tyre, why: 'tyres' };
@@ -3027,6 +3058,6 @@ const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd
   COMP_MODES, PARTS, PART_KEYS, PART_LIFE, compPower, okComps, compAlloc, compPerRace, initComps, fitComp, newComp, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
   answerPress, resolvePress, voteDotd, dotdShares, resolveDotd, ageAndRetire, proposeDeal, answerDeal, makeAwards, AGES, ownerOf,
   rateDrivers, TEAM_CAP, teamCap, HELMET_PATTERNS, defaultHelmet, setHelmet, fixStarts, is26, ERS, PU_OF, PU26, harvestMJ, OT_MIN, ES_CAP, energyProfile26, lapEnergy, ersSwitch, aiErs, setPrediction, joinAcademy, releaseJunior, promoteJunior, academyFee, ACADEMY_MAX, academyWage, repOf, repStars, REP0, carProg, deploySC, deployVSC, scLap, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
-  refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, devGain, declineChance, rebaseDev, salaryOf, withSkills };
+  refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, devGain, declineChance, rebaseDev, planDry, salaryOf, withSkills };
 if (typeof module !== 'undefined') module.exports = Sim;
 if (typeof window !== 'undefined') window.Sim = Sim;
