@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261215060057';
+const BUILD = '20261215061057';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -312,7 +312,7 @@ function resumeState(g) {
     R.over = false; R.overAt = null; R.finishOrder = [];
   }
   g.ready = {};
-  try { Sim.fixStarts(g); for (const t of g.teams || []) if (t.rep == null) t.rep = Sim.REP0[t.i] ?? 60; } catch (e) { /* old save shape */ }
+  try { Sim.fixStarts(g); Sim.rebaseDev(g); for (const t of g.teams || []) if (t.rep == null) t.rep = Sim.REP0[t.i] ?? 60; } catch (e) { /* old save shape */ }
   return g;
 }
 

@@ -419,6 +419,7 @@ function startSeason(G, carry) {
     for (const d of [...t.drivers, ...(t.academy || [])]) for (const k of SKILL_KEYS) if (d[k] > 99) d[k] = 99;   // repairs the old starts bug
   }
   fixStarts(G);
+  rebaseDev(G);
   aiAcademies(G);
   apply26(G);
   G.race = null; G.results = null; G.feed = [];
@@ -2920,6 +2921,22 @@ function initMarket(G) {
   ];
   refreshStaffMarket(G);
 }
+// saves from before the new development curve: take this season's parts off each car and put them back on with the
+// diminishing gains, and give AI teams the factory development they would have had for the rounds already raced
+function rebaseDev(G) {
+  if (G.devV2 || !G.teams) return;
+  G.devV2 = 1;
+  for (const t of G.teams) {
+    const on = t.on || {};
+    for (const stat of ['aero', 'power']) {
+      const parts = Object.keys(UPGRADES).filter((k) => UPGRADES[k].fx[stat] && on[k]).flatMap((k) => Array(on[k]).fill(UPGRADES[k].fx[stat])).sort((a, b) => b - a);
+      let v = Math.max(70, t[stat] - parts.reduce((a, b) => a + b, 0));
+      for (const fx of parts) v = Math.min(99, v + devGain(v, fx));
+      if (!t.owner) for (let r = 0; r < (G.round || 0); r++) v = Math.min(99, v + devGain(v, 0.12));
+      t[stat] = +v.toFixed(1);
+    }
+  }
+}
 // AI factories never stop: every race weekend each AI team finds a little aero and power on its own, on top of the parts it buys,
 // so the field keeps moving and a player who stops spending gets caught
 function aiFactory(G) {
@@ -3002,6 +3019,6 @@ const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd
   COMP_MODES, PARTS, PART_KEYS, PART_LIFE, compPower, okComps, compAlloc, compPerRace, initComps, fitComp, newComp, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
   answerPress, resolvePress, voteDotd, dotdShares, resolveDotd, ageAndRetire, proposeDeal, answerDeal, makeAwards, AGES, ownerOf,
   rateDrivers, TEAM_CAP, teamCap, HELMET_PATTERNS, defaultHelmet, setHelmet, fixStarts, is26, ERS, PU_OF, PU26, harvestMJ, OT_MIN, ES_CAP, energyProfile26, lapEnergy, ersSwitch, aiErs, setPrediction, joinAcademy, releaseJunior, promoteJunior, academyFee, ACADEMY_MAX, academyWage, repOf, repStars, REP0, carProg, deploySC, deployVSC, scLap, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
-  refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, devGain, declineChance, salaryOf, withSkills };
+  refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, devGain, declineChance, rebaseDev, salaryOf, withSkills };
 if (typeof module !== 'undefined') module.exports = Sim;
 if (typeof window !== 'undefined') window.Sim = Sim;
