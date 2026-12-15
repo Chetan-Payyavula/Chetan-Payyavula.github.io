@@ -125,9 +125,9 @@ function applyRuleChanges(G) {
   G.news = [...G.ruleChanges.map((r) => ({ r: 0, gp: `Season ${G.season}`, tag: 'RULES', title: r.title, body: r.body, at: Date.now() })), ...(G.news || [])].slice(0, 80);
 }
 // car upgrade budget cap by team: the teams that start further back are allowed to spend more to catch up
-// (McLaren $80M, Mercedes $84M, Red Bull and Ferrari $96M, Williams $100M, then +$5M for each team down the order).
+// (McLaren $80M, Mercedes $84M, Red Bull and Ferrari $96M, Williams $95M, then +$5M for each team down the order).
 // A season's rule change raises or cuts every team's cap by the same amount.
-const TEAM_CAP = [80, 84, 96, 96, 100, 105, 110, 115, 120, 125, 130];
+const TEAM_CAP = [80, 84, 96, 96, 95, 100, 105, 110, 115, 120, 125];
 const teamCap = (i, ruleCap) => (TEAM_CAP[i] ?? 100) + ((ruleCap ?? CAP_CAR) - CAP_CAR);
 const capCar = (G, t) => teamCap(t ? t.i : 0, rule(G, 'capCar', CAP_CAR)), capDrv = (G) => rule(G, 'capDrv', CAP_DRV);
 
