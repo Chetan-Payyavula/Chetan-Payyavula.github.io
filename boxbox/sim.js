@@ -2238,12 +2238,14 @@ function buy(G, ti, k) {
   (t.pending = t.pending || []).push({ k, left: Math.max(1, (u.races || 1) - (((t.staff || {}).eng || 0) >= 3 ? 1 : 0)) });
   return true;
 }
+// development gets harder near the limit: a part finds its full gain on a car rated 87 or lower, half at 92, a third at 94, almost nothing past 96
+const devGain = (stat, fx) => +(fx * Math.max(0.06, Math.min(1, (97 - stat) / 10))).toFixed(2);
 // parts reach the car after the races they need to be built
 function applyUpgrade(t, k) {
   const u = UPGRADES[k];
   t.on = t.on || zeroLv(); t.on[k] = (t.on[k] || 0) + 1;
-  if (u.fx.aero) t.aero = Math.min(99, t.aero + u.fx.aero);
-  if (u.fx.power) t.power = Math.min(99, t.power + u.fx.power);
+  if (u.fx.aero) t.aero = Math.min(99, +(t.aero + devGain(t.aero, u.fx.aero)).toFixed(1));
+  if (u.fx.power) t.power = Math.min(99, +(t.power + devGain(t.power, u.fx.power)).toFixed(1));
   if (u.fx.rel) t.rel = Math.min(99, t.rel + u.fx.rel);
   if (u.fx.pace) t.drivers.forEach((d) => { d.pace = Math.min(99, d.pace + u.fx.pace); d.quali = Math.min(99, d.quali + u.fx.pace); });
 }
@@ -2270,10 +2272,10 @@ function investNext(G, ti) {
 // AI teams buy upgrades with their prize money, mostly the big aero/power parts, now and then something else
 function aiSpend(G, t) {
   if (G.staffMarket && Math.random() < 0.2) { const i = G.staffMarket.findIndex((c) => c.lv > (t.staff[c.role] || 0) && c.fee < t.money * 0.3); if (i >= 0) hireCandidate(G, t.i, i); }
-  for (let n = 0; n < 2; n++) {
-    if (Math.random() < 0.25) return;
+  for (let n = 0; n < 3; n++) {
+    if (Math.random() < 0.1) return;
     if (G.calendar.length && G.round >= G.calendar.length * 0.6 && Math.random() < 0.35 && investNext(G, t.i)) continue;
-    const opts = Object.keys(UPGRADES).filter((k) => (UPGRADES[k].max == null || t.lv[k] < UPGRADES[k].max) && t.money >= upgradeCost(k, t.lv[k], t) && (t.capCar || 0) + upgradeCost(k, t.lv[k], t) <= capCar(G, t) - 8);   // keeps ~$8M of the cap for upgraded engine parts
+    const opts = Object.keys(UPGRADES).filter((k) => (UPGRADES[k].max == null || t.lv[k] < UPGRADES[k].max) && t.money >= upgradeCost(k, t.lv[k], t) && (t.capCar || 0) + upgradeCost(k, t.lv[k], t) <= capCar(G, t) - 4);   // keeps ~$8M of the cap for upgraded engine parts
     if (!opts.length) return;
     const main = opts.filter((k) => UPGRADES[k].fx.aero || UPGRADES[k].fx.power);
     buy(G, t.i, main.length && Math.random() < 0.75 ? pick(main) : pick(opts));
@@ -2285,7 +2287,9 @@ function nextRound(G) {
   G.round++;
   G.race = null; G.ready = {};
   deliverUpgrades(G);
+  aiFactory(G);
   growYoung(G);
+  declineOld(G);
   academyRound(G);
   if (G.round % 2 === 0 || !G.staffMarket) refreshStaffMarket(G);
   G.phase = G.round >= G.calendar.length ? 'final' : 'hq';
@@ -2772,8 +2776,7 @@ function ageAndRetire(G) {
   const all = [...G.teams.flatMap((t) => t.drivers), ...(G.market || [])];
   for (const d of all) {
     d.age = (d.age || 24) + 1;
-    const fade = d.age >= 37 ? 3 : d.age >= 34 ? 2 : d.age >= 31 ? 1 : 0;      // reflexes and stamina go first
-    for (let k = 0; k < fade; k++) if (Math.random() < 0.7) { const s = pick(['pace', 'quali', 'fit', 'starts', 'brake']); d[s] = Math.max(60, d[s] - 1); }
+    d.declined = 0;                                                     // decline happens race by race (declineOld)
     if (d.age <= 24 && !d.pot && Math.random() < 0.6) { const s = pick(SKILL_KEYS); d[s] = Math.min(97, d[s] + 1); }   // still learning
   }
   const gone = [];
@@ -2917,6 +2920,29 @@ function initMarket(G) {
   ];
   refreshStaffMarket(G);
 }
+// AI factories never stop: every race weekend each AI team finds a little aero and power on its own, on top of the parts it buys,
+// so the field keeps moving and a player who stops spending gets caught
+function aiFactory(G) {
+  for (const t of G.teams) {
+    if (t.owner) continue;
+    t.aero = Math.min(99, +(t.aero + devGain(t.aero, rnd(0.06, 0.18))).toFixed(1));
+    t.power = Math.min(99, +(t.power + devGain(t.power, rnd(0.06, 0.18))).toFixed(1));
+  }
+}
+// driver decline: from 32 the body starts to go, race by race. Raw speed, one-lap pace, fitness, reactions and late braking fade;
+// racecraft, tyre management and consistency (experience) hold. The older, the faster it goes.
+const DECLINE_SKILLS = ['pace', 'quali', 'fit', 'starts', 'brake', 'wet'];
+const declineChance = (age) => (age >= 32 ? Math.min(0.7, 0.07 * (age - 31)) : 0);
+function declineOld(G) {
+  const all = [...G.teams.flatMap((t) => t.drivers.map((d) => ({ d, t }))), ...(G.market || []).map((d) => ({ d, t: null }))];
+  for (const { d, t } of all) {
+    if (Math.random() >= declineChance(d.age || 24)) continue;
+    const before = ovrOf(d), k = pick(DECLINE_SKILLS);
+    d[k] = Math.max(60, d[k] - 1);
+    d.declined = (d.declined || 0) + 1;
+    if (t && ovrOf(d) < before) G.news = [{ r: G.round, gp: TRACKS[G.calendar[Math.max(0, G.round - 1)]].gp, tag: 'DECLINE', title: `${d.name} is slowing down: OVR ${before} → ${ovrOf(d)}`, body: `At ${d.age}, ${d.name} (${t.name}) is losing a little ${({ pace: 'raw pace', quali: 'one-lap speed', fit: 'fitness', starts: 'reaction time', brake: 'late braking', wet: 'feel in the wet' })[k]}. Experience is keeping the racecraft sharp.`, at: Date.now() }, ...(G.news || [])].slice(0, 80);
+  }
+}
 // young drivers improve race by race, in the market or in your car, until they reach their potential
 function growYoung(G) {
   const all = [...(G.market || []), ...G.teams.flatMap((t) => t.drivers)];
@@ -2976,6 +3002,6 @@ const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd
   COMP_MODES, PARTS, PART_KEYS, PART_LIFE, compPower, okComps, compAlloc, compPerRace, initComps, fitComp, newComp, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
   answerPress, resolvePress, voteDotd, dotdShares, resolveDotd, ageAndRetire, proposeDeal, answerDeal, makeAwards, AGES, ownerOf,
   rateDrivers, TEAM_CAP, teamCap, HELMET_PATTERNS, defaultHelmet, setHelmet, fixStarts, is26, ERS, PU_OF, PU26, harvestMJ, OT_MIN, ES_CAP, energyProfile26, lapEnergy, ersSwitch, aiErs, setPrediction, joinAcademy, releaseJunior, promoteJunior, academyFee, ACADEMY_MAX, academyWage, repOf, repStars, REP0, carProg, deploySC, deployVSC, scLap, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
-  refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, salaryOf, withSkills };
+  refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, devGain, declineChance, salaryOf, withSkills };
 if (typeof module !== 'undefined') module.exports = Sim;
 if (typeof window !== 'undefined') window.Sim = Sim;
