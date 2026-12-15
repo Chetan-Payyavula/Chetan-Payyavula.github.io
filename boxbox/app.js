@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261215160524';
+const BUILD = '20261215223535';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -20,7 +20,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
-  set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } },
+  set(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } },   // false: private mode or the browser's storage is full
 };
 
 const App = {
@@ -283,7 +283,7 @@ function hostTick() {
   if (now - App.lastSent > 350) broadcast();
 }
 
-const SLOTS = [1, 2, 3, 4];
+const SLOTS = [1, 2, 3, 4, 5, 6, 7, 8];
 const slotKey = (n) => `boxbox.slot.${n}`;
 // JSON has no Infinity (it becomes null), but the race uses it ("no finish time yet"), so saves spell it out
 const INF_OUT = (k, v) => (v === Infinity ? '∞' : v === -Infinity ? '-∞' : v), INF_IN = (k, v) => (v === '∞' ? Infinity : v === '-∞' ? -Infinity : v);
@@ -299,8 +299,12 @@ function save() {
   const G = App.G;
   if (!G || App.role !== 'host' || !['results', 'hq', 'final', 'prerace'].includes(G.phase) || G.phase === 'hq' && G.round === 0 && !G.history.length) return;
   const race = G.phase === 'prerace' && G.race ? { ...G.race, trail: null, hlq: null, highlights: null } : null;
-  store.set(slotKey(App.slot || 1), JSON.stringify({ ...G, race, savedAt: Date.now() }, INF_OUT));
+  const ok = store.set(slotKey(App.slot || 1), JSON.stringify({ ...G, race, savedAt: Date.now() }, INF_OUT));
+  if (!ok && !App.saveWarned) { App.saveWarned = true; toast('⚠ Could not save: this browser\'s storage is full. Delete an old career slot on the home screen to keep saving.'); }
+  if (ok) App.saveWarned = false;
 }
+// how much of the browser's save space (about 5 MB per site) the career slots use
+function storageUsed() { let n = 0; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); n += (k.length + (localStorage.getItem(k) || '').length) * 2; } } catch (e) { /* ignore */ } return n; }
 // a save picked back up: carry on from the last finished session
 function resumeState(g) {
   if (g.phase === 'quali' || g.phase === 'race' || (g.phase === 'prerace' && !g.race)) { g.phase = 'hq'; g.race = null; }   // older saves
@@ -1264,9 +1268,9 @@ function renderHome() {
       <button class="tile big" id="bHost"><b>${code ? 'HOST NEW GAME' : 'HOST ONLINE'}</b><canvas id="homecar"></canvas><small>Create a room and send your friends the code</small></button>
       <div class="tile join">${code ? `<b>JOIN ROOM</b><span class="code">${esc(code)}</span><button class="btn green" id="bJoinLink">JOIN GAME</button>` : `<b>JOIN</b><input id="jc" maxlength="4" placeholder="CODE"><button class="btn red" id="bJoin">JOIN</button>`}</div>
       <button class="tile" id="bLocal"><b>PASS &amp; PLAY</b><span class="ico">👥</span><small>Everyone on one device</small></button>
-      <div class="tile slots"><b>CAREER SLOTS</b>
+      <div class="tile slots"><b>CAREER SLOTS</b><div class="slotlist">
         ${slots.map(({ n, g }) => `<div class="slot ${App.newSlot === n ? 'sel' : ''}"><span class="sn">${n}</span>${g ? `<div class="si"><small>${esc(slotInfo(g))}</small></div><button class="btn green sm" data-resume="${n}">RESUME</button><button class="btn dark sm" data-delslot="${n}">${App.confirmDel === n ? 'SURE?' : '✕'}</button>` : `<div class="si"><small>EMPTY</small></div><button class="btn dark sm" data-newslot="${n}">${App.newSlot === n ? 'NEW GAME SAVES HERE' : 'USE FOR NEW GAME'}</button>`}</div>`).join('')}
-        <small>A new game saves into the highlighted slot. Resume picks a save back up and hosts it.</small></div>
+        </div><small>A new game saves into the highlighted slot. Resume picks a save back up and hosts it. Saves use ${(storageUsed() / 1048576).toFixed(1)} MB of about 5 MB this browser allows.</small></div>
     </div>
     <p class="disc">Unofficial fan game. Not affiliated with Formula 1, the FIA or any team.</p>
   </div>`;
