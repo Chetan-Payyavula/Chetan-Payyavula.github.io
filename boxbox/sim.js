@@ -129,7 +129,8 @@ function applyRuleChanges(G) {
 // A season's rule change raises or cuts every team's cap by the same amount.
 const TEAM_CAP = [80, 84, 96, 96, 98, 99, 100, 102, 104, 106, 108];
 const teamCap = (i, ruleCap) => (TEAM_CAP[i] ?? 100) + ((ruleCap ?? CAP_CAR) - CAP_CAR);
-const capCar = (G, t) => teamCap(t ? t.i : 0, rule(G, 'capCar', CAP_CAR)), capDrv = (G) => rule(G, 'capDrv', CAP_DRV);
+// a save can carry its own per-team caps (G.teamCaps), set by the host; otherwise the default ladder
+const capCar = (G, t) => { const i = t ? t.i : 0, r = rule(G, 'capCar', CAP_CAR); return G && G.teamCaps && G.teamCaps[i] != null ? G.teamCaps[i] + (r - CAP_CAR) : teamCap(i, r); }, capDrv = (G) => rule(G, 'capDrv', CAP_DRV);
 
 /* ---------------- power unit components ---------------- */
 // five parts per car: each lasts about 7-8 race weekends at standard; worn parts are slower and can fail.

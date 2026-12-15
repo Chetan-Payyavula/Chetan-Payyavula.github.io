@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261215070529';
+const BUILD = '20261215071250';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -253,7 +253,7 @@ function snapshot() {
     season: G.season, seasonPrize: G.seasonPrize, market: G.market, staffMarket: G.staffMarket, news: G.news || [],
     replays: G.replays || [], seasonClips: G.phase === 'final' ? G.seasonClips || [] : [], pred: G.pred || {}, predPts: G.predPts || {},
     press: G.press || null, dotd: G.dotd ? { ...G.dotd, shares: Sim.dotdShares(G) } : null, deals: G.deals || [], awards: G.awards || null, hall: G.hall || [], hof: hofList(),
-    meta: { rules: G.rules || {}, ruleChanges: G.ruleChanges || [], retired: G.retired || [], retiredNow: G.retiredNow || [], alloc: Sim.compAlloc(G), perRace: +Sim.compPerRace(G).toFixed(1), capCar: Sim.capCar(G), capDrv: Sim.capDrv(G) },
+    meta: { teamCaps: G.teamCaps || null, rules: G.rules || {}, ruleChanges: G.ruleChanges || [], retired: G.retired || [], retiredNow: G.retiredNow || [], alloc: Sim.compAlloc(G), perRace: +Sim.compPerRace(G).toFixed(1), capCar: Sim.capCar({ ...G, teamCaps: null }), capDrv: Sim.capDrv(G) },
     teams: G.teams.map((t) => ({ ...t, drivers: t.drivers.map((d) => ({ ...d })) })),
     race: G.race && (G.phase === 'prerace' || G.phase === 'race') ? Sim.raceView(G) : null,
     quali: G.race && G.phase === 'quali' ? Sim.qualiView(G) : null,
@@ -1396,7 +1396,7 @@ function hqMarket(t) {
         <div class="mb"><button class="btn ${c.lv > cur ? 'red' : 'dark'} sm" data-hire="${i}" data-seat="${t.seat}" ${t.money < c.fee ? 'disabled' : ''}>HIRE · ${money(c.fee)}</button></div></div>`; }).join('') || '<p class="hint">Nobody available.</p>'}</section>
     <section class="panel"><h4>BUY OUT A RIVAL'S DRIVER <small>AI TEAMS ONLY</small></h4>${rivals.map(({ d, x, di }) => row(d, `data-signteam="${x.i}" data-from="${di}"`, Sim.signFee(d, true), esc(x.name))).join('')}</section>`;
 }
-const capC = (t) => Sim.teamCap(t ? t.i : (myTeams()[0] || { i: 0 }).i, (S().meta && S().meta.capCar) || Sim.CAP_CAR), capD = () => (S().meta && S().meta.capDrv) || Sim.CAP_DRV;
+const capC = (t) => { const i = t ? t.i : (myTeams()[0] || { i: 0 }).i, m = S().meta || {}; return m.teamCaps && m.teamCaps[i] != null ? m.teamCaps[i] + ((m.capCar || Sim.CAP_CAR) - Sim.CAP_CAR) : Sim.teamCap(i, m.capCar || Sim.CAP_CAR); }, capD = () => (S().meta && S().meta.capDrv) || Sim.CAP_DRV;
 function capBars(t) {
   const c = t.capCar || 0, d = t.capDrv || 0;
   return `<div class="kv"><span>BUDGET CAP · CAR UPGRADES</span><b class="${c > capC(t) * 0.85 ? 'bad' : ''}">${money(c)} / ${money(capC(t))}</b></div>
