@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261215223535';
+const BUILD = '20261216081357';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -581,18 +581,30 @@ function pointAt(P, f) {
 }
 
 function liveView() { const s = App.S; return s && (s.race || s.quali); }
-const Clock = { t: null, at: 0, key: '' };
+// The race clock on this screen. Updates from the host arrive with uneven delays (network jitter), so instead of
+// trusting each one we track the host clock's offset from ours over the last 1.5s and keep the least-delayed one: a late packet
+// can't drag the clock (and every car) backwards. The clock then runs at a steady rate and is nudged by at most
+// ±12% speed toward the host, so corrections are smooth instead of rubber-banding.
+const Clock = { t: null, at: 0, key: '', off: null, recv: -1, rate: 0, win: [] };
 function viewT() {
   const v = liveView();
   if (!v) return 0;
   const now = performance.now(), frozen = v.paused || v.countdown > 0 || v.over || v.brk > 0;
   const rate = SIM_RATE * Sim.speedOf(v.speed);
-  const target = frozen ? v.t : v.t + ((now - App.recvAt) / 1000) * rate;
   const key = `${App.S.phase}-${App.S.round}`, dt = Math.min(0.25, (now - Clock.at) / 1000);
   Clock.at = now;
-  if (Clock.key !== key || Clock.t == null || Math.abs(target - Clock.t) > 6 * rate) { Clock.key = key; Clock.t = target; return target; }
-  const pred = Clock.t + (frozen ? 0 : dt * rate);
-  Clock.t = pred + (target - pred) * Math.min(1, dt * 4);      // drift gently back to the host's clock
+  if (frozen) { Clock.off = null; Clock.key = key; Clock.t = v.t; return v.t; }
+  if (Clock.recv !== App.recvAt || Clock.rate !== rate || Clock.key !== key) {          // a new update: one more offset sample
+    if (Clock.off == null || Clock.rate !== rate || Clock.key !== key) Clock.win = [];
+    Clock.win.push([App.recvAt, v.t - (App.recvAt / 1000) * rate]);
+    while (Clock.win.length > 1 && App.recvAt - Clock.win[0][0] > 1500) Clock.win.shift();
+    Clock.off = Math.max(...Clock.win.map((w) => w[1]));                              // the least-delayed update of the last 1.5s
+    Clock.recv = App.recvAt; Clock.rate = rate;
+  }
+  const target = Clock.off + (now / 1000) * rate;
+  if (Clock.key !== key || Clock.t == null || Math.abs(target - Clock.t) > 4 * rate) { Clock.key = key; Clock.t = target; return target; }
+  const err = target - (Clock.t + dt * rate), far = Math.abs(err) > rate * 0.6;      // more than ~0.6s out: correct faster
+  Clock.t += dt * rate * (1 + Sim.clamp(err / Math.max(0.05, rate * 0.5), far ? -0.35 : -0.12, far ? 0.35 : 0.12));   // steady, never backwards
   return Clock.t;
 }
 // Where a car is on track (laps + fraction of a lap). Sector by sector from the lap timing, through the pit lane
@@ -783,7 +795,7 @@ const lum = (hex) => { const n = parseInt(hex.slice(1), 16); return (0.299 * (n 
 
 /* ===================== camera ===================== */
 const Lanes = { v: {}, at: 0 };
-const Cam = { zoom: 1, zoomTo: null, cx: null, cy: null, mode: 'fit', target: null, myIdx: 0, tvAt: 0, label: '', W: 0, H: 0, view: null };
+const Cam = { prog: new Map(), zoom: 1, zoomTo: null, cx: null, cy: null, mode: 'fit', target: null, myIdx: 0, tvAt: 0, label: '', W: 0, H: 0, view: null };
 function camMode(mode, target) {
   Cam.mode = mode;
   Cam.target = target ?? null;
@@ -861,8 +873,16 @@ function drawMap(cv, ti, cars, opts = {}) {
   const items = [];
   for (const c of cars || []) {
     if (opts.replay) { const fr = c.rpr - Math.floor(c.rpr); items.push({ c, pr: c.rpr, fr, side: 0, inPit: false }); continue; }
-    const pr = opts.quali ? qProgressCar(c, t) : vProgress(c, t);
+    let pr = opts.quali ? qProgressCar(c, t) : vProgress(c, t);
     if (pr == null || (c.st === 'fin' && opts.phase === 'race')) continue;
+    if (interactive && !opts.quali && !opts.noPass && c.st === 'run') {  // smooth out small corrections from the host: a tiny step back is
+      const last = Cam.prog.get(c.id);                                  // held (the car just waits a frame or two), a bigger one glides back
+      if (last && last.key === App.S.round && pr > last.pr - 0.03 && pr < last.pr + 0.03) {   // over ~0.2s, a jump forward eases in
+        const dtp = Math.max(0, (performance.now() - last.at) / 1000);
+        pr = pr < last.pr ? (last.pr - pr < 0.004 ? last.pr : last.pr + (pr - last.pr) * Math.min(1, dtp * 6)) : last.pr + (pr - last.pr) * Math.min(1, 0.35 + dtp * 10);
+      }
+      Cam.prog.set(c.id, { pr, at: performance.now(), key: App.S.round });
+    }
     const fr = pr - Math.floor(pr);
     const side = opts.quali ? (c.leg === 'out' ? (pr < PIT_OUT ? pitSide(pr < 0 ? pr + 1 : pr, pr < 0, pr >= 0) : 0) : c.leg === 'in' ? pitSide(fr, true, false) : 0)
       : (() => { const lf = c.st === 'run' ? lapFrac(c, t) : 0; return pitSide(fr, !!c.pit && lf < 1, (!!c.po && fr < 0.5) || (!!c.pit && lf >= 1)); })();
