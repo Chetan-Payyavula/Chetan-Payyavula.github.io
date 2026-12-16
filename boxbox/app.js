@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261216081357';
+const BUILD = '20261216113529';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -2043,7 +2043,7 @@ function hqStandings() { return standingsTables() + `<section class="panel"><h4>
 function hqCalendar() {
   const s = S();
   return `<section class="panel"><h4>CALENDAR</h4><table class="cal"><thead><tr><th>ROUND</th><th>GRAND PRIX</th><th>CIRCUIT</th><th>EVENT</th><th>STATUS</th><th>WINNER</th></tr></thead><tbody>
-    ${s.calendar.map((ti, i) => { const tr = TRACKS[ti], h = s.history[i]; const st = h ? 'DONE' : i === s.round ? 'NEXT' : 'PENDING'; return `<tr class="${st === 'NEXT' ? 'next' : ''}"><td>${String(i + 1).padStart(2, '0')}</td><td><b>${esc(tr.gp)}</b>${nightKind(ti) ? ` <span title="${NIGHT_TAG[nightKind(ti)]}">${nightKind(ti) === 'dusk' ? '🌅' : '🌙'}</span>` : ''}</td><td>${esc(tr.name)}</td><td>${Sim.raceLaps(tr, s.settings.dist)} LAPS</td><td class="${st.toLowerCase()}">${st}</td><td>${h ? `${esc(h.winner)} · ${esc(h.wteam)}` : ''}</td></tr>`; }).join('')}
+    ${s.calendar.map((ti, i) => { const tr = TRACKS[ti], h = s.history.find((x) => x.round === i && x.ti === ti); const st = h || i < s.round ? 'DONE' : i === s.round ? 'NEXT' : 'PENDING'; return `<tr class="${st === 'NEXT' ? 'next' : ''}"><td>${String(i + 1).padStart(2, '0')}</td><td><b>${esc(tr.gp)}</b>${nightKind(ti) ? ` <span title="${NIGHT_TAG[nightKind(ti)]}">${nightKind(ti) === 'dusk' ? '🌅' : '🌙'}</span>` : ''}</td><td>${esc(tr.name)}</td><td>${Sim.raceLaps(tr, s.settings.dist)} LAPS</td><td class="${st.toLowerCase()}">${st}</td><td>${h ? `${esc(h.winner)} · ${esc(h.wteam)}` : ''}</td></tr>`; }).join('')}
   </tbody></table></section>`;
 }
 
