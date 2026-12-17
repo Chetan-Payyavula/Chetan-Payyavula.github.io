@@ -1354,12 +1354,28 @@ function deploySC(G, reason) {
 function deployVSC(G, reason, laps = 2) {
   const R = G.race;
   R.vsc = { until: leaderLap(R) + laps };
+  vscRescale(R, R.t, 1.3);                                              // everyone slows down at the same moment, wherever they are on the lap
   R.neutral = (R.neutral || 0) + 1;
   freezeOrder(G, R.t);
   feed(G, `VIRTUAL SAFETY CAR${reason ? `: ${reason}` : ''}. Everyone slows to a set delta, no overtaking. Pit stops are cheaper.`, 'sc');
   R.events.push({ k: 'vsc' });
 }
 const vscActive = (R) => !!R.vsc;
+// VSC delta: stretch (or, when it ends, shrink back) the rest of every car's current lap from time T, so the gaps stay as they were
+function vscRescale(R, T, f) {
+  for (const c of R.cars) {
+    if (c.status !== 'run' || c.dnf) continue;
+    const L = c.lap + 1, s = c.cross[L - 1], e = c.cross[L];
+    if (!(s <= T) || !isFinite(e) || e <= T) continue;
+    if (f > 1 && c.vscL === L) continue;                                // this lap is already a VSC lap
+    if (f < 1 && c.vscL !== L) continue;                                // only VSC laps speed back up
+    const ne = T + (e - T) * f, dl = ne - e;
+    c.cross[L] = ne;
+    if (c.sec[L]) c.sec[L][2] = +(c.sec[L][2] + dl).toFixed(3);
+    if (c.pure[L]) c.pure[L] += dl;
+    c.vscL = f > 1 ? L : null;
+  }
+}
 // debris from contact: a yellow, a double yellow, or a VSC to clear it
 function debris(G, who, L, heavy, at) {
   const R = G.race;
@@ -1692,6 +1708,7 @@ function computeLap(G, car, L) {
   if (is26(G) && (car.auto || car.ersAuto || !getTeam(G, car).owner)) aiErs(G, car, L);
   const sc = scLap(R, L), vsc = vscActive(R) || (!!R.sc && !sc);      // announced but not out yet: no overtaking, like a VSC
   let raw = sc ? R.track.base * 1.4 + rnd(0, 0.3) : vsc && R.vsc ? R.track.base * 1.3 + rnd(0, 0.15) : lapTime(G, car, L, w);
+  car.vscL = vsc && R.vsc ? L : null;
   if (sc) {                                                          // behind the safety car the field closes up nose to tail
     let A = aheadOf(R, car, L, start), k2 = 0;
     while (A && (A.pitAt === L || !isFinite(A.cross[L])) && k2++ < 6) A = aheadOf(R, car, L, A.cross[L - 1] - 1e-6);
@@ -2270,7 +2287,7 @@ function completeLap(G, car) {
       if (Math.random() < 0.5) deployVSC(G, pick(['debris on the racing line', 'a marshal recovering a bollard', 'a loose piece of bodywork']));
       else deploySC(G, pick(['debris on the track', 'a stranded car in a dangerous spot', 'barrier repairs needed']));
     }
-    if (R.vsc && lead >= R.vsc.until) { R.vsc = null; feed(G, 'VSC ending. GREEN FLAG!', 'sc'); }
+    if (R.vsc && lead >= R.vsc.until) { R.vsc = null; vscRescale(R, car.cross[L], 1 / 1.3); feed(G, 'VSC ending. GREEN FLAG!', 'sc'); }
     const w = wetness(R.W, lead + 1), wPrev = wetness(R.W, lead);
     if (w > 0.15 && wPrev <= 0.15) { feed(G, 'RAIN is falling! The track is getting wet.', 'rain'); comm(G, 'rain', {}, car.cross[L] + 3, true); }
     if (w <= 0.15 && wPrev > 0.15) feed(G, 'The rain has stopped and a dry line is appearing.', 'rain');
