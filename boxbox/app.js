@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261217154909';
+const BUILD = '20261217163638';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -103,8 +103,20 @@ function startHosting(saved, code, name) {
   App.myIds = G.players.filter((p) => p.local).map((p) => p.id);
   App.seat = App.myIds[0];
   if (code) history.replaceState(null, '', `${location.pathname}?join=${code}`);
-  setInterval(hostTick, 50);
+  startTicker();
   changed();
+}
+// Chrome slows timers in background tabs to once a second (or worse), which froze the race for everyone whenever
+// the host switched apps. A tiny worker keeps the beat instead: worker timers aren't throttled like the page's.
+function startTicker() {
+  if (App.ticking) return;
+  App.ticking = true;
+  try {
+    const src = 'let i=null;onmessage=(e)=>{clearInterval(i);i=setInterval(()=>postMessage(0),e.data)}';
+    const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+    w.onmessage = () => hostTick(); w.onerror = () => { if (!App.tickFallback) { App.tickFallback = setInterval(hostTick, 50); } };
+    w.postMessage(50); App.ticker = w;
+  } catch (e) { App.tickFallback = setInterval(hostTick, 50); }
 }
 
 async function joinGame(code, name) {
@@ -164,8 +176,15 @@ function broadcast() {
     // Keep updates small (friends on a relay use data): parts that rarely change are only sent when they do,
     // and live timing numbers are rounded. JSON also turns Infinity into null, which the binary packer can't send.
     const round = (k, v) => (typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 1000) / 1000 : v);
-    const parts = {};
-    for (const k of STICKY) parts[k] = JSON.stringify(s[k] ?? null);
+    const parts = {}, liveNow = s.phase === 'race' || s.phase === 'quali', tNow = performance.now();
+    App.slowCache = App.slowCache || { at: 0, parts: {} };
+    const refreshSlow = !liveNow || tNow - App.slowCache.at >= 4000;
+    for (const k of STICKY) {
+      if (liveNow && SLOW_STICKY.has(k) && !refreshSlow && k in App.slowCache.parts) { parts[k] = App.slowCache.parts[k]; continue; }
+      parts[k] = JSON.stringify(s[k] ?? null);
+      if (SLOW_STICKY.has(k)) App.slowCache.parts[k] = parts[k];
+    }
+    if (refreshSlow) App.slowCache.at = tNow;
     const feedFor = new Map();                                   // team radio only goes to that team
     const feedPart = (ti) => { if (!feedFor.has(ti)) feedFor.set(ti, JSON.stringify((s.feed || []).filter((f) => f.to == null || f.to === ti))); return feedFor.get(ti); };
     const liveObj = Object.fromEntries(Object.entries(s).filter(([k]) => !STICKY.includes(k)));
@@ -646,8 +665,9 @@ function lapFrac(c, t) {
   if (t <= s) return Math.max(-0.05, (t - s) / Math.max(1, c.p || lapT));
   const sec = c.sec && c.sec.length === 3 ? c.sec : [lapT / 3, lapT / 3, lapT / 3];
   if (c.pit && c.p) {
-    const tEntry = s + c.p * PIT_IN;
-    if (t < tEntry) return (t - s) / c.p;
+    // a lap that starts at the pit exit (the lap after a stop) and ends in the pit lane again (a drive-through): same mapping as any out-lap
+    const f0 = c.po ? PIT_OUT : 0, rawIn = (PIT_IN - f0) / (1 - f0), tEntry = s + c.p * rawIn;
+    if (t < tEntry) return f0 + (1 - f0) * (t - s) / c.p;
     const box = boxFrac(c.ti), stop = c.pst || 2.5, lane = Math.max(2, (c.e != null ? c.e : s + lapT) - tEntry - stop);
     const d1 = box - PIT_IN, d2 = 1 - box, t1 = lane * d1 / (d1 + d2);
     if (t < tEntry + t1) return PIT_IN + d1 * (t - tEntry) / t1;
@@ -938,7 +958,7 @@ function drawMap(cv, ti, cars, opts = {}) {
       const last = Cam.prog.get(c.id);                                  // held (the car just waits a frame or two), a bigger one glides back
       if (last && last.key === App.S.round && pr > last.pr - 0.03 && pr < last.pr + 0.03) {   // over ~0.2s, a jump forward eases in
         const dtp = Math.max(0, (performance.now() - last.at) / 1000);
-        pr = pr < last.pr ? (last.pr - pr < 0.004 ? last.pr : last.pr + (pr - last.pr) * Math.min(1, dtp * 6)) : last.pr + (pr - last.pr) * Math.min(1, 0.35 + dtp * 10);
+        pr = pr < last.pr ? last.pr : last.pr + (pr - last.pr) * Math.min(1, 0.35 + dtp * 10);   // never drawn going backwards: it waits a beat and the true position catches up
       }
       Cam.prog.set(c.id, { pr, at: performance.now(), key: App.S.round });
     }

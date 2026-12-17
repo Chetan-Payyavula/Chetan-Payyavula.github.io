@@ -1354,7 +1354,7 @@ function deploySC(G, reason) {
 function deployVSC(G, reason, laps = 2) {
   const R = G.race;
   R.vsc = { until: leaderLap(R) + laps };
-  vscRescale(R, R.t, 1.3);                                              // everyone slows down at the same moment, wherever they are on the lap
+  vscRescale(R, R.t + aheadT(R), 1.3);                                  // everyone slows down at the same moment, wherever they are on the lap
   R.neutral = (R.neutral || 0) + 1;
   freezeOrder(G, R.t);
   feed(G, `VIRTUAL SAFETY CAR${reason ? `: ${reason}` : ''}. Everyone slows to a set delta, no overtaking. Pit stops are cheaper.`, 'sc');
@@ -1379,6 +1379,8 @@ function retime(c, T, newE) {
   if (!c.pitArr[L]) c.bk = { L, T, f };
   return true;
 }
+// pace changes are scheduled ~0.8 real seconds ahead, so friends' screens get them before they happen (no hop back)
+const aheadT = (R) => SIM_RATE * speedOf(R.speed || 1) * 0.8;
 function vscRescale(R, T, f) {
   for (const c of R.cars) {
     if (c.status !== 'run' || c.dnf) continue;
@@ -1407,7 +1409,7 @@ function flagsDue(G) {
     const r = Math.random(), sector = 1 + Math.floor(Math.random() * 3);
     if (x.heavy && r < 0.4) { deployVSC(G, `debris from the ${x.who} contact`, 1 + (Math.random() < 0.5 ? 1 : 0)); continue; }
     const dbl = x.heavy || r < 0.35, loss = dbl ? rnd(0.45, 0.7) : rnd(0.15, 0.3);
-    for (const c of R.cars) if (c.status === 'run' && !c.dnf) retime(c, R.t, c.cross[c.lap + 1] + loss);
+    for (const c of R.cars) if (c.status === 'run' && !c.dnf) retime(c, R.t + aheadT(R), c.cross[c.lap + 1] + loss);
     feed(G, `${dbl ? '🟡🟡 DOUBLE YELLOW' : '🟡 YELLOW FLAG'} in sector ${sector}: debris from the ${x.who} contact. ${dbl ? 'Slow right down, no overtaking there.' : 'Drivers lift in that sector.'}`, 'sc');
   }
 }
@@ -1876,7 +1878,7 @@ function computeLap(G, car, L) {
           } else {                                               // heavy: real damage, maybe a puncture for the other car
             car.damage = Math.min(100, (car.damage || 0) + Math.round(rnd(8, 35)));
             A.damage = Math.min(100, (A.damage || 0) + Math.round(rnd(10, 45)));
-            if (A.cross[L] > R.t && isFinite(A.cross[L])) { const spin = rnd(1.5, 5); A.cross[L] += spin; if (A.sec[L]) A.sec[L][2] = +(A.sec[L][2] + spin).toFixed(3); }
+            if (A.cross[L] > R.t && isFinite(A.cross[L])) { const spin = rnd(1.5, 5); if (A.lap + 1 !== L || !retime(A, Math.min(A.cross[L] - 0.5, R.t + aheadT(R)), A.cross[L] + spin)) { A.cross[L] += spin; if (A.sec[L]) A.sec[L][2] = +(A.sec[L][2] + spin).toFixed(3); } }   // slows from here, no hop back
             const pen = Math.random() < 0.75; if (pen) car.pen += 5;
             txt = `${divebomb ? 'DIVEBOMB GOES WRONG! ' : 'BIG CONTACT! '}${d.name} hits ${dA.name}${rivals ? ' (the rivals collide again)' : ''}. Damage for both${pen ? `, and a 5-SECOND PENALTY for ${d.code}` : ''}.`;
             R.events.push({ k: 'contact', who: d.name, vs: dA.name, pen: pen ? 5 : 0, heavy: true, divebomb });
@@ -1940,8 +1942,7 @@ function computeLap(G, car, L) {
       } else {
         arr += rnd(0.05, 0.25);
         const lost = +rnd(0.3, 0.7).toFixed(2);
-        B.cross[L - 1] += lost; if (B.sec[L - 1]) B.sec[L - 1][2] = +(B.sec[L - 1][2] + lost).toFixed(3);
-        if (B.pure[L - 1]) B.pure[L - 1] += lost;
+        if (B.lap + 1 !== L - 1 || !retime(B, Math.min(B.cross[L - 1] - 0.3, R.t + aheadT(R)), B.cross[L - 1] + lost)) { B.cross[L - 1] += lost; if (B.sec[L - 1]) B.sec[L - 1][2] = +(B.sec[L - 1][2] + lost).toFixed(3); if (B.pure[L - 1]) B.pure[L - 1] += lost; }
       }
       B.lappedBy = (B.lappedBy || 0) + 1;
       (R.fx || (R.fx = [])).push({ k: 'blue', id: B.id, vs: car.id, t: Math.min(arr, be) - 3 });
@@ -2313,7 +2314,7 @@ function completeLap(G, car) {
       if (Math.random() < 0.5) deployVSC(G, pick(['debris on the racing line', 'a marshal recovering a bollard', 'a loose piece of bodywork']));
       else deploySC(G, pick(['debris on the track', 'a stranded car in a dangerous spot', 'barrier repairs needed']));
     }
-    if (R.vsc && lead >= R.vsc.until) { R.vsc = null; vscRescale(R, car.cross[L], 1 / 1.3); feed(G, 'VSC ending. GREEN FLAG!', 'sc'); }
+    if (R.vsc && lead >= R.vsc.until) { R.vsc = null; vscRescale(R, Math.max(car.cross[L], R.t) + aheadT(R), 1 / 1.3); feed(G, 'VSC ending. GREEN FLAG!', 'sc'); }
     const w = wetness(R.W, lead + 1), wPrev = wetness(R.W, lead);
     if (w > 0.15 && wPrev <= 0.15) { feed(G, 'RAIN is falling! The track is getting wet.', 'rain'); comm(G, 'rain', {}, car.cross[L] + 3, true); }
     if (w <= 0.15 && wPrev > 0.15) feed(G, 'The rain has stopped and a dry line is appearing.', 'rain');
