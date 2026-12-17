@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261217111507';
+const BUILD = '20261217112417';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -409,6 +409,13 @@ function handleCmd(cmd, origin) {
     case 'settings':
       if (!isHost || G.phase !== 'lobby') return;
       if ([3, 6, 10, 16, 23, 26].includes(cmd.races)) G.settings.races = cmd.races;
+      if (cmd.calMode === 'random') G.settings.cal = null;
+      if (cmd.calMode === 'custom' && !G.settings.cal) G.settings.cal = [];
+      if (G.settings.cal && cmd.calTog != null && TRACKS[cmd.calTog] && !TRACKS[cmd.calTog].retired) { const c = G.settings.cal, k = c.indexOf(cmd.calTog); if (k >= 0) c.splice(k, 1); else c.push(cmd.calTog); }
+      if (G.settings.cal && cmd.calDo === 'sort') G.settings.cal.sort((a, b) => (TRACKS[a].ord || a) - (TRACKS[b].ord || b));
+      if (G.settings.cal && cmd.calDo === 'all') G.settings.cal = TRACKS.map((t, i) => (t.retired ? -1 : i)).filter((i) => i >= 0).sort((a, b) => (TRACKS[a].ord || a) - (TRACKS[b].ord || b));
+      if (G.settings.cal && cmd.calDo === 'clear') G.settings.cal = [];
+      if (G.settings.cal && cmd.calDo === 'shuffle') G.settings.cal.sort(() => Math.random() - 0.5);
       if (typeof cmd.catchup === 'boolean') G.settings.catchup = cmd.catchup;
       if (LENGTHS[cmd.len]) G.settings.len = cmd.len;
       if (Sim.DISTANCES.includes(cmd.dist)) G.settings.dist = cmd.dist;
@@ -1369,12 +1376,13 @@ function renderLobby() {
       ${isHost() ? `
         <div class="setting"><span>MODE</span>${chip('mode', 'versus', '⚔️ VERSUS', s.settings.mode === 'versus')}${chip('mode', 'coop', '🤝 CO-OP VS AI', s.settings.mode === 'coop')}</div>
         <div class="setting"><span>RULES</span>${chip('regs', 'classic', 'CLASSIC (DRS)', s.settings.regs !== '2026')}${chip('regs', '2026', '⚡ 2026 REGS', s.settings.regs === '2026')}</div>
-        <div class="setting"><span>RACES</span>${[3, 6, 10, 16, 26].map((n) => chip('races', n, n === 26 ? 'FULL 26' : n, s.settings.races === n)).join('')}</div>
+        <div class="setting"><span>CALENDAR</span><button class="chip ${!s.settings.cal ? 'on' : ''}" data-cal="random">🎲 RANDOM SEASON</button><button class="chip ${s.settings.cal ? 'on' : ''}" data-cal="custom">📍 PICK YOUR TRACKS</button></div>
+        ${s.settings.cal ? calPicker(s.settings.cal) : `<div class="setting"><span>RACES</span>${[3, 6, 10, 16, 26].map((n) => chip('races', n, n === 26 ? 'FULL 26' : n, s.settings.races === n)).join('')}</div>`}
         <div class="setting"><span>RACE DISTANCE <small>(SHARE OF EACH TRACK'S REAL LAP COUNT: MONACO ${Sim.raceLaps(TRACKS.find((x) => x.gp === 'Monaco GP'), s.settings.dist || 45)} LAPS, SPA ${Sim.raceLaps(TRACKS.find((x) => x.gp === 'Belgian GP'), s.settings.dist || 45)})</small></span>${Sim.DISTANCES.map((d) => chip('dist', d, `${d}%`, (s.settings.dist || 45) === d)).join('')}</div>
         <div class="setting"><span>BUDGETS</span>${chip('catchup', '1', 'CATCH-UP (SLOWER TEAMS GET MORE)', s.settings.catchup !== false)}${chip('catchup', '0', 'SAME FOR EVERYONE', s.settings.catchup === false)}</div>
         <div class="setting"><span>PLAYER CARS</span>${chip('equal', '1', 'EQUAL (FAIR)', s.settings.equal)}${chip('equal', '0', 'REAL TEAM STRENGTH', !s.settings.equal)}</div>
-        <button class="btn green full big" data-act="start" ${s.players.some((p) => p.team != null) ? '' : 'disabled'}>START SEASON</button>`
-: `<p class="hint">${s.settings.regs === '2026' ? '⚡ 2026 regs · ' : ''}${s.settings.mode === 'coop' ? '🤝 Co-op vs AI' : '⚔️ Versus'} · ${s.settings.races} races · ${s.settings.dist || 45}% distance · ${s.settings.equal ? 'equal cars' : 'real team strength'}<br>Waiting for the host to start…</p>`}
+        <button class="btn green full big" data-act="start" ${s.players.some((p) => p.team != null) && !(s.settings.cal && !s.settings.cal.length) ? '' : 'disabled'}>${s.settings.cal && s.settings.cal.length === 1 ? 'START SINGLE RACE' : 'START SEASON'}</button>`
+: `<p class="hint">${s.settings.regs === '2026' ? '⚡ 2026 regs · ' : ''}${s.settings.mode === 'coop' ? '🤝 Co-op vs AI' : '⚔️ Versus'} · ${s.settings.cal ? `${s.settings.cal.length} picked track${s.settings.cal.length === 1 ? "" : "s"}` : `${s.settings.races} races`} · ${s.settings.dist || 45}% distance · ${s.settings.equal ? 'equal cars' : 'real team strength'}<br>Waiting for the host to start…</p>`}
     </section>
     <section class="panel">
       ${seatTabs('PICKING FOR')}
@@ -1393,6 +1401,15 @@ function renderLobby() {
       }).join('')}</div>
     </section>
   </div>`;
+}
+
+/* ---------- custom calendar (lobby): one race, a handful, or your own season ---------- */
+function calPicker(cal) {
+  const tracks = TRACKS.map((t, i) => ({ t, i })).filter(({ t }) => !t.retired).sort((a, b) => (a.t.ord || a.i) - (b.t.ord || b.i));
+  return `<div class="calpick"><div class="calbar"><b>${cal.length ? `${cal.length} RACE${cal.length > 1 ? 'S' : ''}` : 'TAP TRACKS TO ADD THEM'}</b>
+      <button class="chip" data-caldo="sort">REAL F1 ORDER</button><button class="chip" data-caldo="shuffle">SHUFFLE</button><button class="chip" data-caldo="all">ALL</button><button class="chip" data-caldo="clear">CLEAR</button></div>
+    <div class="calgrid">${tracks.map(({ t, i }) => { const k = cal.indexOf(i); return `<button class="calt ${k >= 0 ? 'on' : ''}" data-caltog="${i}">${k >= 0 ? `<em>${k + 1}</em>` : ''}<b>${esc(t.gp.replace(' GP', ''))}</b><small>${esc(t.name)}${Sim.SPRINT_GPS && Sim.SPRINT_GPS.includes(t.gp) ? ' · SPRINT' : ''}</small></button>`; }).join('')}</div>
+    <p class="hint">Races run in the order you tap them (numbers). Pick one track for a single race.</p></div>`;
 }
 
 /* ---------- MY TEAM builder (lobby) ---------- */
@@ -2943,6 +2960,9 @@ function handlePress(b, e) {
     return;
   }
   if (d.pick != null) return act({ t: 'pick', team: +d.pick, car: d.car != null ? +d.car : undefined, seat });
+  if (d.cal) return act({ t: 'settings', calMode: d.cal });
+  if (d.caltog != null) return act({ t: 'settings', calTog: +d.caltog });
+  if (d.caldo) return act({ t: 'settings', calDo: d.caldo });
   if (d.set) { const v = d.set === 'equal' || d.set === 'catchup' ? d.v === '1' : d.set === 'races' || d.set === 'dist' ? +d.v : d.v; return act({ t: 'settings', [d.set]: v }); }
   if (d.staff) return act({ t: 'staff', k: d.staff, dir: +d.dir, seat });
   if (d.sign != null) return act({ t: 'sponsor', i: +d.sign, seat });

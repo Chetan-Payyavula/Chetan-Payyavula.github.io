@@ -579,7 +579,9 @@ function startSeason(G, carry) {
   // a spread of real rounds, in calendar order (the full season when races = 23)
   const n = Math.min(G.settings.races, TRACKS.filter((t) => !t.retired).length);
   const pool = TRACKS.map((t, i) => (t.retired ? -1 : i)).filter((i) => i >= 0);
-  G.calendar = shuffle(pool).slice(0, n).sort((a, b) => (TRACKS[a].ord || a) - (TRACKS[b].ord || b));
+  const cal = (G.settings.cal || []).filter((i, k, a) => TRACKS[i] && !TRACKS[i].retired && a.indexOf(i) === k);
+  G.calendar = cal.length ? cal.slice() : shuffle(pool).slice(0, n).sort((a, b) => (TRACKS[a].ord || a) - (TRACKS[b].ord || b));   // custom calendar: your tracks, in your order
+  if (cal.length) G.settings.races = cal.length;
   G.round = 0;
   if (carry) { G.season = (G.season || 1) + 1; contractsSeasonEnd(G); ageAndRetire(G); } else { G.season = 1; G.seasonPrize = null; G.news = []; G.hall = G.hall || []; }
   G.awards = null; G.dotd = null; G.press = null; G.deals = []; G.retired = carry ? G.retired || [] : [];
