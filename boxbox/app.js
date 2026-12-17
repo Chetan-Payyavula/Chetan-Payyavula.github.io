@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261217191519';
+const BUILD = '20261217220321';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -330,6 +330,7 @@ function changed() { save(); broadcast(); render(); }
 
 function snapshot() {
   const G = App.G;
+  if (G.phase !== 'race' && G.phase !== 'quali' && G.phase !== 'prerace') { try { Sim.fixTrophies(G); Sim.midAwards(G); } catch (e) { /* never block the game */ } }
   return {
     phase: G.phase, code: G.code, online: App.online, round: G.round, calendar: G.calendar, settings: G.settings,
     players: G.players, ready: G.ready, feed: G.feed.slice(G.phase === 'race' || G.phase === 'quali' ? -16 : -40), results: G.results, history: G.history,
@@ -722,11 +723,14 @@ function lapFrac(c, t) {
   const lapT = c.e != null ? c.e - s : c.p || 90;
   if (s == null) return 0;
   if (t <= s) return Math.max(-0.05, (t - s) / Math.max(1, c.p || lapT));
-  const sec = c.sec && c.sec.length === 3 ? c.sec : [lapT / 3, lapT / 3, lapT / 3];
+  const sec0 = c.sec && c.sec.length === 3 ? c.sec : [lapT / 3, lapT / 3, lapT / 3];
+  const sec = c.e != null ? [sec0[0], sec0[1], Math.max(0.5, lapT - sec0[0] - sec0[1])] : sec0;   // always end the lap exactly at its line time
   if (c.pit && c.p) {
     // a lap that starts at the pit exit (the lap after a stop) and ends in the pit lane again (a drive-through): same mapping as any out-lap
-    const f0 = c.po ? PIT_OUT : 0, rawIn = (PIT_IN - f0) / (1 - f0), tEntry = s + c.p * rawIn;
-    if (t < tEntry) return f0 + (1 - f0) * (t - s) / c.p;
+    const f0 = c.po ? PIT_OUT : 0, rawIn = (PIT_IN - f0) / (1 - f0), E = s + c.p, b = c.bk;
+    // boxed part-way round the lap: carry on from where the car was, at the same pace, to the pit entry
+    const tEntry = !b ? s + c.p * rawIn : rawIn <= b[1] ? s + (b[0] - s) * rawIn / Math.max(1e-4, b[1]) : b[0] + (rawIn - b[1]) * (E - b[0]) / Math.max(1e-4, 1 - b[1]);
+    if (t < tEntry) return f0 + (1 - f0) * (b ? bkPiece(b, [c.p, 0, 0], s, t) : (t - s) / c.p);
     const box = boxFrac(c.ti), stop = c.pst || 2.5, lane = Math.max(2, (c.e != null ? c.e : s + lapT) - tEntry - stop);
     const d1 = box - PIT_IN, d2 = 1 - box, t1 = lane * d1 / (d1 + d2);
     if (t < tEntry + t1) return PIT_IN + d1 * (t - tEntry) / t1;

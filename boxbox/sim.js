@@ -574,18 +574,93 @@ function feudCheck(G, rows) {
   }
 }
 function midAwards(G) {
-  const n = G.calendar.length; if (n < 6 || G.round !== Math.floor(n / 2) || G.midAwarded === G.season) return;
+  const n = G.calendar.length, half = Math.floor(n / 2);
+  const redo = G.midAwards && G.midAwards.s === G.season && G.midAwards.v !== 2 && G.round >= half;   // older saves: hand out the full set
+  if (!redo && (n < 6 || G.round !== half || G.midAwarded === G.season)) return;
   G.midAwarded = G.season;
   const all = G.teams.flatMap((t) => t.drivers.map((d) => ({ d, t })));
-  const H = G.history.filter((h) => h.rows && h.rows.length && h.s == null).slice(-G.round);
-  const sum = (code, f) => H.reduce((a, h) => a + (h.rows.filter((r) => r.code === code).reduce((x, r) => x + f(r), 0)), 0);
-  const best = all.slice().sort((a, b) => b.d.points - a.d.points)[0];
-  const mover = all.map((x) => ({ ...x, v: sum(x.d.code, (r) => (r.st ? 0 : r.g - r.pos)) })).sort((a, b) => b.v - a.v)[0];
-  const passer = all.map((x) => ({ ...x, v: sum(x.d.code, (r) => r.pa || 0) })).sort((a, b) => b.v - a.v)[0];
+  const H = G.history.filter((h) => h.rows && h.rows.length && h.s == null && h.round < half);
+  if (!H.length) return;
+  const rowsOf = (code) => H.flatMap((h) => h.rows.filter((r) => r.code === code));
+  const sum = (code, f) => rowsOf(code).reduce((a, r) => a + f(r), 0);
+  const top = (f, min = 1) => { const x = all.map((a) => ({ ...a, v: f(a) })).filter((a) => a.v >= min).sort((a, b) => b.v - a.v)[0]; return x || null; };
+  const best = top((a) => sum(a.d.code, (r) => r.pts));
+  const mover = top((a) => sum(a.d.code, (r) => (r.st ? 0 : r.g - r.pos)));
+  const passer = top((a) => sum(a.d.code, (r) => r.pa || 0));
+  const poles = top((a) => sum(a.d.code, (r) => (r.q === 1 ? 1 : 0)));
+  const fls = top((a) => sum(a.d.code, (r) => r.fl || 0));
+  const led = top((a) => sum(a.d.code, (r) => r.led || 0));
+  const cons = top((a) => sum(a.d.code, (r) => (!r.st && r.pts > 0 ? 1 : 0)) * 10 - sum(a.d.code, (r) => (r.st ? 1 : 0)));
+  const unlucky = top((a) => sum(a.d.code, (r) => (r.st === 1 ? 1 : 0)), 2);
+  const chaos = top((a) => sum(a.d.code, (r) => (r.inc || 0) + (r.st === 1 ? 1 : 0)));
+  const rook = all.filter((a) => a.d.rookie || (a.d.age || 30) <= 21).map((a) => ({ ...a, v: sum(a.d.code, (r) => r.pts) })).sort((a, b) => b.v - a.v)[0];
+  const mate = all.map((a) => { const o = a.t.drivers.find((x) => x !== a.d); return { ...a, v: o ? sum(a.d.code, (r) => r.pts) - sum(o.code, (r) => r.pts) : 0 }; }).sort((a, b) => b.v - a.v)[0];
   const tp = G.teams.filter((t) => t.owner).sort((a, b) => (b.board ?? 0) - (a.board ?? 0))[0];
-  const chaos = all.map((x) => ({ ...x, v: sum(x.d.code, (r) => (r.inc || 0) + (r.st === 1 ? 1 : 0)) })).sort((a, b) => b.v - a.v)[0];
-  G.midAwards = { s: G.season, list: [['🏆 Driver of the half-season', best && best.d.name], ['📈 Comeback king', mover && `${mover.d.name} (+${mover.v} places)`], ['⚔️ Overtaker of the half', passer && `${passer.d.name} (${passer.v} passes)`], ['🎩 Team principal of the half', tp && tp.name], ['💥 Chaos award', chaos && chaos.d.name]].filter((x) => x[1]) };
-  news(G, 'AWARDS', 'Mid-season awards', G.midAwards.list.map((x) => `${x[0]}: ${x[1]}`).join(' · '));
+  const tpts = G.teams.map((t) => ({ t, v: H.reduce((a, h) => a + h.rows.filter((r) => r.ti === t.i).reduce((x, r) => x + r.pts, 0), 0) }));
+  const team = tpts.slice().sort((a, b) => b.v - a.v)[0];
+  const carRank = G.teams.slice().sort((a, b) => (b.aero + b.power) - (a.aero + a.power)), ptsRank = tpts.slice().sort((a, b) => b.v - a.v).map((x) => x.t);
+  const flop = G.teams.map((t) => ({ t, v: ptsRank.indexOf(t) - carRank.indexOf(t) })).sort((a, b) => b.v - a.v)[0];
+  const star = G.teams.map((t) => ({ t, v: carRank.indexOf(t) - ptsRank.indexOf(t) })).sort((a, b) => b.v - a.v)[0];
+  const pit = G.teams.map((t) => { const ps = H.flatMap((h) => h.rows.filter((r) => r.ti === t.i).flatMap((r) => r.pit || [])).filter((x) => x > 0); return { t, n: ps.length, v: ps.length ? ps.reduce((a, b) => a + b, 0) / ps.length : 99 }; }).filter((x) => x.n >= 3).sort((a, b) => a.v - b.v)[0];
+  G.midAwards = { s: G.season, v: 2, list: [
+    ['🏆 Driver of the half-season', best && `${best.d.name} (${best.v} pts)`],
+    ['🏛️ Team of the half', team && team.v > 0 && `${team.t.name} (${team.v} pts)`],
+    ['🎩 Team principal of the half', tp && tp.name],
+    ['⏱️ Qualifying king', poles && `${poles.d.name} (${poles.v} pole${poles.v > 1 ? 's' : ''})`],
+    ['👑 Laps led', led && `${led.d.name} (${led.v} laps)`],
+    ['🟣 Fastest lap hunter', fls && `${fls.d.name} (${fls.v})`],
+    ['📈 Comeback king', mover && `${mover.d.name} (+${mover.v} places)`],
+    ['⚔️ Overtaker of the half', passer && `${passer.d.name} (${passer.v} passes)`],
+    ['🎯 Mr Consistent', cons && `${cons.d.name}`],
+    ['🥊 Teammate destroyer', mate && mate.v > 0 && `${mate.d.name} (+${mate.v} pts on ${(mate.t.drivers.find((x) => x !== mate.d) || {}).code || 'teammate'})`],
+    ['🌟 Rookie of the half', rook && `${rook.d.name}`],
+    ['🚀 Punching above its weight', star && star.v > 0 && star.t.name],
+    ['🔧 Pit crew of the half', pit && pit.v < 99 && `${pit.t.name} (${pit.v.toFixed(2)}s avg)`],
+    ['😬 Disappointment of the half', flop && flop.v > 0 && flop.t.name],
+    ['🍀 Bad luck award', unlucky && `${unlucky.d.name} (${unlucky.v} DNFs)`],
+    ['💥 Chaos award', chaos && chaos.d.name],
+  ].filter((x) => x[1]) };
+  if (!redo) news(G, 'AWARDS', 'Mid-season awards', G.midAwards.list.map((x) => `${x[0]}: ${x[1]}`).join(' · '));
+}
+// trophies only started being kept part-way through some seasons: rebuild this season's cabinet from the race history (once per season)
+function fixTrophies(G) {
+  if (!G || G.trophyFix === G.season || !G.history || !G.teams) return false;
+  G.trophyFix = G.season;
+  try {
+    const H = G.history.filter((h) => h.rows && h.rows.length && h.s == null), T = G.trophies || [];
+    const gpOf = (h) => ((TRACKS[G.calendar[h.round]] || {}).gp) || '';
+    const roundOf = (x) => { const k = H.findIndex((h) => gpOf(h) === x.gp); return k < 0 ? 999 : k; };
+    const keep = T.filter((x) => x.s !== G.season || x.k === 'wdc' || x.k === 'wcc');
+    const sprints = T.filter((x) => x.s === G.season && x.sprint);
+    const fresh = [], s1 = G.season === 1 || G.season == null;
+    const ms = {};
+    if (s1) for (const t of G.teams) { t.ms = {}; t.raceN = 0; t.ptsAll = 0; }
+    H.forEach((h, k) => {
+      const gp = gpOf(h);
+      for (const x of sprints) if (roundOf(x) === k) fresh.push(x);
+      for (const r of h.rows) {
+        const t = G.teams[r.ti]; if (!t || !t.owner || r.st) continue;
+        if (r.pos <= 3) fresh.push({ ti: t.i, k: ['win', 'p2', 'p3'][r.pos - 1], code: r.code, gp, s: G.season });
+        if (r.g === 1) fresh.push({ ti: t.i, k: 'pole', code: r.code, gp, s: G.season });
+      }
+      if (!s1) return;
+      for (const t of G.teams) {
+        const mine = h.rows.filter((r) => r.ti === t.i); if (!mine.length) continue;
+        t.raceN++; t.ptsAll += mine.reduce((a, r) => a + r.pts, 0);
+        const hit = [];
+        if (mine.some((r) => r.pos === 1 && !r.st) && !t.ms.win) { t.ms.win = 1; hit.push('FIRST WIN'); }
+        if (mine.some((r) => r.pos <= 3 && !r.st) && !t.ms.pod) { t.ms.pod = 1; hit.push('FIRST PODIUM'); }
+        if (mine.length === 2 && mine.every((r) => r.pos <= 2 && !r.st) && !t.ms.onetwo) { t.ms.onetwo = 1; hit.push('FIRST 1-2 FINISH'); }
+        for (const n of [10, 25, 50, 100]) if (t.raceN === n) hit.push(`${n}TH RACE`);
+        for (const n of [100, 250, 500, 1000]) if (t.ptsAll >= n && !t.ms['p' + n]) { t.ms['p' + n] = 1; hit.push(`${n} POINTS`); }
+        for (const x of hit) fresh.push({ ti: t.i, k: 'ms', name: x, gp, s: G.season });
+      }
+    });
+    for (const x of sprints) if (roundOf(x) === 999) fresh.push(x);
+    if (!s1) for (const x of T) if (x.s === G.season && x.k === 'ms') fresh.push(x);   // later seasons: milestones were tracked all along
+    G.trophies = [...keep, ...fresh].slice(-400);
+    return true;
+  } catch (e) { return false; }
 }
 function postRace(G, R, rows) {
   if (R.kind === 'sprint') { trophies(G, rows, R); return; }
@@ -675,6 +750,21 @@ function appealPenalty(G, car) {
   else { t.money = +(t.money - 0.5).toFixed(1); feed(G, `⚖️ Appeal rejected: ${d.name}'s penalty stands, and ${t.name} are fined another $0.5M.`, 'dnf'); }
   return true;
 }
+// boxing part-way round a lap: the car stays exactly where it is and keeps its pace to the pit entry; the pit lane takes the extra time
+function boxMid(car, L, nowT, loss) {
+  const s = car.cross[L - 1], e = car.cross[L];
+  if (nowT > s && nowT < e) { car.bk = { L, T: nowT, f: clamp(lapF(car, L, nowT), 0, 0.999) }; car.pure[L] = e - s; }
+  car.cross[L] = e + loss; if (car.sec[L]) car.sec[L][2] = +(car.sec[L][2] + loss).toFixed(3);
+}
+// raw distance round a lap for a car that drives to a virtual end E, with an optional mid-lap breakpoint
+function bkRaw(b, s, E, t) {
+  if (!b) return (t - s) / Math.max(1, E - s);
+  return t <= b.T ? b.f * (t - s) / Math.max(0.01, b.T - s) : b.f + (1 - b.f) * (t - b.T) / Math.max(0.01, E - b.T);
+}
+function bkTime(b, s, E, raw) {                    // when that raw distance is reached
+  if (!b) return s + raw * (E - s);
+  return raw <= b.f ? s + (b.T - s) * raw / Math.max(1e-4, b.f) : b.T + (raw - b.f) * (E - b.T) / Math.max(1e-4, 1 - b.f);
+}
 // drive-through: down the pit lane at the limit, no stop
 function serveDT(G, car, nowT) {
   const R = G.race, L = car.lap + 1;
@@ -682,7 +772,7 @@ function serveDT(G, car, nowT) {
   const s = car.cross[L - 1], e = car.cross[L], frac = (nowT - s) / Math.max(1, car.pure[L]);
   if (frac >= 0.8 || !isFinite(e)) return false;
   const loss = R.track.pitLoss * 0.95;
-  car.cross[L] = e + loss; if (car.sec[L]) car.sec[L][2] = +(car.sec[L][2] + loss).toFixed(3);
+  boxMid(car, L, nowT, loss);
   car.pitArr[L] = true; car.pitAt = L; car.nextTyre = car.tyre; car.pitInfo = { loss, stat: 0, dt: true };
   return true;
 }
@@ -1339,7 +1429,7 @@ function freezeOrder(G, tI) {
     const a = order[i - 1], c = order[i], L = Math.floor(prog.get(c.id));
     if (Math.floor(prog.get(a.id)) !== L || c.pitAt === L + 1 || a.pitAt === L + 1) continue;
     const ea = a.cross[L + 1], ec = c.cross[L + 1];
-    if (isFinite(ea) && isFinite(ec) && ec < ea + 0.3) c.cross[L + 1] = ea + 0.3 + rnd(0, 0.2);
+    if (isFinite(ea) && isFinite(ec) && ec < ea + 0.3) { const ne = ea + 0.3 + rnd(0, 0.2), dl = ne - ec; c.cross[L + 1] = ne; if (c.sec[L + 1]) c.sec[L + 1][2] = +(c.sec[L + 1][2] + dl).toFixed(3); if (c.pure[L + 1] && !c.pitArr[L + 1]) c.pure[L + 1] += dl; }
   }
 }
 function deploySC(G, reason) {
@@ -1389,8 +1479,9 @@ function vscRescale(R, T, f) {
     if (f > 1 && c.vscL === L) continue;                                // this lap is already a VSC lap
     if (f < 1 && c.vscL !== L) continue;                                // only VSC laps speed back up
     const pl = c.pitArr[L] && c.pitInfo ? c.pitInfo.loss : 0;             // the pit stop itself isn't slowed by the VSC
-    const drive = Math.max(0, e - T - pl);
-    if (retime(c, T, T + drive * f + pl)) c.vscL = f > 1 ? L : null;
+    const drive = e - T - pl;
+    if (pl && drive <= 0.5) { c.vscL = f > 1 ? L : null; continue; }   // already in the pit lane: the lane runs at its own limit
+    if (retime(c, T, T + Math.max(0, drive) * f + pl)) c.vscL = f > 1 ? L : null;
   }
 }
 // debris from contact: a yellow, a double yellow, or a VSC to clear it
@@ -2021,8 +2112,7 @@ function requestBox(G, car, tyre, nowT) {
   if (car.pitAt === L) { car.nextTyre = tyre; return true; }
   if (frac < 0.8 && !car.pitArr[L] && isFinite(e)) {
     const p = addRepair(car, pitTime(G, car));
-    car.cross[L] = e + p.loss;
-    if (car.sec[L]) car.sec[L][2] = +(car.sec[L][2] + p.loss).toFixed(3);
+    boxMid(car, L, nowT, p.loss);
     car.pitArr[L] = true;
     car.pitAt = L;
     car.nextTyre = tyre;
@@ -2068,8 +2158,8 @@ function carProg(R, c, t) {
   if (c.dnf && c.dnf.f != null && c.dnf.t > s0 && (e == null || !isFinite(e))) return L + Math.min(0.99, c.dnf.f) * clamp((t - s0) / (c.dnf.t - s0), 0, 1);
   if (e == null || !isFinite(e)) return L >= R.laps ? R.laps + Math.min(0.1, (t - s0) / R.track.base * 0.5) : L + Math.min(0.99, (t - s0) / R.track.base);
   if (c.pitArr[L + 1] && c.pure[L + 1]) {                          // a stop this lap: race pace to the pit entry, then the slow pit lane
-    const tIn = s0 + c.pure[L + 1] * 0.94;
-    if (t < tIn) return L + (t - s0) / c.pure[L + 1];
+    const b = c.bk && c.bk.L === L + 1 ? c.bk : null, E = s0 + c.pure[L + 1], tIn = bkTime(b, s0, E, 0.94);
+    if (t < tIn) return L + bkRaw(b, s0, E, t);
     return L + 0.94 + 0.06 * clamp((t - tIn) / Math.max(1, e - tIn), 0, 1);
   }
   if (c.bk && c.bk.L === L + 1) return L + lapF(c, L + 1, t);
@@ -3695,7 +3785,7 @@ function driverStandings(G) {
 function teamStandings(G) { return G.teams.slice().sort((a, b) => b.points - a.points); }
 
 const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd, pick, gauss, wetLoss, wearLoss, wetClass, wetness,
-  makeWeather, newGame, startSeason, newRace, startRace, advance, process, requestBox, cancelBox, raceView, progress, finishRace,
+  fixTrophies, midAwards, makeWeather, newGame, startSeason, newRace, startRace, advance, process, requestBox, cancelBox, raceView, progress, finishRace,
   buy, nextRound, driverStandings, teamStandings, fmtLap, feed, upgradeCost, getDriver, getTeam, engineerCall, wearRate,
   COMP_MODES, PARTS, PART_KEYS, PART_LIFE, compPower, okComps, compAlloc, compPerRace, initComps, fitComp, newComp, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
   answerPress, resolvePress, voteDotd, dotdShares, resolveDotd, ageAndRetire, proposeDeal, answerDeal, makeAwards, AGES, ownerOf,
