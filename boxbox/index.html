@@ -605,6 +605,9 @@ button.pitbox:hover { background: #151518; } button.pitbox:disabled { opacity: .
 .mkopen { margin: 8px 0 12px; } .mkteam { margin-bottom: 12px; } .mkrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; } .mkrow input, .mkrow select { background: #111; color: #fff; border: 1px solid #333; padding: 6px; border-radius: 6px; max-width: 100%; }
 .engines { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px; } .eng { text-align: left; background: #151515; border: 1px solid #333; color: #ddd; border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 2px; cursor: pointer; } .eng.on { border-color: #2fd36b; background: #10261a; } .eng span { font-size: 11px; color: #9ad; } .eng small { font-size: 10px; color: #999; }
 .boardbar { background: #141414; border: 1px solid #2a2a2a; border-radius: 10px; padding: 8px 12px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 4px; } .boardbar .bb { height: 6px; background: #222; border-radius: 3px; overflow: hidden; } .boardbar .bb i { display: block; height: 100%; background: #ffb400; } .boardbar.good .bb i { background: #2fd36b; } .boardbar.bad .bb i { background: #ff3b3b; } .boardbar.bad { border-color: #ff3b3b; } .boardbar small { color: #aaa; } .boardbar .aduo { color: #6fc3ff; }
+.engr { margin: 8px 0; border: 1px solid #2a3550; border-radius: 8px; background: #0e1320; } .engh { width: 100%; display: flex; gap: 8px; align-items: center; background: none; border: 0; color: #cfe0ff; padding: 8px 10px; cursor: pointer; font-weight: 700; text-align: left; } .engh small { color: #8aa0c8; font-weight: 500; flex: 1; } .engm { padding: 6px 10px; border-top: 1px solid #1c2438; font-size: 13px; color: #dde6f6; } .engm.strat { color: #fff; font-weight: 600; } .engm .btn { margin-left: 6px; }
+.radar { display: flex; gap: 4px; align-items: stretch; padding: 6px 10px; flex-wrap: wrap; } .radar > span { font-size: 11px; color: #9ab; width: 100%; } .radar i { flex: 1; min-width: 44px; font-style: normal; font-size: 10px; font-weight: 700; color: #000; text-align: center; border-radius: 4px; padding: 3px 0; display: flex; flex-direction: column; } .radar i small { font-weight: 500; opacity: .7; }
+.pitbox.dtb { background: #5a1010; border-color: #ff3b3b; } .ord.appeal { border-color: #b08a20; } .mtabs { margin-bottom: 10px; } .f1r { color: #9ab; font-size: 11px; align-self: center; }
 </style>
 </head>
 <body>
@@ -613,8 +616,8 @@ button.pitbox:hover { background: #151518; } button.pitbox:disabled { opacity: .
 <div id="busy" hidden></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script>if (typeof Peer === 'undefined') document.write('<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"><\/script>');</script>
-<script src="tracks.js?v=20261217103000"></script>
-<script src="sim.js?v=20261217103000"></script>
-<script src="app.js?v=20261217103000"></script>
+<script src="tracks.js?v=20261217111507"></script>
+<script src="sim.js?v=20261217111507"></script>
+<script src="app.js?v=20261217111507"></script>
 </body>
 </html>

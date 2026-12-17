@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261217103000';
+const BUILD = '20261217111507';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -380,6 +380,8 @@ function handleCmd(cmd, origin) {
     case 'pred': if (Sim.setPrediction(G, p.id, cmd.picks)) break; return;
     case 'acad': { if (!team || G.phase !== 'hq') return; const r = Sim.joinAcademy(G, team.i, +cmd.mi); if (!r.ok) { if (origin.conn) origin.conn.send({ t: 'toast', msg: r.why }); else toast(r.why); return; } break; }
     case 'acadrel': if (team && G.phase === 'hq' && Sim.releaseJunior(G, team.i, +cmd.ai)) break; return;
+    case 'hire': { if (!team || G.phase !== 'hq') return; const r = Sim.hirePerson(G, team.i, cmd.name, +cmd.di); if (!r.ok) { if (origin.conn) origin.conn.send({ t: 'toast', msg: r.why }); else toast(r.why); return; } break; }
+    case 'rookierun': if (team && G.phase === 'hq' && Sim.setRookieRun(G, team.i, +cmd.ai, +cmd.di)) break; return;
     case 'acadpro': if (team && G.phase === 'hq' && (p.car == null || p.car === +cmd.di) && Sim.promoteJunior(G, team.i, +cmd.ai, +cmd.di)) break; return;
     case 'pick': {
       if (G.phase !== 'lobby') return;
@@ -447,6 +449,8 @@ function handleCmd(cmd, origin) {
       break;
     case 'go': if (isHost) advancePhase(); break;
     case 'mode': { const c = myCar(); if (c && ['push', 'normal', 'save'].includes(cmd.mode)) { c.mode = cmd.mode; c.auto = false; } break; }
+    case 'servedt': { const c = myCar(); if (c && G.phase === 'race' && Sim.serveDT(G, c, R.t)) break; return; }
+    case 'appeal': { const c = myCar(); if (c && G.phase === 'race' && Sim.appealPenalty(G, c)) break; return; }
     case 'box': { const c = myCar(); if (c && G.phase === 'race' && TYRES[cmd.tyre] && Sim.requestBox(G, c, cmd.tyre, R.t)) c.auto = false; break; }
     case 'cancel': { const c = myCar(); if (c && G.phase === 'race') Sim.cancelBox(G, c, R.t); break; }
     case 'auto': { const c = myCar(); if (c) c.auto = !!cmd.on; break; }
@@ -708,7 +712,26 @@ function drawCarShape(ctx, x, y, ang, L, t, me, st = {}) {
     if (pat === 'split') { ctx.fillStyle = acc; ctx.fillRect(-0.45 * L, -0.2 * L, 0.42 * L, 0.4 * L); ctx.fillStyle = acc2; ctx.fillRect(-0.04 * L, -0.2 * L, 0.025 * L, 0.4 * L); }
     if (pat === 'chevron') { ctx.fillStyle = acc; for (let k = 0; k < 4; k++) { const x0 = 0.38 * L - k * 0.16 * L; ctx.beginPath(); ctx.moveTo(x0, 0); ctx.lineTo(x0 - 0.12 * L, -0.2 * L); ctx.lineTo(x0 - 0.17 * L, -0.2 * L); ctx.lineTo(x0 - 0.05 * L, 0); ctx.lineTo(x0 - 0.17 * L, 0.2 * L); ctx.lineTo(x0 - 0.12 * L, 0.2 * L); ctx.closePath(); ctx.fill(); } }
     if (pat === 'fade') { const g = ctx.createLinearGradient(0.47 * L, 0, -0.4 * L, 0); g.addColorStop(0, body); g.addColorStop(0.55, acc); g.addColorStop(1, acc2); ctx.fillStyle = g; ctx.fillRect(-0.45 * L, -0.2 * L, 0.95 * L, 0.4 * L); }
+    const W = 0.95 * L, X0 = -0.45 * L;
+    if (pat === 'sash') { ctx.fillStyle = acc; ctx.beginPath(); ctx.moveTo(0.1 * L, -0.2 * L); ctx.lineTo(0.22 * L, -0.2 * L); ctx.lineTo(-0.12 * L, 0.2 * L); ctx.lineTo(-0.24 * L, 0.2 * L); ctx.closePath(); ctx.fill(); ctx.fillStyle = acc2; ctx.fillRect(0.12 * L, -0.012 * L, 0.33 * L, 0.024 * L); }
+    if (pat === 'pinstripe') { ctx.fillStyle = acc; for (let k = -4; k <= 4; k++) ctx.fillRect(X0, k * 0.022 * L - 0.003 * L, W, 0.006 * L); ctx.fillStyle = acc2; ctx.fillRect(X0, -0.008 * L, W, 0.016 * L); }
+    if (pat === 'halves') { ctx.fillStyle = acc; ctx.fillRect(X0, 0, W, 0.2 * L); ctx.fillStyle = acc2; ctx.fillRect(X0, -0.006 * L, W, 0.012 * L); }
+    if (pat === 'arrow') { ctx.fillStyle = acc; ctx.beginPath(); ctx.moveTo(0.47 * L, 0); ctx.lineTo(0.05 * L, -0.2 * L); ctx.lineTo(-0.05 * L, -0.2 * L); ctx.lineTo(0.3 * L, 0); ctx.lineTo(-0.05 * L, 0.2 * L); ctx.lineTo(0.05 * L, 0.2 * L); ctx.closePath(); ctx.fill(); ctx.fillStyle = acc2; ctx.fillRect(-0.4 * L, -0.01 * L, 0.4 * L, 0.02 * L); }
+    if (pat === 'lightning') { ctx.fillStyle = acc; for (const sg of [-1, 1]) { ctx.beginPath(); ctx.moveTo(0.3 * L, sg * 0.01 * L); ctx.lineTo(0.08 * L, sg * 0.07 * L); ctx.lineTo(0.12 * L, sg * 0.03 * L); ctx.lineTo(-0.2 * L, sg * 0.12 * L); ctx.lineTo(-0.02 * L, sg * 0.05 * L); ctx.lineTo(-0.06 * L, sg * 0.08 * L); ctx.closePath(); ctx.fill(); } ctx.fillStyle = acc2; ctx.fillRect(0.12 * L, -0.008 * L, 0.33 * L, 0.016 * L); }
+    if (pat === 'checker') { const q = 0.04 * L; for (let i = 0; i < 6; i++) for (let j = -5; j < 5; j++) { ctx.fillStyle = (i + j) % 2 ? acc : acc2; ctx.fillRect(-0.4 * L + i * q, j * q, q, q); } }
+    if (pat === 'tricolour') { ctx.fillStyle = acc; ctx.fillRect(X0, -0.2 * L, W, 0.14 * L); ctx.fillStyle = acc2; ctx.fillRect(X0, 0.06 * L, W, 0.14 * L); }
+    if (pat === 'flames') { ctx.fillStyle = acc; ctx.beginPath(); ctx.moveTo(0.3 * L, 0); for (let k = 0; k <= 8; k++) { const xx = 0.3 * L - k * 0.08 * L, yy = (k % 2 ? 0.16 : 0.06) * L; ctx.lineTo(xx, -yy); } for (let k = 8; k >= 0; k--) { const xx = 0.3 * L - k * 0.08 * L, yy = (k % 2 ? 0.16 : 0.06) * L; ctx.lineTo(xx, yy); } ctx.closePath(); ctx.fill(); ctx.fillStyle = acc2; ctx.beginPath(); ctx.moveTo(0.22 * L, 0); for (let k = 0; k <= 6; k++) ctx.lineTo(0.22 * L - k * 0.08 * L, -(k % 2 ? 0.08 : 0.03) * L); for (let k = 6; k >= 0; k--) ctx.lineTo(0.22 * L - k * 0.08 * L, (k % 2 ? 0.08 : 0.03) * L); ctx.closePath(); ctx.fill(); }
+    if (pat === 'gulf') { ctx.fillStyle = acc; ctx.fillRect(-0.18 * L, -0.2 * L, 0.2 * L, 0.4 * L); ctx.fillStyle = acc2; ctx.fillRect(-0.12 * L, -0.2 * L, 0.08 * L, 0.4 * L); ctx.fillRect(0.12 * L, -0.014 * L, 0.33 * L, 0.028 * L); }
+    if (pat === 'carbon') { ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(X0, -0.2 * L, W, 0.4 * L); ctx.strokeStyle = 'rgba(255,255,255,.07)'; ctx.lineWidth = Math.max(0.5, L * 0.004); for (let k = -20; k < 20; k++) { ctx.beginPath(); ctx.moveTo(k * 0.03 * L, -0.2 * L); ctx.lineTo(k * 0.03 * L + 0.4 * L, 0.2 * L); ctx.stroke(); } ctx.fillStyle = acc; ctx.fillRect(X0, -0.012 * L, W, 0.024 * L); }
     if (pat === 'band') { ctx.fillStyle = acc; ctx.fillRect(-0.22 * L, -0.2 * L, 0.16 * L, 0.4 * L); ctx.fillStyle = acc2; ctx.fillRect(-0.06 * L, -0.2 * L, 0.03 * L, 0.4 * L); ctx.fillRect(0.12 * L, -0.012 * L, 0.33 * L, 0.024 * L); }
+    ctx.restore();
+  }
+  const fin = lv.finish || 'gloss';
+  if (fin !== 'gloss' && L >= 14) {                       // paint finish: matte flattens, chrome and pearl shine
+    ctx.save(); ctx.clip();
+    if (fin === 'matte') { ctx.fillStyle = 'rgba(0,0,0,.22)'; ctx.fillRect(-0.5 * L, -0.2 * L, L, 0.4 * L); }
+    else { const g = ctx.createLinearGradient(0, -0.15 * L, 0, 0.15 * L); const a = fin === 'chrome' ? 0.55 : 0.3, c = fin === 'chrome' ? '255,255,255' : '255,220,255';
+      g.addColorStop(0, `rgba(${c},0)`); g.addColorStop(0.35, `rgba(${c},${a})`); g.addColorStop(0.5, `rgba(${c},0.05)`); g.addColorStop(0.7, `rgba(${c},${a * 0.6})`); g.addColorStop(1, `rgba(${c},0)`); ctx.fillStyle = g; ctx.fillRect(-0.5 * L, -0.2 * L, L, 0.4 * L); }
     ctx.restore();
   }
   ctx.lineWidth = Math.max(0.8, L * 0.008); ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.stroke();
@@ -737,12 +760,12 @@ function drawCarShape(ctx, x, y, ang, L, t, me, st = {}) {
   // front wing: main plane, two flaps, endplates (one breaks off with heavy damage)
   const fw = dmg >= 25 ? 0.12 : 0.215;
   ctx.fillStyle = '#141417'; rr(ctx, 0.4 * L, -0.215 * L, 0.075 * L, (0.215 + fw) * L, L * 0.015); ctx.fill();
-  ctx.fillStyle = acc; ctx.fillRect(0.405 * L, -0.215 * L, 0.03 * L, (0.215 + fw) * L);
+  ctx.fillStyle = lv.wing || acc; ctx.fillRect(0.405 * L, -0.215 * L, 0.03 * L, (0.215 + fw) * L);
   ctx.fillStyle = 'rgba(255,255,255,.18)'; ctx.fillRect(0.445 * L, -0.2 * L, 0.008 * L, (0.2 + fw - 0.015) * L); ctx.fillRect(0.462 * L, -0.19 * L, 0.006 * L, (0.19 + fw - 0.025) * L);
   ctx.fillStyle = acc2; ctx.fillRect(0.4 * L, -0.215 * L, 0.075 * L, 0.03 * L); if (dmg < 25) ctx.fillRect(0.4 * L, 0.185 * L, 0.075 * L, 0.03 * L);
   // rear wing: the top flap opens with DRS
   ctx.fillStyle = '#141417'; rr(ctx, -0.5 * L, -0.15 * L, 0.09 * L, 0.3 * L, L * 0.012); ctx.fill();
-  ctx.fillStyle = body; ctx.fillRect(-0.49 * L, -0.12 * L, 0.05 * L, 0.24 * L);
+  ctx.fillStyle = lv.wing || body; ctx.fillRect(-0.49 * L, -0.12 * L, 0.05 * L, 0.24 * L);
   if ((st.en === 'harvest' || st.en === 'superclip') && Math.floor(performance.now() / 160) % 2) { ctx.fillStyle = '#ff2a2a'; ctx.shadowColor = '#ff2a2a'; ctx.shadowBlur = L * 0.3; ctx.fillRect(-0.5 * L, -0.05 * L, 0.05 * L, 0.1 * L); ctx.shadowBlur = 0; }   // rear light flashes while harvesting
   if (st.drs) { ctx.fillStyle = '#3cff78'; ctx.fillRect(-0.455 * L, -0.12 * L, 0.012 * L, 0.24 * L); }
   ctx.fillStyle = acc; ctx.fillRect(-0.5 * L, -0.15 * L, 0.09 * L, 0.028 * L); ctx.fillRect(-0.5 * L, 0.122 * L, 0.09 * L, 0.028 * L);
@@ -1417,10 +1440,13 @@ function hqDashboard(t) {
   const carRank = s.teams.slice().sort((a, b) => perf(b) - perf(a)).findIndex((x) => x.i === t.i) + 1;
   const drvRank = s.teams.slice().sort((a, b) => (b.drivers[0].pace + b.drivers[1].pace) - (a.drivers[0].pace + a.drivers[1].pace)).findIndex((x) => x.i === t.i) + 1;
   const cornering = 1 - tr.pw;
+  const need = Sim.rookieNeed(s), rr = t.rookieRaces || 0, left = s.calendar.length - s.round;
+  const rookieAlert = need ? `<div class="boardbar ${rr >= need ? 'good' : left - (t.rookieRun ? 1 : 0) <= need - rr ? 'bad' : ''}"><span>🎓 MANDATORY ROOKIE RACES <b>${rr}/${need}</b>${t.rookieRun ? ' · one booked for this GP' : ''}</span><small>Every team must give an academy rookie ${need} race start${need > 1 ? 's' : ''} this season, or it is disqualified from the championship. Sign one in MARKET → academy, then tap ROOKIE OUTING.</small></div>` : '';
+  const slAlert = t.drivers.filter((d) => (d.sl || 0) >= 6 || d.banNext).map((d) => `<div class="boardbar bad"><span>📋 ${esc(d.name)}: <b>${d.sl || 0}/10</b> superlicence penalty points${d.banNext ? ' · BANNED NEXT RACE' : ''}</span></div>`).join('');
   const ex = Sim.expectOf(t), bd = t.board ?? 70;
   const board = `<div class="boardbar ${bd <= 25 ? 'bad' : bd >= 60 ? 'good' : ''}"><span>🏛 BOARD CONFIDENCE <b>${bd}%</b></span><div class="bb"><i style="width:${bd}%"></i></div><small>Expectation: ${esc(ex.txt)}. Judged across the season${t.custom ? ' · your own team: nobody can sack you' : bd <= 25 ? ' · <b>AT RISK OF THE SACK</b>' : ''}.</small>
     ${t.aduo ? '<small class="aduo">📐 ADUO ACTIVE: power upgrades 40% cheaper and 25% stronger, bigger budget cap next season</small>' : ''}${t.frozen ? '<small class="aduo">❄️ DEVELOPMENT FROZEN (ADUO): no aero or power parts until the season ends</small>' : ''}${t.ownEngine ? `<small>🔧 Own power unit: power parts find +25%, and it keeps most of its gains into next season.</small>` : ''}</div>`;
-  return `${dashAlerts(t)}${board}<div class="grid3">
+  return `${dashAlerts(t)}${board}${rookieAlert}${slAlert}<div class="grid3">
     <section class="panel"><h4>TEAM OVERVIEW</h4><div class="ov-name" style="--c:${t.color}">${esc(t.name)}</div><img class="bigcar" src="${carImg(t.i)}" alt="">
       <div class="stats"><div class="st"><span>AERO</span>${bar(t.aero, 70)}<b>${t.aero}</b></div><div class="st"><span>POWER</span>${bar(t.power, 70)}<b>${t.power}</b></div><div class="st"><span>RELIABILITY</span>${bar(t.rel, 70)}<b>${t.rel}</b></div></div>
       <div class="kv" style="margin-top:8px"><span>PLAYERS</span><b>${esc(ownerName(t))}</b></div></section>
@@ -1464,7 +1490,26 @@ function setupBox(t, tr) {
     ${t.drivers.map((d, di) => { const mine = p.car == null || p.car === di; return `<div class="srow2"><span>${esc(d.code)}</span>${['low', 'med', 'high'].map((k) => `<button class="${setup[di] === k ? 'on' : ''}" data-df="${k}" data-di="${di}" data-seat="${t.seat}" ${mine ? '' : 'disabled'}>${k.toUpperCase()} DF</button>`).join('')}</div>`; }).join('')}
     <small class="hint">This track: ${Math.round(tr.pw * 100)}% of the lap is about straight-line speed, ${Math.round((1 - tr.pw) * 100)}% about corners.</small></div>`;
 }
+function hqPeople(t) {
+  const s = S(), list = (k) => Sim.PEOPLE.filter((x) => x.kind === k).sort((a, b) => b.ovr - a.ovr);
+  const owner = (n) => s.teams.find((x) => x.tech === n || x.mentor === n || (x.re || []).includes(n));
+  const row = (x, btns, eff) => { const o = owner(x.name), fee = Sim.personFee(x); return `<div class="mrow"><div class="mn"><b>${esc(x.name)} <small>OVR ${x.ovr}</small></b><small>${eff}${o ? ` · <b>${o.i === t.i ? 'YOURS' : `AT ${esc(o.short)}`}</b>` : ''}</small></div>
+    <div class="mb">${o ? '' : btns.map(([lbl, di]) => `<button class="btn green sm" data-hire="${esc(x.name)}" ${di != null ? `data-di="${di}"` : ''} data-seat="${t.seat}" ${t.money < fee ? 'disabled' : ''}>${lbl} · ${money(fee)}</button>`).join('')}</div></div>`; };
+  const fc = (o) => Math.round(Math.max(3, Math.min(20, 20 - (o - 80) * 0.85))), acc = (o) => Math.round(Math.min(78, Math.max(60, 60 + (o - 70) * 0.6)));
+  const cur = `<div class="kv"><span>TECHNICAL DIRECTOR</span><b>${esc(t.tech || 'none')} · upgrade failure ${Math.round(Sim.failChance(t) * 100)}%</b></div>
+    ${t.drivers.map((d, di) => `<div class="kv"><span>RACE ENGINEER · ${esc(d.code)}</span><b>${esc((t.re || [])[di] || 'team engineer (OVR 74)')}</b></div>`).join('')}
+    <div class="kv"><span>MENTOR</span><b>${esc(t.mentor || 'none')}</b></div>`;
+  return `<section class="panel"><h4>YOUR PEOPLE</h4>${cur}<p class="hint">One-off fee, they stay with you. Nobody else can hire someone who works for you.</p></section>
+    <section class="panel"><h4>🔧 TECHNICAL DIRECTORS <small>FEWER UPGRADE FAILURES</small></h4>${list('tech').map((x) => row(x, [['HIRE']], `Upgrade failure chance ~${fc(x.ovr)}%`)).join('')}</section>
+    <section class="panel"><h4>🎧 RACE ENGINEERS <small>ONE PER CAR · PACE + BETTER STRATEGY CALLS</small></h4>${list('re').map((x) => row(x, t.drivers.map((d, di) => [`FOR ${d.code}`, di]), `−${Math.max(0, (x.ovr - 78) * 0.007).toFixed(2)} s/lap · strategy calls right ~${acc(x.ovr)}%`)).join('')}</section>
+    <section class="panel"><h4>🏆 MENTORS <small>RETIRED F1 DRIVERS · ROOKIES AND JUNIORS GROW FASTER</small></h4>${list('mentor').map((x) => row(x, [['HIRE']], `Rookie growth +${Math.round(Math.max(0, (x.ovr - 78) / 18) * 100)}%`)).join('')}</section>`;
+}
 function hqMarket(t) {
+  const mt = App.mtab || 'drivers', tabs = `<div class="tabs mtabs">${[['drivers', 'DRIVERS'], ['people', '🎧 ENGINEERS & MENTORS']].map(([k, l]) => `<button class="chip ${mt === k ? 'on' : ''}" data-mtab="${k}">${l}</button>`).join('')}</div>`;
+  if (mt === 'people') return tabs + hqPeople(t);
+  return tabs + hqMarketDrivers(t);
+}
+function hqMarketDrivers(t) {
   const s = S(), p = s.players.find((x) => x.id === t.seat);
   const seats = t.drivers.map((d, di) => ({ d, di })).filter(({ di }) => p.car == null || p.car === di);
   const ovr = (d) => Sim.ovrOf(d);
@@ -1480,7 +1525,7 @@ function hqMarket(t) {
   const academyPanel = `<section class="panel acad"><h4>🎓 DRIVER ACADEMY <small>${acad.length}/${Sim.ACADEMY_MAX} JUNIORS · ${money(Sim.academyWage)}/RACE EACH · THEY GROW ~2× FASTER (MORE WITH A GOOD DRIVER COACH)</small></h4>
       ${acad.map((d, ai) => { const o = ovr(d), pct = Math.round(((o - 70) / Math.max(1, d.pot - 70)) * 100); return `<div class="mrow"><div class="mn"><b>${esc(d.name)} <small>${esc(d.tier)} · AGE ${d.age || '?'}</small></b>
         <small>OVR <b>${o}</b> / POTENTIAL ${d.pot} · PACE ${d.pace} · ONE-LAP ${d.quali} · RACECRAFT ${d.craft} · TYRES ${d.tyre} · WET ${d.wet}</small><span class="mbar"><i style="width:${clampN(pct, 3, 100)}%"></i></span></div>
-        <div class="mb">${seats.map(({ d: cur, di }) => `<button class="btn red sm" data-acadpro="${ai}" data-di="${di}" data-seat="${t.seat}">PROMOTE · REPLACES ${esc(cur.code)}</button>`).join('')}<button class="btn dark sm" data-acadrel="${ai}" data-seat="${t.seat}">RELEASE</button></div></div>`; }).join('') || '<p class="hint">No juniors yet. Sign F2/F3 talent below: cheap now, and they could be your future race drivers.</p>'}
+        <div class="mb">${t.drivers.map((cur, di) => { const on = t.rookieRun && t.rookieRun.code === d.code && t.rookieRun.di === di; return `<button class="btn ${on ? 'green' : 'dark'} sm" data-rookierun="${ai}" data-di="${di}" data-seat="${t.seat}">${on ? '✓ RACES NEXT GP' : 'ROOKIE OUTING'} · FOR ${esc(cur.code)}</button>`; }).join('')}<small class="f1r">${d.f1Races || 0} F1 START${(d.f1Races || 0) === 1 ? '' : 'S'}</small>${seats.map(({ d: cur, di }) => `<button class="btn red sm" data-acadpro="${ai}" data-di="${di}" data-seat="${t.seat}">PROMOTE · REPLACES ${esc(cur.code)}</button>`).join('')}<button class="btn dark sm" data-acadrel="${ai}" data-seat="${t.seat}">RELEASE</button></div></div>`; }).join('') || '<p class="hint">No juniors yet. Sign F2/F3 talent below: cheap now, and they could be your future race drivers.</p>'}
       ${free.filter(({ d }) => d.pot && (d.tier === 'F2' || d.tier === 'F3')).slice(0, 8).map(({ d, i }) => juniorRow(d, i)).join('')}
       <p class="hint">Promoting gives the junior a 2-season rookie contract; your driver in that seat goes to the free-agent list. The best prospects (potential 90+) only join teams with a reputation of 55 or more.</p></section>`;
   return `${academyPanel}<section class="panel"><h4>YOUR DRIVERS</h4>${t.drivers.map((d) => `<div class="kv"><span><i class="sw" style="background:${t.color}"></i>${esc(d.name)}</span><b>OVR ${ovr(d)}${ovrTrend(d)} · ${d.points} PTS · ${money(Sim.salaryOf(d))}/RACE</b></div>`).join('')}
@@ -1983,7 +2028,8 @@ function hqLivery(t) {
   return `<div class="grid21"><section class="panel"><h4>LIVERY DESIGNER</h4>
       <img class="livprev" src="${carImg(t.i, L)}" alt="">
       <div class="setting"><span>PATTERN</span>${Sim.LIVERY_PATTERNS.map((k) => `<button class="chip ${L.pattern === k ? 'on' : ''}" data-livpat="${k}">${k.toUpperCase()}</button>`).join('')}</div>
-      <div class="setting"><span>COLOURS</span>${[['body', 'MAIN'], ['accent', 'SECOND'], ['accent2', 'DETAIL']].map(([k, l]) => `<label class="col">${l}<input type="color" data-livcol="${k}" value="${L[k]}"></label>`).join('')}</div>
+      <div class="setting"><span>COLOURS</span>${[['body', 'MAIN'], ['accent', 'SECOND'], ['accent2', 'DETAIL'], ['wing', 'WINGS']].map(([k, l]) => `<label class="col">${l}<input type="color" data-livcol="${k}" value="${L[k] || L.accent}"></label>`).join('')}</div>
+      <div class="setting"><span>FINISH</span>${Sim.LIVERY_FINISH.map((k) => `<button class="chip ${(L.finish || 'gloss') === k ? 'on' : ''}" data-livfin="${k}">${k.toUpperCase()}</button>`).join('')}</div>
       <button class="btn green big full" data-livsave="1" data-seat="${t.seat}">SAVE LIVERY</button>
       <button class="btn dark full" data-livreset="1" data-seat="${t.seat}" style="margin-top:8px" ${!t.livery && !App.liv ? 'disabled' : ''}>RESET TO ORIGINAL LIVERY</button>
       <p class="hint">Your livery shows on track, in the lobby and on the podium for everyone in the room.</p></section>
@@ -2326,6 +2372,7 @@ function mfdHTML(c, tm, v, t) {
       <div class="tyre4">${tyres.map(([n, k]) => { const x = corner(k); return `<div class="t4 ${x < 40 ? 'bad' : x < 55 ? 'mid' : 'good'}"><small>${n}</small><b>${x}%</b></div>`; }).join('')}<div class="t4c" style="--tc:${TYRES[c.tyre].color}">${c.tyre}<small>${c.age}L</small></div></div>
       <div class="kv"><span>TRACK TEMP</span><b class="${v.temp >= 45 ? 'bad' : v.temp <= 22 ? 'cold' : ''}">${v.temp ?? '—'}°C · ${v.temp >= 45 ? 'HOT: tyres wear fast' : v.temp <= 22 ? 'COLD: kind to tyres, slow to warm up' : 'normal wear'}</b></div>
       <div class="kv"><span>TYRE TEMP</span><b class="${tyreTemp(c, v) > 110 ? 'bad' : tyreTemp(c, v) < 88 ? 'cold' : 'good'}">${tyreTemp(c, v)}°C · ${tyreTemp(c, v) > 110 ? 'OVERHEATING: ease off' : tyreTemp(c, v) < 88 ? 'COLD: no grip yet' : 'IN THE WINDOW (90–110°C)'}</b></div>
+      ${c.eng ? radarHTML(c.eng.radar) : ''}
       <div class="kv"><span>WEAR PER LAP</span><b>${(perLap * 100).toFixed(1)}%</b></div>
       <div class="kv"><span>LAPS TO 50% (DROP-OFF)</span><b class="${to50 < 1 ? 'bad' : ''}">${to50.toFixed(1)}</b></div>
       <div class="kv"><span>LAPS TO 30%</span><b>${to30.toFixed(1)}</b></div>
@@ -2349,6 +2396,18 @@ function mfdHTML(c, tm, v, t) {
   </div>`;
 }
 // team radio: orders that change how the car races the cars around it
+const RADAR_COL = { DRY: '#2fc06a', DAMP: '#ffd400', WET: '#3a8dff', HEAVY: '#1d3bd1' };
+function radarHTML(rad) {
+  if (!rad) return '';
+  return `<div class="radar"><span>📡 RADAR <small>~80% ACCURATE</small></span>${rad.map((x) => `<i style="background:${RADAR_COL[x.label]}" title="Lap ${x.lap}: ${x.label}"><small>L${x.lap}</small>${x.label}</i>`).join('')}</div>`;
+}
+function engRadioHTML(c) {
+  const e = c.eng;
+  if (!e) return '';
+  const ic = { strat: '🧠', weather: '🌦', driver: '🏎' };
+  return `<div class="engr"><button class="engh" data-engtab="1">🎧 ENGINEER RADIO <small>${esc(e.eng)} · RIGHT ~${e.acc}% OF THE TIME</small><b>${App.engOpen ? '▲' : '▼'}</b></button>
+    ${App.engOpen ? `${e.msgs.map((m) => `<div class="engm ${m.k}">${ic[m.k] || '📻'} ${esc(m.txt)}${m.k === 'strat' && m.box ? ` <button class="btn green sm" data-box="${m.box}" data-car="${c.id}" data-seat="${c.seat}">FOLLOW: BOX</button>` : ''}</div>`).join('')}${radarHTML(e.radar)}` : ''}</div>`;
+}
 function radioHTML(c, tm, v, t, g) {
   if (c.st !== 'run') return `<div class="dp" style="--c:${tm.color}"><div class="dp-h"><b>${esc(c.name)}</b></div><p class="hint">Not running.</p></div>`;
   const mate = v.cars.find((x) => x.ti === c.ti && x.id !== c.id);
@@ -2357,8 +2416,8 @@ function radioHTML(c, tm, v, t, g) {
   const O = [
     ['hold', 'HOLD POSITION', "Don't attack your teammate ahead"],
     ['letby', 'LET TEAMMATE THROUGH', 'Move over when your teammate is behind'],
-    ['attack', 'PICK UP THE PACE', '−0.25 s a lap, tyres wear 25% faster'],
-    ['defend', 'DEFEND', 'Harder to pass and holds the car behind up; costs you 0.1 s a lap'],
+    ['attack', 'PICK UP THE PACE', '−0.35 s a lap, tyres wear 25% faster, more contact risk'],
+    ['defend', 'DEFEND', 'Much harder to pass, holds the car behind up; costs you 0.7-0.8 s a lap with a car close behind'],
   ];
   return `<div class="dp radio2" style="--c:${tm.color}">
     <div class="dp-h"><span class="pos">P${c.pos}</span><b>${esc(c.name)}</b><span class="dfb">📻</span></div>
@@ -2368,6 +2427,7 @@ function radioHTML(c, tm, v, t, g) {
     ${c.order === 'refused' ? `<button class="ord warn" data-order="insist" data-car="${c.id}" data-seat="${c.seat}"><b>⚠ HE REFUSED. INSIST?</b><small>He'll move over, but his morale drops to LOW for the next couple of races</small></button>` : ''}
     ${c.order === 'insist' ? '<div class="radio">📻 Order insisted. He will move over when his teammate is close.</div>' : ''}
     <button class="ord danger" data-retire="${c.id}" data-seat="${c.seat}"><b>${App.confirmRetire === c.id ? 'TAP AGAIN TO RETIRE THE CAR' : 'RETIRE CAR'}</b><small>${c.damage >= 50 ? `${c.damage}% damage can't be repaired. Box to retire.` : 'Park it in the garage. Only if it is hopeless.'}</small></button>
+    ${engRadioHTML(c)}
     <div class="radio">📻 ${c.order && O.find((x) => x[0] === c.order) ? `Current order: ${O.find((x) => x[0] === c.order)[1].toLowerCase()}. Tap it again to cancel.` : c.order === 'refused' ? 'Your driver refused the order.' : 'No team orders. The driver races freely.'}</div>
   </div>`;
 }
@@ -2394,6 +2454,8 @@ function racePanel(c, tm, v, t, g) {
     <div class="tyrebig">${Object.keys(TYRES).map((k) => `<button class="tb-${k} ${nxt === k ? 'on' : ''}" data-next="${k}" data-car="${c.id}" data-seat="${c.seat}" title="${TYRES[k].name}">${k}</button>`).join('')}</div>
     ${c.box ? `<div class="pitbox armed"><small>BOXING END OF LAP ${c.boxLap}</small><b>BOX BOX → ${TYRES[c.box].name.toUpperCase()}</b><button class="btn dark sm" data-cancel="${c.id}" data-seat="${c.seat}">CANCEL</button></div>`
       : `<button class="pitbox" data-box="${nxt}" data-car="${c.id}" data-seat="${c.seat}"><small>PIT THIS LAP FOR ${TYRES[nxt].name.toUpperCase()}S</small><b>BOX BOX</b></button>`}
+    ${c.dt ? `<button class="pitbox dtb" data-servedt="${c.id}" data-seat="${c.seat}"><small>${c.dt} DRIVE-THROUGH${c.dt > 1 ? 'S' : ''} PENDING · NOT SERVED = +25 s AT THE FLAG</small><b>SERVE DRIVE-THROUGH</b></button>` : ''}
+    ${(c.dt || c.pen) && !c.appealed ? `<button class="ord appeal" data-appeal="${c.id}" data-seat="${c.seat}"><b>⚖️ APPEAL THE PENALTY · $0.5M</b><small>30% chance it's thrown out. Lose and you're fined another $0.5M.</small></button>` : ''}
     <div class="pace">${[['push', 'PUSH', '+0.0s'], ['normal', 'BALANCED', '+0.15s'], ['save', 'CONSERVE', '+0.35s']].map(([m, l, d]) => `<button class="${c.mode === m ? 'on' : ''} m-${m}" data-mode="${m}" data-car="${c.id}" data-seat="${c.seat}">${l}<small>${d}</small></button>`).join('')}</div>
     ${v.minStops === 0 ? '<div class="rule done">SPRINT: NO MANDATORY PIT STOP</div>' : needStop ? `<div class="rule ${v.laps - v.lap <= 3 ? 'urgent' : ''}">⚠ MANDATORY PIT STOP${(v.minStops || 1) > 1 ? `S: ${c.stops}/${v.minStops} DONE` : ' NOT DONE'}: box ${(v.minStops || 1) > 1 ? 'twice' : 'once'} and use a 2nd dry compound, or DISQUALIFIED${v.laps - v.lap <= 3 ? ` · ${Math.max(0, v.laps - v.lap)} LAPS LEFT` : ''}</div>` : '<div class="rule done">✓ MANDATORY PIT STOP DONE</div>'}
     ${is26() ? ersHTML(c, t) : ''}
@@ -2848,6 +2910,12 @@ function handlePress(b, e) {
   if (d.acad != null) return act({ t: 'acad', mi: +d.acad, seat });
   if (d.acadrel != null) return act({ t: 'acadrel', ai: +d.acadrel, seat });
   if (d.acadpro != null) return act({ t: 'acadpro', ai: +d.acadpro, di: +d.di, seat });
+  if (d.rookierun != null) return act({ t: 'rookierun', ai: +d.rookierun, di: +d.di, seat });
+  if (d.hire != null) return act({ t: 'hire', name: d.hire, di: d.di != null ? +d.di : 0, seat });
+  if (d.mtab != null) { App.mtab = d.mtab; App.built = null; render(); return; }
+  if (d.engtab != null) { App.engOpen = !App.engOpen; App.built = null; renderLive && renderLive(); return; }
+  if (d.servedt != null) return act({ t: 'servedt', car: +d.servedt, seat });
+  if (d.appeal != null) return act({ t: 'appeal', car: +d.appeal, seat });
   if (d.dl) { const D = App.deal || {}; D[d.dl] = d.dv === '' ? null : +d.dv; if (d.dl === 'to') { D.get = null; } if (d.dl === 'cash') D.cash = Math.max(-80, Math.min(80, D.cash)); App.deal = D; App.built = null; render(); return; }
   if (d.dealsend != null) { const D = App.deal || {}; act({ t: 'deal', to: D.to, give: D.give, get: D.get, cash: D.cash || 0, seat }); App.deal = { ...D, give: null, get: null, cash: 0 }; return; }
   if (d.dealans != null) return act({ t: 'dealans', id: +d.dealans, yes: d.yes === '1', withdraw: d.withdraw === '1', seat });
@@ -2885,6 +2953,7 @@ function handlePress(b, e) {
   if (d.offerto != null) { const o = offerState(d.offerto); act({ t: 'offer', team: o.team, di: o.di, salary: o.salary, years: o.years, bonus: o.bonus, no1: o.no1, into: o.seat, seat }); return; }
   if (d.ofk) { const o = offerState(d.ofk); if (d.ofv === 'no1') o.no1 = !o.no1; else o[d.ofv] = +d.val; App.built = null; render(); return; }
   if (d.livpat) { App.liv = { ...curLivery(), pattern: d.livpat }; App.built = null; render(); return; }
+  if (d.livfin) { App.liv = { ...curLivery(), finish: d.livfin }; App.built = null; render(); return; }
   if (d.livpre != null) { App.liv = { ...curLivery(), ...LIVERY_PRESETS[+d.livpre] }; App.built = null; render(); return; }
   if (d.livsave != null) { act({ t: 'livery', livery: curLivery(), seat }); return; }
   if (d.livreset != null) { App.liv = null; act({ t: 'livery', livery: { reset: true }, seat }); App.built = null; render(); return; }
