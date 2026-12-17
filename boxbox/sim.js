@@ -202,8 +202,8 @@ function newComp(G, ti, di, kind, up) {
   const kinds = kind === 'pu' || kind === 'pkg' ? PART_KEYS : PARTS[kind] ? [kind] : null;
   if (!kinds) return false;
   const cost = up ? +kinds.reduce((a, k) => a + PARTS[k].up.cost, 0).toFixed(1) : 0;
-  if (up && (t.money < cost || (t.capCar || 0) + cost > capCar(G, t))) return false;
-  if (up) { t.money = +(t.money - cost).toFixed(1); t.capCar = +((t.capCar || 0) + cost).toFixed(1); t.spentRound = +((t.spentRound || 0) + cost).toFixed(1); }
+  if (up && t.money < cost) return false;                              // power unit parts are paid from the bank, outside the car budget cap
+  if (up) { t.money = +(t.money - cost).toFixed(1); t.spentRound = +((t.spentRound || 0) + cost).toFixed(1); }
   const alloc = compAlloc(G);
   let over = 0;
   for (const k of kinds) {
