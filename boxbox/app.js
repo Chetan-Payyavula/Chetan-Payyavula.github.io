@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261217171650';
+const BUILD = '20261217174904';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -71,6 +71,13 @@ async function hostOnline(name, saved) {
   App.peer = peer;
   peer.on('open', () => { App.role = 'host'; App.online = true; startHosting(saved, code, name); });
   peer.on('connection', (conn) => {
+    if (conn.label === 'live' || (conn.metadata && conn.metadata.live)) {      // a friend's fast lane for live car data
+      App.live = App.live || new Map();
+      conn.on('open', () => { App.live.set(conn.peer, conn); });
+      conn.on('close', () => { if (App.live.get(conn.peer) === conn) App.live.delete(conn.peer); });
+      conn.on('error', () => { if (App.live.get(conn.peer) === conn) App.live.delete(conn.peer); });
+      return;
+    }
     conn.on('data', (msg) => handleCmd(msg, { peer: conn.peer, conn }));
     conn.on('close', () => {
       if (App.conns.get(conn.peer) !== conn) return;
@@ -148,8 +155,8 @@ async function joinGame(code, name) {
     conn.on('data', (msg) => {
       if (conn !== App.hostConn) return;              // a slow first attempt that opened late
       if (msg.t === 'welcome' && msg.build && msg.build !== BUILD && !/^__/.test(BUILD)) { setBusy('Updating to the host\'s version…'); location.replace(freshUrl(msg.build)); return; }
-      if (msg.t === 'welcome') { App.role = 'client'; App.online = true; App.myIds = [msg.id]; App.seat = msg.id; clearTimeout(timer); history.replaceState(null, '', `${location.pathname}?join=${code}`); }
-      if (msg.t === 'state') { setBusy(null); App.S = { ...(App.S || {}), ...(msg.j ? unpackCars(JSON.parse(msg.j)) : msg.s) }; App.recvAt = performance.now(); render(); }
+      if (msg.t === 'welcome') { App.role = 'client'; App.online = true; App.myIds = [msg.id]; App.seat = msg.id; clearTimeout(timer); history.replaceState(null, '', `${location.pathname}?join=${code}`); openLive(peer, code); }
+      if (msg.t === 'state') { setBusy(null); const o = msg.j ? unpackCars(JSON.parse(msg.j)) : msg.s; if (o.ps) App.maxPs = Math.max(App.maxPs || 0, o.ps); App.S = { ...(App.S || {}), ...o }; if (o.race || o.quali || !App.S.race) App.recvAt = performance.now(); render(); }
       if (msg.t === 'denied') { setBusy(null); toast(msg.why); }
       if (msg.t === 'toast') toast(msg.msg);
     });
@@ -171,6 +178,9 @@ function act(cmd) {
 
 function broadcast() {
   const s = snapshot();
+  const sidNow = `${s.phase}-${s.round}`;
+  if (App.lastSid !== sidNow) { App.lastSid = sidNow; App.ps = (App.ps || 0) + 1; }
+  s.ps = App.ps;                                                   // session serial: friends ignore anything from an older session
   App.S = s; App.recvAt = performance.now();
   if (App.conns.size) {
     // Keep updates small (friends on a relay use data): parts that rarely change are only sent when they do,
@@ -215,8 +225,24 @@ function broadcast() {
       const keys = STICKY.filter((k) => c.__last[k] !== mine[k] && !(liveSess && SLOW_STICKY.has(k) && nowB - (c.__at[k] || 0) < (k === 'teams' || k === 'history' || k === 'replays' ? 12000 : 4000)));
       const extra = keys.map((k) => `"${k}":${mine[k]}`);
       keys.forEach((k) => { c.__last[k] = mine[k]; c.__at[k] = nowB; });
-      const lv = packCars(c, livePart(myTi), round);
-      c.send({ t: 'state', j: extra.length ? `${lv.slice(0, -1)}${lv.length > 2 ? ',' : ''}${extra.join(',')}}` : lv });
+      const lc = App.live && App.live.get(c.peer), ldc = lc && lc.dataChannel;
+      if (liveSess && lc && lc.open && ldc && ldc.readyState === 'open') {
+        // fast lane: updates may arrive out of order, so a late one never holds up the newer ones behind it
+        if (!((lc.bufferSize || 0) > 1 || ldc.bufferedAmount > 48000)) {
+          const lv = packCars(lc, livePart(myTi), round);
+          lc.__q = (lc.__q || 0) + 1;
+          try { lc.send({ t: 'live', q: lc.__q, j: lv }); } catch (e) { /* the normal connection still works */ }
+          lc.__stuck = 0;
+        } else {
+          lc.__n = 0;                                                  // backed up: the next one it gets has every car
+          lc.__stuck = lc.__stuck || performance.now();
+          if (performance.now() - lc.__stuck > 3000) { App.live.delete(c.peer); try { lc.close(); } catch (e) { /* ignore */ } c.__n = 0; }   // stuck: back to the normal connection
+        }
+        if (extra.length) c.send({ t: 'state', j: `{${extra.join(',')}}` });
+      } else {
+        const lv = packCars(c, livePart(myTi), round);
+        c.send({ t: 'state', j: extra.length ? `${lv.slice(0, -1)}${lv.length > 2 ? ',' : ''}${extra.join(',')}}` : lv });
+      }
     }
   }
   App.lastSent = performance.now();
@@ -243,6 +269,38 @@ function packCars(conn, obj, round) {
 }
 // on a friend's screen: put the cars back together from the changed ones
 const CarCache = { sid: null, m: {} };
+// the fast lane (live car data): out-of-order delivery, so every car keeps the version it came with and an older
+// update arriving late never overwrites a newer one
+function openLive(peer, code) {
+  try {
+    if (App.liveConn) { try { App.liveConn.close(); } catch (e) { /* ignore */ } }
+    const lc = peer.connect(PREFIX + code, { reliable: false, label: 'live', metadata: { live: 1 } });
+    App.liveConn = lc; App.liveQ = 0;
+    lc.on('data', (m) => { if (lc === App.liveConn && m && m.t === 'live' && m.j) applyLive(JSON.parse(m.j), m.q || 0); });
+    lc.on('close', () => { if (App.liveConn === lc) App.liveConn = null; });
+    lc.on('error', () => { /* the normal connection carries everything */ });
+  } catch (e) { /* the normal connection carries everything */ }
+}
+function applyLive(o, q) {
+  if (o.ps && o.ps < (App.maxPs || 0)) return;                       // from a session that's already over
+  if (o.ps) App.maxPs = Math.max(App.maxPs || 0, o.ps);
+  const newer = q > (App.liveQ || 0);
+  if (o.sid && o.sid !== CarCache.sid) { if (!newer) return; CarCache.sid = o.sid; CarCache.m = {}; CarCache.v = {}; CarCache.co = {}; }
+  CarCache.v = CarCache.v || {}; CarCache.co = CarCache.co || {};
+  for (const k of ['race', 'quali']) {
+    const v = o[k];
+    if (!v || !v.co) continue;
+    if (!CarCache.m[k] || (v.cfull && newer)) { CarCache.m[k] = new Map(); CarCache.v[k] = new Map(); }
+    const m = CarCache.m[k], ver = CarCache.v[k] || (CarCache.v[k] = new Map());
+    for (const car of v.cd || []) if ((ver.get(car.id) ?? -1) < q) { m.set(car.id, car); ver.set(car.id, q); }
+    if (newer || !CarCache.co[k]) CarCache.co[k] = v.co;
+    v.cars = CarCache.co[k].map((id) => m.get(id)).filter(Boolean);
+    delete v.cd; delete v.co; delete v.cfull;
+  }
+  if (newer) { App.liveQ = q; App.S = { ...(App.S || {}), ...o }; App.recvAt = performance.now(); }
+  else if (App.S) for (const k of ['race', 'quali']) if (o[k] && App.S[k]) App.S[k] = { ...App.S[k], cars: o[k].cars };   // late: only its newer cars count
+  render();
+}
 function unpackCars(o) {
   if (!o.sid) return o;
   if (CarCache.sid !== o.sid) { CarCache.sid = o.sid; CarCache.m = {}; }
