@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261217152118';
+const BUILD = '20261217154334';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -182,6 +182,11 @@ function broadcast() {
     };
     for (const c of App.conns.values()) {
       if (!c.open) continue;
+      // a friend on a slow connection: if the last updates haven't gone out yet, skip this one rather than queue it
+      // (a queue makes their screen fall further and further behind). The next one they get is a full refresh.
+      const dc = c.dataChannel, backed = (c.bufferSize || 0) > 1 || (dc && dc.bufferedAmount > 48000);
+      if (backed) { c.__lagged = true; continue; }
+      if (c.__lagged) { c.__lagged = false; c.__n = 0; c.__last = {}; }
       c.__last = c.__last || {};
       const me = App.G.players.find((p) => App.conns.get(p.id) === c), myTi = me && me.team != null ? me.team : -1, mine = { ...parts, feed: feedPart(myTi) };
       // during a session the team data (money, parts wear...) changes all the time but nobody needs it every
@@ -231,8 +236,8 @@ function unpackCars(o) {
   }
   return o;
 }
-const SLOW_STICKY = new Set(['teams', 'history', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta', 'replays', 'seasonPrize']);
-const STICKY = ['seasonClips', 'pred', 'predPts', 'teams', 'feed', 'history', 'players', 'calendar', 'settings', 'results', 'seasonPrize', 'ready', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta', 'replays'];
+const SLOW_STICKY = new Set(['social', 'trophies', 'talks', 'grudges', 'midAwards', 'teams', 'history', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta', 'replays', 'seasonPrize']);
+const STICKY = ['seasonClips', 'pred', 'predPts', 'teams', 'feed', 'history', 'players', 'calendar', 'settings', 'results', 'seasonPrize', 'ready', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta', 'replays', 'social', 'trophies', 'talks', 'grudges', 'midAwards', 'launch', 'celebrate', 'celebNow'];
 // hall of fame across every career played on this device (the host's), merged with this game's seasons
 function hofList() {
   const G = App.G;
