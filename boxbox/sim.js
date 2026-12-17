@@ -90,7 +90,12 @@ const isRival = (a, b) => RIVALS.some(([x, y]) => (x === a && y === b) || (x ===
 function dmgLoss(p) { return p <= 20 ? p * 0.0125 : p <= 50 ? 0.25 + (p - 20) * 0.04 : 1.45 + (p - 50) * 0.0775; }
 const repairTime = (p) => (p <= 0 ? 0 : Math.min(25, 3.5 + Math.max(0, (p - 5) / 5) * 1.0));   // 5% = 3.5 s, 25% = 7.5 s, 60% = 14.5 s
 // every pit stop fixes whatever damage the car has (the crew always change the wing / patch the floor)
-function addRepair(car, pit) { if ((car.damage || 0) > 0) { const fix = repairTime(car.damage); pit.stat += fix; pit.loss += fix; pit.repair = car.damage; } return pit; }
+function addRepair(car, pit) {
+  if ((car.damage || 0) > 0) { const fix = repairTime(car.damage); pit.stat += fix; pit.loss += fix; pit.repair = car.damage; }
+  // time penalties are served in the pit box, like F1: the car sits for the penalty before the crew touches it, and it's cleared
+  if ((car.pen || 0) > 0) { pit.stat += car.pen; pit.loss += car.pen; pit.served = car.pen; car.penServed = (car.penServed || 0) + car.pen; car.pen = 0; }
+  return pit;
+}
 const MORALE_FX = { low: { pace: 0.2, cons: -3 }, med: { pace: 0, cons: 0 }, high: { pace: -0.15, cons: 2 } };
 const zeroLv = () => Object.fromEntries(Object.keys(UPGRADES).map((k) => [k, 0]));
 /* ---------------- rule changes between seasons ---------------- */
@@ -1747,6 +1752,7 @@ function completeLap(G, car) {
     if ((car.pos || 99) === 1 && !car.scArr[L]) comm(G, 'pitlead', { a: d.name, tb: TYRES[car.nextTyre || car.tyre].name.toLowerCase() + 's' }, car.cross[L] - 8);
     car.tyre = car.nextTyre || car.tyre;
     car.wear = 0; car.age = 0; car.stops++;
+    if (p.served && team.owner !== null) feed(G, `${d.code} sits for ${p.served} s in the box: penalty served.`, 'pit');
     if (p.repair || car.damage) { const was = p.repair || car.damage; car.damage = 0; if (team.owner) feed(G, `${d.code}: ${was}% damage repaired in the stop (+${repairTime(was).toFixed(1)} s).`, 'pit'); }
     if (!car.used.includes(car.tyre)) car.used.push(car.tyre);
     (car.stintLog = car.stintLog || []).push({ c: car.tyre, from: L });
@@ -1760,7 +1766,8 @@ function completeLap(G, car) {
       R.events.push({ k: 'piterr', who: d.name, team: team.name, kind: p.err, lost: +(p.lost || 0).toFixed(1) });
       (R.fx || (R.fx = [])).push({ k: 'piterr', id: car.id, t: car.cross[L] - (p.loss || 20) * 0.5 });
     } else if (team.owner !== null)
-      feed(G, `${d.code} (${team.short}) pits for ${TYRES[car.tyre].name}s: ${(p.stat || 2.5).toFixed(1)} s stop.`, 'pit');
+      feed(G, `${d.code} (${team.short}) pits for ${TYRES[car.tyre].name}s: ${(p.stat || 2.5).toFixed(1)} s stop${p.served ? ` (${p.served} s penalty served)` : ''}.`, 'pit');
+    if (p.served && team.owner === null) feed(G, `${d.code} serves a ${p.served}-second penalty in the pit box.`, 'pit');
   }
   const lead = leaderLap(R);
   if (lead > R.leaderLap) {

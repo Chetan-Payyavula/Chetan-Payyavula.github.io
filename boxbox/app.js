@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261216113529';
+const BUILD = '20261217092509';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -2346,7 +2346,7 @@ function racePanel(c, tm, v, t, g) {
     <div class="gaps"><span>AHEAD <b>${c.pos === 1 ? 'LEADER' : esc(g.ahead || '-')}</b></span><span>BEHIND <b>${esc(g.behind || '-')}</b></span></div>
     <div class="tyreinfo">TYRE <b style="color:${TYRES[c.tyre].color}">${c.tyre}</b> · <b style="color:${col}">${health}%</b> · ${c.age} LAPS · NEXT <b style="color:${TYRES[nxt].color}">${nxt}</b>${health < 50 && !done ? ' · <span class="bad">TYRES FADING</span>' : ''}</div>
     <div class="wear"><i style="width:${health}%;background:${col}"></i></div>
-    ${c.damage ? `<div class="tyreinfo dmg">DAMAGE <b class="${c.damage >= 50 ? 'bad' : c.damage >= 20 ? 'gold' : ''}">${c.damage}%</b> · −${Sim.dmgLoss(c.damage).toFixed(2)} s/LAP · ${c.damage < 50 ? `FIXED IN THE NEXT STOP (+${Sim.repairTime(c.damage).toFixed(1)} s)` : "CAN'T BE FIXED"}${c.pen ? ` · <span class="bad">+${c.pen}s PENALTY</span>` : ''}</div>` : c.pen ? `<div class="tyreinfo"><span class="bad">+${c.pen}s TIME PENALTY</span></div>` : ''}
+    ${c.damage ? `<div class="tyreinfo dmg">DAMAGE <b class="${c.damage >= 50 ? 'bad' : c.damage >= 20 ? 'gold' : ''}">${c.damage}%</b> · −${Sim.dmgLoss(c.damage).toFixed(2)} s/LAP · ${c.damage < 50 ? `FIXED IN THE NEXT STOP (+${Sim.repairTime(c.damage).toFixed(1)} s)` : "CAN'T BE FIXED"}${c.pen ? ` · <span class="bad">+${c.pen}s PENALTY</span> (served at your next stop)` : ''}</div>` : c.pen ? `<div class="tyreinfo"><span class="bad">+${c.pen}s TIME PENALTY</span> · served in the box at your next stop, or added at the flag</div>` : ''}
     ${done ? `<div class="pitbox done">${c.st === 'fin' ? '🏁 FINISHED' : `💥 OUT · ${esc(c.dnfCause || '')}`}</div>` : `
     <div class="tyrebig">${Object.keys(TYRES).map((k) => `<button class="tb-${k} ${nxt === k ? 'on' : ''}" data-next="${k}" data-car="${c.id}" data-seat="${c.seat}" title="${TYRES[k].name}">${k}</button>`).join('')}</div>
     ${c.box ? `<div class="pitbox armed"><small>BOXING END OF LAP ${c.boxLap}</small><b>BOX BOX → ${TYRES[c.box].name.toUpperCase()}</b><button class="btn dark sm" data-cancel="${c.id}" data-seat="${c.seat}">CANCEL</button></div>`
