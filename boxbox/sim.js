@@ -414,7 +414,7 @@ const PEOPLE = [
     ['Daniel Ricciardo', 86], ['David Coulthard', 85], ['Gerhard Berger', 85], ['Rubens Barrichello', 85], ['Felipe Massa', 84], ['Juan Pablo Montoya', 84],
     ['Riccardo Patrese', 82], ['Martin Brundle', 82], ['Eddie Irvine', 81], ['Johnny Herbert', 80]].map(([n, o]) => ({ kind: 'mentor', name: n, ovr: o })),
 ];
-const personFee = (x) => +(x.kind === 'tech' ? 1 + (x.ovr - 78) * 0.6 : x.kind === 're' ? 0.5 + (x.ovr - 80) * 0.25 : 0.5 + (x.ovr - 78) * 0.18).toFixed(1);
+const personFee = (x) => +(x.kind === 'tech' ? Math.max(6, 4 * Math.exp((x.ovr - 82) * 0.135)) : x.kind === 're' ? Math.max(3, 1.5 * Math.exp((x.ovr - 83) * 0.17)) : Math.max(2, Math.exp((x.ovr - 80) * 0.145))).toFixed(1);   // stars cost star money: Newey ~$35M
 const personOf = (name) => PEOPLE.find((x) => x.name === name);
 const hiredBy = (G, name) => G.teams.find((t) => t.tech === name || t.mentor === name || (t.re || []).includes(name));
 function hirePerson(G, ti, name, di) {
