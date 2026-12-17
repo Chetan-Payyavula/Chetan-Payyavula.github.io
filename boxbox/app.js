@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261217141110';
+const BUILD = '20261217152118';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -651,8 +651,16 @@ function lapFrac(c, t) {
     if (t <= eT) return box + d3 * (t - tEntry - t1 - stop) / Math.max(0.5, eT - tEntry - t1 - stop);
     return 1 + PIT_OUT + Math.min(0.2, (t - eT) / c.p);                     // carry on at race pace until the next update
   }
-  if (c.po) { const f = piece(sec, s, t); return f < 1 ? PIT_OUT + (1 - PIT_OUT) * f : 1 + (f - 1); }   // lap after a stop starts at the pit exit
-  return piece(sec, s, t);
+  const pc = c.bk ? bkPiece(c.bk, sec, s, t) : piece(sec, s, t);
+  if (c.po) return pc < 1 ? PIT_OUT + (1 - PIT_OUT) * pc : 1 + (pc - 1);   // lap after a stop starts at the pit exit
+  return pc;
+}
+// a lap re-timed part-way (VSC on/off, yellow): the car keeps its place and just changes speed from that moment
+function bkPiece(bk, sec, s, t) {
+  const e = s + sec[0] + sec[1] + sec[2], T = bk[0], f = bk[1];
+  if (t <= T) return f * (t - s) / Math.max(0.01, T - s);
+  if (t <= e) return f + (1 - f) * (t - T) / Math.max(0.01, e - T);
+  return 1 + Math.min(0.25, (t - e) / Math.max(1, e - s));
 }
 // steady speed through the lap (sector times are revealed as the car reaches each sector line), and past the
 // line it keeps the same speed until the next update, so the hand-over to the next lap is seamless

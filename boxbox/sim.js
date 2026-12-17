@@ -1362,29 +1362,54 @@ function deployVSC(G, reason, laps = 2) {
 }
 const vscActive = (R) => !!R.vsc;
 // VSC delta: stretch (or, when it ends, shrink back) the rest of every car's current lap from time T, so the gaps stay as they were
+// how far through lap L a car is at time t, honouring a mid-lap change of pace (VSC on/off, yellow flags)
+function lapF(c, L, t) {
+  const s = c.cross[L - 1], e = c.cross[L], b = c.bk && c.bk.L === L ? c.bk : null;
+  if (!b) return (t - s) / Math.max(1, e - s);
+  return t <= b.T ? b.f * (t - s) / Math.max(0.01, b.T - s) : b.f + (1 - b.f) * (t - b.T) / Math.max(0.01, e - b.T);
+}
+// change the end of the lap a car is on, from time T on, without moving the car: it simply carries on at the new pace
+function retime(c, T, newE) {
+  const L = c.lap + 1, e = c.cross[L];
+  if (!isFinite(e) || e <= T || !(c.cross[L - 1] <= T)) return false;
+  const f = clamp(lapF(c, L, T), 0, 0.999), dl = newE - e;
+  c.cross[L] = newE;
+  if (c.sec[L]) c.sec[L][2] = +(c.sec[L][2] + dl).toFixed(3);
+  if (c.pure[L] && !c.pitArr[L]) c.pure[L] += dl;                    // a car on its in-lap keeps its pace to the pit entry; the pit lane absorbs it
+  if (!c.pitArr[L]) c.bk = { L, T, f };
+  return true;
+}
 function vscRescale(R, T, f) {
   for (const c of R.cars) {
     if (c.status !== 'run' || c.dnf) continue;
-    const L = c.lap + 1, s = c.cross[L - 1], e = c.cross[L];
-    if (!(s <= T) || !isFinite(e) || e <= T) continue;
+    const L = c.lap + 1, e = c.cross[L];
+    if (!(c.cross[L - 1] <= T) || !isFinite(e) || e <= T) continue;
     if (f > 1 && c.vscL === L) continue;                                // this lap is already a VSC lap
     if (f < 1 && c.vscL !== L) continue;                                // only VSC laps speed back up
-    const ne = T + (e - T) * f, dl = ne - e;
-    c.cross[L] = ne;
-    if (c.sec[L]) c.sec[L][2] = +(c.sec[L][2] + dl).toFixed(3);
-    if (c.pure[L]) c.pure[L] += dl;
-    c.vscL = f > 1 ? L : null;
+    const pl = c.pitArr[L] && c.pitInfo ? c.pitInfo.loss : 0;             // the pit stop itself isn't slowed by the VSC
+    const drive = Math.max(0, e - T - pl);
+    if (retime(c, T, T + drive * f + pl)) c.vscL = f > 1 ? L : null;
   }
 }
 // debris from contact: a yellow, a double yellow, or a VSC to clear it
 function debris(G, who, L, heavy, at) {
   const R = G.race;
-  if (R.sc || R.vsc || leaderLap(R) >= R.laps - 1) return;
-  const r = Math.random(), sector = 1 + Math.floor(Math.random() * 3);
-  if (heavy && r < 0.45) { deployVSC(G, `debris from the ${who} contact`, 1 + (Math.random() < 0.5 ? 1 : 0)); return; }
-  const dbl = heavy || r < 0.35;
-  R.yellow = { lap: L + 1, loss: dbl ? rnd(0.45, 0.7) : rnd(0.15, 0.3), sector };
-  feed(G, `${dbl ? '🟡🟡 DOUBLE YELLOW' : '🟡 YELLOW FLAG'} in sector ${sector}: debris from the ${who} contact. ${dbl ? 'Slow right down, no overtaking there.' : 'Drivers lift in that sector.'}`, 'sc', at + 1);
+  (R.flags = R.flags || []).push({ at: Math.max(at, R.t) + 0.5, who, heavy, L });
+}
+// flags fall when their moment comes: a yellow costs every running car the same small amount (gaps stay put), a VSC slows everyone at once
+function flagsDue(G) {
+  const R = G.race;
+  if (!R.flags || !R.flags.length) return;
+  R.flags.sort((a, b) => a.at - b.at);
+  while (R.flags.length && R.flags[0].at <= R.t) {
+    const x = R.flags.shift();
+    if (R.sc || R.vsc || leaderLap(R) >= R.laps - 1 || leaderLap(R) < 1) continue;
+    const r = Math.random(), sector = 1 + Math.floor(Math.random() * 3);
+    if (x.heavy && r < 0.4) { deployVSC(G, `debris from the ${x.who} contact`, 1 + (Math.random() < 0.5 ? 1 : 0)); continue; }
+    const dbl = x.heavy || r < 0.35, loss = dbl ? rnd(0.45, 0.7) : rnd(0.15, 0.3);
+    for (const c of R.cars) if (c.status === 'run' && !c.dnf) retime(c, R.t, c.cross[c.lap + 1] + loss);
+    feed(G, `${dbl ? '🟡🟡 DOUBLE YELLOW' : '🟡 YELLOW FLAG'} in sector ${sector}: debris from the ${x.who} contact. ${dbl ? 'Slow right down, no overtaking there.' : 'Drivers lift in that sector.'}`, 'sc');
+  }
 }
 
 // where on the lap the corners are (from the track outline): crashes and contact happen in corners, not on straights
@@ -1556,7 +1581,6 @@ function lapTime(G, car, L, w) {
   const prof = wetProfile(R.W, L), wf = (1.25 - d.wet / 200) * (car.df === 'high' ? 0.9 : car.df === 'low' ? 1.08 : 1);
   t += prof.reduce((a, x) => a + wetLoss(car.tyre, x) * wf + x * 9, 0) / prof.length;      // part-wet laps: slicks lose time in the wet bits, inters in the dry bits
   if (!TYRES[car.tyre].slick && w < 0.15) t += Math.min(3, 0.12 * (car.age || 0) * (car.tyre === 'W' ? 1.5 : 1));   // wet tyres on a dry track: overheating, grip goes away lap by lap
-  if (R.yellow && R.yellow.lap === L) t += R.yellow.loss;              // yellow flags for debris: lift in that sector
   if (car.limp) t += car.limp.loss;                                    // smoking car: nursing it home
   t -= reBonus(G, car);                                                // a great race engineer finds pace
   t += Math.max(0, car.fuelLeft ?? (R.laps - L + 1) * 1.5) * 0.035;                         // fuel load: 1.5 kg a lap, 0.035 s per kg
@@ -2047,6 +2071,7 @@ function carProg(R, c, t) {
     if (t < tIn) return L + (t - s0) / c.pure[L + 1];
     return L + 0.94 + 0.06 * clamp((t - tIn) / Math.max(1, e - tIn), 0, 1);
   }
+  if (c.bk && c.bk.L === L + 1) return L + lapF(c, L + 1, t);
   return L + (t - s0) / Math.max(1, e - s0);
 }
 function recordReplay(G) {
@@ -2186,6 +2211,7 @@ function advance(G, dtReal) {
   R.t += dtReal * SIM_RATE * speedOf(R.speed);
   process(G);
   recordReplay(G);
+  flagsDue(G);
   if (R.pendingFeed && R.pendingFeed.length) {               // news is told when it happens on track, not when it's worked out
     R.pendingFeed.sort((a, b) => a.at - b.at);
     while (R.pendingFeed.length && R.pendingFeed[0].at <= R.t) { const f = R.pendingFeed.shift(); feed(G, f.txt, f.k, null, f.to ?? null, f.x || null); }
@@ -2223,7 +2249,7 @@ function retire(G, car) {
   // Every neutralisation already this race makes another one less likely.
   if (!R.sc && !R.vsc && leaderLap(R) < R.laps - 2 && !/retired/.test(car.dnf.cause)) {
     const r = Math.random() / Math.pow(0.6, R.neutral || 0), sc = R.track.sc;
-    if (crash) { if (Math.random() < 0.55 + 0.3 * sc) deploySC(G, `${d.name}'s car is in the barrier`); else deployVSC(G, `${d.name}'s car is being recovered`); }   // a crash always brings out the SC or VSC
+    if (crash) { if (leaderLap(R) < 2 || Math.random() < 0.55 + 0.3 * sc) deploySC(G, `${d.name}'s car is in the barrier`); else deployVSC(G, `${d.name}'s car is being recovered`); }   // a first-lap crash is always a full safety car   // a crash always brings out the SC or VSC
     else if (r < 0.03 + 0.05 * sc) deploySC(G, `${d.name}'s car needs recovering`);
     else if (r < 0.22 + 0.08 * sc) deployVSC(G, `${d.name}'s car is being recovered`);
   }
@@ -2512,7 +2538,7 @@ function progress(c, t) {
   const L = c.lap + 1, s = c.cross[L - 1], e = c.cross[L];
   if (c.dnf && t >= c.dnf.t) return c.lap + c.dnf.f;
   const dur = c.pitArr[L] ? c.pure[L] : e - s;
-  let f = (t - s) / Math.max(1, isFinite(dur) ? dur : c.pure[L]);
+  let f = !c.pitArr[L] && isFinite(e) && c.bk && c.bk.L === L ? lapF(c, L, t) : (t - s) / Math.max(1, isFinite(dur) ? dur : c.pure[L]);
   if (c.pitArr[L]) f = Math.min(f, 0.985);
   return c.lap + clamp(f, -0.2, 0.9995);
 }
@@ -2565,6 +2591,7 @@ function raceView(G) {
       gap: i === 0 ? (c.status === 'fin' ? 'WINNER' : 'LEADER') : c.status === 'dnf' ? 'DNF' : gapText(c, leader, pr.get(c.id), pr.get(leader.id)),
       int: i === 0 || c.status === 'dnf' ? '' : gapText(c, order[i - 1], pr.get(c.id), pr.get(order[i - 1].id)),
       advice: tm.owner !== null ? adviceFor(G, c) : null,
+      bk: c.bk && c.bk.L === L ? [+c.bk.T.toFixed(3), +c.bk.f.toFixed(4)] : null,
       dt: c.dt || 0, pen: c.pen || 0, appealed: !!c.appealed, sl: d.sl || 0, sub: d.sub || null, limp: c.limp ? c.limp.loss : 0, trait: traitOf(d),
       eng: tm.owner !== null ? engineerRadio(G, c) : null,
     };
