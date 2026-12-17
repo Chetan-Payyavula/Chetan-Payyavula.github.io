@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261217125603';
+const BUILD = '20261217141110';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -1320,7 +1320,7 @@ function render() {
 function renderHome() {
   App.built = 'home';
   const q = new URLSearchParams(location.search), code = q.get('join') || '';
-  const slots = SLOTS.map((n) => ({ n, g: readSlot(n) }));
+  const slots = SLOTS.map((n) => { const g = readSlot(n); return { n, g: g && Array.isArray(g.teams) && Array.isArray(g.calendar) && Array.isArray(g.players) ? g : null, bad: !!g && !(Array.isArray(g.teams) && Array.isArray(g.calendar)) }; });
   const firstEmpty = (slots.find((x) => !x.g) || slots[0]).n;
   if (!App.newSlot) App.newSlot = firstEmpty;
   const slotInfo = (g) => `S${g.season || 1} · ROUND ${Math.min(g.round + 1, g.calendar.length)}/${g.calendar.length} · ${g.players.filter((p) => p.team != null).map((p) => `${p.name} (${g.teams[p.team].short})`).join(', ')}`;
@@ -1335,7 +1335,7 @@ function renderHome() {
       <div class="tile join">${code ? `<b>JOIN ROOM</b><span class="code">${esc(code)}</span><button class="btn green" id="bJoinLink">JOIN GAME</button>` : `<b>JOIN</b><input id="jc" maxlength="4" placeholder="CODE"><button class="btn red" id="bJoin">JOIN</button>`}</div>
       <button class="tile" id="bLocal"><b>PASS &amp; PLAY</b><span class="ico">👥</span><small>Everyone on one device</small></button>
       <div class="tile slots"><b>CAREER SLOTS</b><div class="slotlist">
-        ${slots.map(({ n, g }) => `<div class="slot ${App.newSlot === n ? 'sel' : ''}"><span class="sn">${n}</span>${g ? `<div class="si"><small>${esc(slotInfo(g))}</small></div><button class="btn green sm" data-resume="${n}">RESUME</button><button class="btn dark sm" data-delslot="${n}">${App.confirmDel === n ? 'SURE?' : '✕'}</button>` : `<div class="si"><small>EMPTY</small></div><button class="btn dark sm" data-newslot="${n}">${App.newSlot === n ? 'NEW GAME SAVES HERE' : 'USE FOR NEW GAME'}</button>`}</div>`).join('')}
+        ${slots.map(({ n, g }) => `<div class="slot ${App.newSlot === n ? 'sel' : ''}"><span class="sn">${n}</span>${g ? `<div class="si"><small>${esc((() => { try { return slotInfo(g); } catch (e) { return 'Saved career'; } })())}</small></div><button class="btn green sm" data-resume="${n}">RESUME</button><button class="btn dark sm" data-delslot="${n}">${App.confirmDel === n ? 'SURE?' : '✕'}</button>` : `<div class="si"><small>EMPTY</small></div><button class="btn dark sm" data-newslot="${n}">${App.newSlot === n ? 'NEW GAME SAVES HERE' : 'USE FOR NEW GAME'}</button>`}</div>`).join('')}
         </div><small>A new game saves into the highlighted slot. Resume picks a save back up and hosts it. Saves use ${(storageUsed() / 1048576).toFixed(1)} MB of about 5 MB this browser allows.</small></div>
     </div>
     <p class="disc">Unofficial fan game. Not affiliated with Formula 1, the FIA or any team.</p>
@@ -3216,7 +3216,21 @@ function frame(now) {
 
 window.addEventListener('beforeunload', (e) => { if (App.role === 'host' && App.online && App.G && App.G.phase !== 'lobby') { e.preventDefault(); e.returnValue = ''; } });
 window.addEventListener('resize', () => { const s = S(); if (s && (s.phase === 'prerace' || s.phase === 'hq')) { App.built = null; render(); } });
-render();
+// if anything breaks while starting up, show a way out instead of a blank page
+function crashScreen(e) {
+  const msg = esc(String((e && (e.message || e.reason)) || e || 'unknown error')).slice(0, 300);
+  if (document.querySelector('.crash')) return;
+  const d = document.createElement('div'); d.className = 'crash';
+  d.innerHTML = `<div class="cbx"><h2>😬 Box Box hit a snag</h2><p>${msg}</p>
+    <button class="btn green big" id="crReload">RELOAD</button>
+    <button class="btn dark" id="crHome">OPEN THE HOME SCREEN (NO ROOM LINK)</button>
+    <p class="hint">Your career saves are safe either way.</p></div>`;
+  document.body.appendChild(d);
+  d.querySelector('#crReload').onclick = () => location.reload();
+  d.querySelector('#crHome').onclick = () => { location.href = location.pathname + '?v=' + Date.now(); };
+}
+window.addEventListener('error', (e) => { if (!$('#app') || !$('#app').innerHTML.trim()) crashScreen(e.error || e.message); });
+try { render(); } catch (e) { console.error(e); crashScreen(e); }
 requestAnimationFrame(frame);
 if (!/^__/.test(BUILD)) checkVersion();
 window.App = App;
