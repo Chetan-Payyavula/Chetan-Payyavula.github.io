@@ -434,6 +434,174 @@ const engAcc = (G, car) => clamp(0.6 + (reOvr(G, car) - 70) * 0.006, 0.6, 0.78);
 const mentorBoost = (t) => (t.mentor ? (personOf(t.mentor).ovr - 78) / 18 : 0);                    // 0 to 1
 const failChance = (t) => (t.tech ? clamp(0.2 - (personOf(t.tech).ovr - 80) * 0.0085, 0.03, 0.2) : clamp(0.22 - 0.02 * ((t.staff || {}).td || 0), 0.12, 0.22));
 
+/* ---------------- characters and stories ---------------- */
+const TRAITS = { hothead: { n: 'Hothead', e: '🔥', d: 'Passes more, crashes more' }, iceman: { n: 'Iceman', e: '🧊', d: 'Never panics: fewer incidents' },
+  charger: { n: 'Charger', e: '⚡', d: 'Lives for overtakes' }, smooth: { n: 'Smooth operator', e: '🧈', d: 'Kind to his tyres' }, moaner: { n: 'Radio moaner', e: '📢', d: 'Complains all race, still quick' } };
+const TRAIT_KEYS = Object.keys(TRAITS);
+const traitOf = (d) => (d ? d.trait || TRAIT_KEYS[hash((d.code || d.name || '') + 'trait') % TRAIT_KEYS.length] : 'iceman');
+const news = (G, tag, title, body) => { G.news = [{ r: G.round + 1, gp: G.calendar[G.round] != null ? TRACKS[G.calendar[G.round]].gp : 'Season', tag, title, body, at: Date.now() }, ...(G.news || [])].slice(0, 120); };
+const gkey = (a, b) => [a, b].sort().join('|');
+const isGrudge = (G, a, b) => !!(G.grudges || []).find((x) => x.k === gkey(a, b));
+function grudgeHit(G, d, dA, t, tA) {
+  if (!t.owner || !tA.owner || t === tA) return;
+  const k = gkey(d.code, dA.code); G.gcount = G.gcount || {}; G.gcount[k] = (G.gcount[k] || 0) + 1;
+  if (G.gcount[k] === 2 && !isGrudge(G, d.code, dA.code)) {
+    (G.grudges = G.grudges || []).push({ k, a: d.code, b: dA.code, an: d.name, bn: dA.name, s: G.season });
+    news(G, 'GRUDGE', `It's personal: ${d.name} vs ${dA.name}`, `Two clashes this season. From now on, whoever finishes ahead in a race earns their team a $1M grudge bonus.`);
+    tv(G, { k: 'grudge', a: d.code, b: dA.code });
+  }
+}
+const CELEBS = ['pop star Lyra Vance', 'footballer Marco Steele', 'actor Jax Rivera', 'rapper K-Volt', 'tennis champion Nina Okoro', 'YouTuber SpeedyKev', 'chef Gordon Blaze', 'DJ Nova Ray', 'boxer "Iron" Rui Santos', 'film director Ava Lindqvist'];
+const POSTS = {
+  win: ['P1!!! What a day. This one is for the whole team 🏆', 'WINNERS. No words. Thank you team 🙌', 'Told you we would be back on top 😤🏆'],
+  pod: ['Podium! Great points for the team today 🍾', 'Back on the box 🥂 Proud of everyone', 'P{p}, we take that! On to the next one'],
+  pts: ['P{p}, solid points. We keep pushing 💪', 'Points in the bag. Not perfect, but we go again', 'P{p} today. Small steps 📈'],
+  out: ['Not our day. We go again next weekend.', 'Tough one. Head down, back to work.', 'P{p}. We need to understand what happened.'],
+  dnf: ['DNF. Gutted for the team 💔', "Racing can be cruel. We'll be back.", 'Not how we wanted it to end today...'],
+  moan: ['P{p}. Honestly? The strategy today... no comment 🙃', 'We had the pace. That is all I will say 🤐'],
+  hot: ['Some drivers need to learn how to race 😤', 'Fight hard, race hard. No regrets 🔥'],
+};
+function socialPosts(G, rows, R) {
+  const out = [];
+  for (const r of rows) {
+    const t = G.teams[r.ti], d = t.drivers[r.di]; if (!d) continue;
+    if (!t.owner && r.pos > 6 && Math.random() < 0.7) continue;
+    const tr = traitOf(d), key = r.dnf ? 'dnf' : r.pos === 1 ? 'win' : r.pos <= 3 ? 'pod' : r.pos <= 10 ? (tr === 'moaner' && Math.random() < 0.5 ? 'moan' : 'pts') : tr === 'moaner' ? 'moan' : 'out';
+    let txt = pick(POSTS[key]).replace('{p}', r.pos);
+    if (tr === 'hothead' && (r.inc || 0) > 0) txt = pick(POSTS.hot);
+    const fans = Math.round((r.pos === 1 ? 250 : r.pos <= 3 ? 120 : 40) * (0.6 + Math.random()) * (1 + (d.ovrCache || 0)));
+    out.push({ r: G.round, s: G.season, gp: R.track.gp, code: d.code, name: d.name, ti: t.i, txt, likes: fans * 1000, rt: Math.round(fans * 80) });
+  }
+  if (R.celeb && (rows.filter((r) => r.ti === R.celeb.ti).every((r) => r.dnf || r.pos > 10))) {
+    news(G, 'CURSE', `The ${R.celeb.who} curse strikes ${G.teams[R.celeb.ti].name}`, `A famous visitor in the garage, and not a single point. Fans want them banned from the paddock.`);
+    out.push({ r: G.round, s: G.season, gp: R.track.gp, code: 'FAN', name: 'F1 Fans', ti: null, txt: `${R.celeb.who} visits the garage and the team scores ZERO. Coincidence? 👀`, likes: 88000, rt: 9100 });
+  }
+  G.social = [...out.sort((a, b) => b.likes - a.likes).slice(0, 8), ...(G.social || [])].slice(0, 80);
+}
+function narratives(G, rows, R) {
+  const H = G.history.filter((h) => h.rows && h.rows.length).slice(-4), last = (n) => H.slice(-n);
+  const w = rows.find((r) => r.pos === 1 && !r.dnf);
+  if (w && last(3).length === 3 && last(3).every((h) => h.winner === w.code)) news(G, 'STORY', `${w.name || w.code} is unstoppable: three wins in a row`, 'Can anyone on the grid end the streak?');
+  for (const t of G.teams) {
+    if (last(3).length === 3 && last(3).every((h) => h.rows.filter((r) => r.ti === t.i).every((r) => r.st === 1))) news(G, 'CRISIS', `Crisis at ${t.name}: no finishes in three races`, 'Questions are being asked about reliability and the management.');
+    const tier = tierOf(t); if (tier !== 'top' && rows.some((r) => r.ti === t.i && r.pos <= 3 && !r.dnf)) news(G, 'UPSET', `${t.name} on the podium!`, 'A result nobody saw coming. The paddock is talking.');
+  }
+  const ds = G.teams.flatMap((t) => t.drivers).sort((a, b) => b.points - a.points);
+  if (ds[1] && ds[0].points - ds[1].points <= 8 && G.round > 2) news(G, 'TITLE FIGHT', `Just ${ds[0].points - ds[1].points} points between ${ds[0].name} and ${ds[1].name}`, 'The championship is on a knife edge.');
+}
+function milestones(G, rows, R) {
+  for (const t of G.teams) {
+    const mine = rows.filter((r) => r.ti === t.i); if (!mine.length) continue;
+    t.ms = t.ms || {}; t.raceN = (t.raceN || 0) + 1; t.ptsAll = (t.ptsAll || 0) + mine.reduce((a, r) => a + r.pts, 0);
+    const hit = [];
+    if (mine.some((r) => r.pos === 1 && !r.dnf) && !t.ms.win) { t.ms.win = 1; hit.push('FIRST WIN'); }
+    if (mine.some((r) => r.pos <= 3 && !r.dnf) && !t.ms.pod) { t.ms.pod = 1; hit.push('FIRST PODIUM'); }
+    if (mine.length === 2 && mine.every((r) => r.pos <= 2 && !r.dnf) && !t.ms.onetwo) { t.ms.onetwo = 1; hit.push('FIRST 1-2 FINISH'); }
+    for (const n of [10, 25, 50, 100]) if (t.raceN === n) hit.push(`${n}TH RACE`);
+    for (const n of [100, 250, 500, 1000]) if (t.ptsAll >= n && !t.ms['p' + n]) { t.ms['p' + n] = 1; hit.push(`${n} POINTS`); }
+    for (const h of hit) { if (t.owner) feed(G, `🎉 MILESTONE: ${t.name} · ${h}!`, 'sc'); if (t.owner || /WIN|1-2/.test(h)) news(G, 'MILESTONE', `${t.name}: ${h.toLowerCase()}`, 'A moment for the history books.'); (G.trophies = G.trophies || []).push({ ti: t.i, k: 'ms', name: h, gp: R.track.gp, s: G.season }); }
+  }
+}
+function trophies(G, rows, R) {
+  const T = (G.trophies = G.trophies || []);
+  for (const r of rows) {
+    const t = G.teams[r.ti]; if (!t.owner || r.dnf) continue;
+    if (r.pos <= 3) T.push({ ti: t.i, k: ['win', 'p2', 'p3'][r.pos - 1], code: r.code, gp: R.track.gp, s: G.season, sprint: R.kind === 'sprint' });
+    if (r.grid === 1 && R.kind !== 'sprint') T.push({ ti: t.i, k: 'pole', code: r.code, gp: R.track.gp, s: G.season });
+  }
+  if (T.length > 400) T.splice(0, T.length - 400);
+}
+function grudgeBonus(G, rows) {
+  for (const g of G.grudges || []) {
+    const a = rows.find((r) => r.code === g.a), b = rows.find((r) => r.code === g.b);
+    if (!a || !b || (a.dnf && b.dnf)) continue;
+    const win = (a.dnf ? 99 : a.pos) < (b.dnf ? 99 : b.pos) ? a : b, t = G.teams[win.ti];
+    t.money = +(t.money + 1).toFixed(1); feed(G, `⚔️ GRUDGE MATCH: ${win.code} beats ${win === a ? g.b : g.a}. $1M bonus for ${t.name}.`, 'sc');
+  }
+}
+// contract drama: a driver in his last year (or unhappy) is caught in secret talks with another team
+function contractDrama(G) {
+  if (G.round < 2 || G.phase !== 'hq' || Math.random() > 0.22) return;
+  G.talks = G.talks || [];
+  const cands = G.teams.filter((t) => t.owner).flatMap((t) => t.drivers.map((d, di) => ({ t, d, di }))).filter(({ d }) => !d.sub && !G.talks.some((x) => x.code === d.code) && ((d.contract && d.contract.years <= 1) || d.morale === 'low' || Math.random() < 0.2));
+  if (!cands.length) return;
+  const { t, d } = pick(cands), to = pick(G.teams.filter((x) => x !== t && !x.owner && x.aero + x.power >= t.aero + t.power - 4)) || pick(G.teams.filter((x) => x !== t && !x.owner));
+  if (!to) return;
+  G.talks.push({ code: d.code, name: d.name, from: t.i, to: to.i, s: G.season });
+  news(G, 'RUMOUR', `${d.name} in secret talks with ${to.name}`, `Paddock sources say ${d.name} has met ${to.name} bosses. ${t.name} can re-sign him now on a better deal, or risk losing him at the end of the season.`);
+  feed(G, `🤫 RUMOUR: ${d.name} has been in secret talks with ${to.name}!`, 'chat', null, t.i);
+}
+const resignCost = (d) => +(Math.max(1, baseSalary(d)) * 1.3 + 2).toFixed(1);
+function resignTalk(G, ti, code) {
+  const t = G.teams[ti], k = (G.talks || []).findIndex((x) => x.code === code && x.from === ti), d = t && t.drivers.find((x) => x.code === code);
+  if (k < 0 || !d) return { ok: false, why: 'No talks to deal with.' };
+  const fee = resignCost(d); if (t.money < fee) return { ok: false, why: 'Not enough money.' };
+  t.money = +(t.money - fee).toFixed(1); d.contract = { ...(d.contract || {}), years: Math.max(2, ((d.contract || {}).years || 1) + 1), salary: +(salaryOf(d) * 1.3).toFixed(2) };
+  d.morale = 'high'; d.moraleRaces = 2; G.talks.splice(k, 1);
+  news(G, 'CONTRACT', `${d.name} commits his future to ${t.name}`, 'A new, bigger deal ends the rumours.');
+  return { ok: true, fee };
+}
+function talksSeasonEnd(G) {                     // unresolved talks: he walks
+  for (const x of G.talks || []) {
+    const t = G.teams[x.from], di = t.drivers.findIndex((d) => d.code === x.code), to = G.teams[x.to];
+    if (di < 0 || !to) continue;
+    const d = t.drivers[di], wi = to.drivers[0].pace + to.drivers[0].quali < to.drivers[1].pace + to.drivers[1].quali ? 0 : 1, out = to.drivers[wi];
+    const rep = (G.market || []).filter((m) => m.tier === 'F1').sort((a, b) => ovrOf(b) - ovrOf(a))[0];
+    to.drivers[wi] = { ...d, contract: { salary: salaryOf(d), years: 2 }, points: 0, wins: 0, podiums: 0 };
+    if (rep) { G.market.splice(G.market.indexOf(rep), 1); t.drivers[di] = { ...rep, contract: { salary: baseSalary(rep), years: 1 }, points: 0, wins: 0, podiums: 0 }; }
+    else t.drivers[di] = { ...out, contract: { salary: salaryOf(out), years: 1 }, points: 0, wins: 0, podiums: 0 };
+    (G.market = G.market || []).push({ ...out, contract: null });
+    news(G, 'TRANSFER', `${d.name} leaves ${t.name} for ${to.name}`, `The secret talks were real. ${t.drivers[di].name} takes the empty seat.`);
+  }
+  G.talks = [];
+}
+// press feuds between players: rattle a rival's drivers, but if they beat you next race it backfires
+function pressFeud(G, ti, to) {
+  const t = G.teams[ti], T = G.teams[to];
+  if (!t || !T || !T.owner || t === T || G.phase !== 'hq' || t.feudRound === G.round) return { ok: false, why: 'You can only start one press war per race weekend, and only with another player.' };
+  t.feudRound = G.round;
+  const hit = T.drivers.filter(() => Math.random() < 0.45);
+  hit.forEach((d) => { d.morale = d.morale === 'high' ? 'med' : 'low'; d.moraleRaces = 2; });
+  (G.feuds = G.feuds || []).push({ from: ti, to, r: G.round });
+  news(G, 'WAR OF WORDS', `${t.name} boss blasts ${T.name}`, pick([`"They are a midfield team pretending to be champions."`, `"Their car is quick. Their drivers? We'll see."`, `"Ask them about their last pit stop."`]) + (hit.length ? ` ${hit.map((d) => d.name).join(' and ')} look rattled.` : ` ${T.name} shrug it off.`));
+  return { ok: true, rattled: hit.length };
+}
+function feudCheck(G, rows) {
+  for (const f of (G.feuds || []).filter((x) => x.r === G.round)) {
+    const pa = rows.filter((r) => r.ti === f.from).reduce((a, r) => a + r.pts, 0), pb = rows.filter((r) => r.ti === f.to).reduce((a, r) => a + r.pts, 0), t = G.teams[f.from];
+    if (pb > pa) { t.board = Math.max(0, (t.board ?? 90) - 5); news(G, 'BACKFIRE', `${t.name}'s press attack backfires`, `${G.teams[f.to].name} out-score them. The board is not amused.`); }
+    else if (pa > pb) { t.board = Math.min(100, (t.board ?? 90) + 3); news(G, 'MIND GAMES', `${t.name} win the war of words`, 'They talked the talk, then delivered.'); }
+  }
+}
+function midAwards(G) {
+  const n = G.calendar.length; if (n < 6 || G.round !== Math.floor(n / 2) || G.midAwarded === G.season) return;
+  G.midAwarded = G.season;
+  const all = G.teams.flatMap((t) => t.drivers.map((d) => ({ d, t })));
+  const H = G.history.filter((h) => h.rows && h.rows.length && h.s == null).slice(-G.round);
+  const sum = (code, f) => H.reduce((a, h) => a + (h.rows.filter((r) => r.code === code).reduce((x, r) => x + f(r), 0)), 0);
+  const best = all.slice().sort((a, b) => b.d.points - a.d.points)[0];
+  const mover = all.map((x) => ({ ...x, v: sum(x.d.code, (r) => (r.st ? 0 : r.g - r.pos)) })).sort((a, b) => b.v - a.v)[0];
+  const passer = all.map((x) => ({ ...x, v: sum(x.d.code, (r) => r.pa || 0) })).sort((a, b) => b.v - a.v)[0];
+  const tp = G.teams.filter((t) => t.owner).sort((a, b) => (b.board ?? 0) - (a.board ?? 0))[0];
+  const chaos = all.map((x) => ({ ...x, v: sum(x.d.code, (r) => (r.inc || 0) + (r.st === 1 ? 1 : 0)) })).sort((a, b) => b.v - a.v)[0];
+  G.midAwards = { s: G.season, list: [['🏆 Driver of the half-season', best && best.d.name], ['📈 Comeback king', mover && `${mover.d.name} (+${mover.v} places)`], ['⚔️ Overtaker of the half', passer && `${passer.d.name} (${passer.v} passes)`], ['🎩 Team principal of the half', tp && tp.name], ['💥 Chaos award', chaos && chaos.d.name]].filter((x) => x[1]) };
+  news(G, 'AWARDS', 'Mid-season awards', G.midAwards.list.map((x) => `${x[0]}: ${x[1]}`).join(' · '));
+}
+function postRace(G, R, rows) {
+  if (R.kind === 'sprint') { trophies(G, rows, R); return; }
+  socialPosts(G, rows, R); narratives(G, rows, R); milestones(G, rows, R); trophies(G, rows, R); grudgeBonus(G, rows); feudCheck(G, rows);
+}
+function titleDecider(G) {
+  const R = G.race; if (!R || R.kind === 'sprint' || G.round !== G.calendar.length - 1 || G.calendar.length < 3) return;
+  const ds = G.teams.flatMap((t) => t.drivers.map((d) => ({ d, t }))).sort((a, b) => b.d.points - a.d.points);
+  const maxLeft = 26 + (SPRINT_GPS.includes(R.track.gp) && G.sprintRound === G.round ? 0 : 0);
+  const alive = ds.filter((x) => ds[0].d.points - x.d.points <= maxLeft);
+  if (alive.length < 2 || alive.length > 4 || !ds[0].d.points) return;
+  R.decider = { a: alive[0].d.name, ac: alive[0].d.code, at: alive[0].t.i, b: alive[1].d.name, bc: alive[1].d.code, bt: alive[1].t.i, g: alive[0].d.points - alive[1].d.points, n: alive.length };
+  tv(G, { k: 'decider', ...R.decider }, (R.t || 0) + 1);
+  comm(G, 'decider', { a: R.decider.a, b: R.decider.b, g: R.decider.g }, (R.t || 0) + 2, 'force');
+}
+
 /* ---------------- driver swaps for one weekend: race bans and mandatory rookie outings ---------------- */
 const ROOKIE_RACES = 2;
 const rookieNeed = (G) => (G.calendar.length >= 6 ? ROOKIE_RACES : G.calendar.length >= 3 ? 1 : 0);
@@ -586,7 +754,9 @@ function startSeason(G, carry) {
   if (carry) { G.season = (G.season || 1) + 1; contractsSeasonEnd(G); ageAndRetire(G); } else { G.season = 1; G.seasonPrize = null; G.news = []; G.hall = G.hall || []; }
   G.awards = null; G.dotd = null; G.press = null; G.deals = []; G.retired = carry ? G.retired || [] : [];
   G.capNext = carry ? G.capBoost || {} : {}; G.capBoost = {};                 // last season's ADUO raises this season's caps
-  for (const t of G.teams) { t.aduo = false; t.frozen = false; t.rookieRaces = 0; t.dsqSeason = false; t.rookieRun = null; t.swaps = []; t.failed = []; t.drivers.forEach((d) => { d.sl = Math.floor((d.sl || 0) / 2); }); }
+  if (carry) talksSeasonEnd(G);
+  G.launch = carry ? G.season : null; G.grudges = (G.grudges || []).filter(() => false); G.gcount = {}; G.feuds = []; G.midAwards = null;
+  for (const t of G.teams) { t.board = Math.round(rnd(90, 100)); t.boardWarned = false; t.aduo = false; t.frozen = false; t.rookieRaces = 0; t.dsqSeason = false; t.rookieRun = null; t.swaps = []; t.failed = []; t.drivers.forEach((d) => { d.sl = Math.floor((d.sl || 0) / 2); }); }
   for (const t of G.teams) {
     const base = TEAMS[t.i] || t.base, eq = G.settings.equal && t.owner && !t.custom, keepDrv = G.teams.some((x) => x.custom);   // a new team keeps its 86 car and its signings
     const b0 = eq ? { aero: 90, power: 90, rel: 88 } : base;
@@ -632,17 +802,34 @@ function startSeason(G, carry) {
 }
 
 // to: a team index for team radio only that team sees (null = everyone)
-function feed(G, txt, k = 'info', at = null, to = null) {
+function feed(G, txt, k = 'info', at = null, to = null, x = null) {
   const R = G.race;
-  if (at != null && R && G.phase === 'race' && at > R.t) { (R.pendingFeed = R.pendingFeed || []).push({ at, txt, k, to }); return; }
+  if (at != null && R && G.phase === 'race' && at > R.t) { (R.pendingFeed = R.pendingFeed || []).push({ at, txt, k, to, x }); return; }
   const lap = R && G.phase === 'race' ? 'L' + Math.min(R.laps, R.leaderLap + 1) : R && G.phase === 'quali' && R.Q ? G.race.qseg[R.Q.seg].n : '';
-  G.feed.push(to == null ? { id: ++G.feedId, txt, k, lap } : { id: ++G.feedId, txt, k, lap, to });
+  const f = to == null ? { id: ++G.feedId, txt, k, lap } : { id: ++G.feedId, txt, k, lap, to };
+  if (x) f.x = x;
+  G.feed.push(f);
   if (G.feed.length > 80) G.feed.splice(0, G.feed.length - 80);
+}
+
+// TV graphics for everyone in the room: driver cam reactions, pit wall cutaways, photo finishes, title deciders
+function tv(G, x, at) { if (G.race && G.phase === 'race') feed(G, '', 'tv', at, null, x); }
+function camReact(G, car, mood, at, force) {
+  const R = G.race, t = getTeam(G, car), d = getDriver(G, car);
+  if (!force && !t.owner && (car.pos || 99) > 3) return;
+  R.camT = R.camT || {};
+  if (!force && R.camT[car.id] != null && Math.abs((at ?? R.t) - R.camT[car.id]) < 40) return;
+  if (!force && R.camAny != null && Math.abs((at ?? R.t) - R.camAny) < 35) return;   // one cutaway at a time, like a real broadcast
+  R.camT[car.id] = at ?? R.t; R.camAny = at ?? R.t;
+  const L = { joy: ['YESSS!', 'Get in there!', 'Bye bye!', 'Too easy.'], win: ['WE DID IT!', 'YES! YES! YES!', 'Simply lovely!'], rage: ['Are you kidding me?!', 'What was that?!', 'NO! NO! NO!'], sad: ["I'm out, sorry guys.", 'It is over...', 'Unbelievable.'], smoke: ['I have smoke! Smoke!', 'Losing power, losing power!'] }[mood] || ['...'];
+  tv(G, { k: 'cam', ti: car.ti, di: car.di, code: d.code, name: d.name, mood, line: pick(L) }, at);
+  if ((t.owner && mood !== 'joy' && mood !== 'rage') || mood === 'win' || (t.owner && force)) tv(G, { k: 'wall', ti: car.ti, mood, code: d.code }, (at ?? R.t) + 2.5);
 }
 
 function newRace(G, kindIn) {
   resolvePress(G);
-  applySwaps(G);                                 // unanswered press questions: "no comment"
+  applySwaps(G);
+  if (G.celebRound !== G.round) { G.celebRound = G.round; G.celebNow = null; if (Math.random() < 0.35) { const t = pick(G.teams.filter((x) => x.owner).concat(G.teams.slice(0, 4))); G.celebNow = { who: pick(CELEBS), ti: t.i }; t.drivers.forEach((d) => { if (d.morale === 'low') d.morale = 'med'; else if (Math.random() < 0.5) { d.morale = 'high'; d.moraleRaces = 1; } }); news(G, 'PADDOCK', `${G.celebNow.who} visits ${t.name}`, 'Selfies in the garage and a morale boost for the drivers. Or a curse?'); } }                                 // unanswered press questions: "no comment"
   const track = TRACKS[G.calendar[G.round]];
   const kind = kindIn || (SPRINT_GPS.includes(track.gp) && G.sprintRound !== G.round ? 'sprint' : 'gp');
   if (kind === 'sprint') G.sprintRound = G.round;
@@ -1117,10 +1304,12 @@ function wearRate(G, car, c, mode) {
 }
 
 function startRace(G) {
+  if (G.race && G.celebNow && G.race.kind !== 'sprint') { G.race.celeb = G.celebNow; }
   const R = G.race;
   G.phase = 'race';
   G.ready = {};
   R.lights = 5.2;                                                       // five red lights, then lights out (counted down in real time by the host)
+  try { titleDecider(G); if (R.celeb) comm(G, 'celeb', { a: R.celeb.who, t: G.teams[R.celeb.ti].name }, 1, 'force'); } catch (e) { /* never block a start */ }
   for (const c of R.cars) {
     c.cross[0] = c.pitlane ? R.cars.length * 0.28 + 4 : (c.grid - 1) * 0.28;     // pit lane starters wait for the field to pass
     c.used = [c.tyre];
@@ -1352,6 +1541,7 @@ function lapTime(G, car, L, w) {
   t += prof.reduce((a, x) => a + wetLoss(car.tyre, x) * wf + x * 9, 0) / prof.length;      // part-wet laps: slicks lose time in the wet bits, inters in the dry bits
   if (!TYRES[car.tyre].slick && w < 0.15) t += Math.min(3, 0.12 * (car.age || 0) * (car.tyre === 'W' ? 1.5 : 1));   // wet tyres on a dry track: overheating, grip goes away lap by lap
   if (R.yellow && R.yellow.lap === L) t += R.yellow.loss;              // yellow flags for debris: lift in that sector
+  if (car.limp) t += car.limp.loss;                                    // smoking car: nursing it home
   t -= reBonus(G, car);                                                // a great race engineer finds pace
   t += Math.max(0, car.fuelLeft ?? (R.laps - L + 1) * 1.5) * 0.035;                         // fuel load: 1.5 kg a lap, 0.035 s per kg
   t += dmgLoss(car.damage || 0) + MORALE_FX[d.morale || 'med'].pace + compLoss(G, car);
@@ -1487,6 +1677,16 @@ function pitTime(G, car) {
 function computeLap(G, car, L) {
   const R = G.race, d = getDriver(G, car), team = getTeam(G, car);
   const start = car.cross[L - 1];
+  if (!car.limp && L > 2 && L < R.laps - 1 && car.status === 'run' && Math.random() < 0.0009 * Math.max(0.5, (100 - team.rel) / 10)) {   // smoke! nurse it or retire
+    car.limp = { from: L, loss: +rnd(1.0, 2.2).toFixed(1) };
+    feed(G, `💨 SMOKE! ${d.name} (${team.short}) has a problem: ${pick(['engine', 'gearbox', 'hydraulics', 'MGU-K'])} trouble. ${team.owner ? 'Nurse it home or retire it?' : ''}`, 'dnf', start + 3);
+    comm(G, 'smoke', { a: d.name, t: team.name }, start + 4, (car.pos || 99) <= 8);
+    camReact(G, car, 'smoke', start + 3.5, true);
+    if (!team.owner && (car.pos || 99) > 12 && Math.random() < 0.5) car.limpRetire = true;
+  } else if (car.limp && L > car.limp.from && car.status === 'run' && !car.dnf && Math.random() < (car.mode === 'save' ? 0.05 : 0.09)) {
+    car.dnf = { t: start + R.track.base * 0.55, f: 0.55, cause: 'engine failure after smoking' };
+  }
+  if (car.limpRetire && !car.dnf) { car.limpRetire = false; car.dnf = { t: start + R.track.base * 0.9, f: 0.9, cause: 'retired by the team (smoking car)' }; }
   const w = wetness(R.W, L);
   if (car.auto) aiDecide(G, car, L);
   if (is26(G) && (car.auto || car.ersAuto || !getTeam(G, car).owner)) aiErs(G, car, L);
@@ -1617,7 +1817,8 @@ function computeLap(G, car, L) {
         const divebomb = gap0 > 0.6 && !car.drs;
         const pContact = 0.004 + (L === 1 ? 0.012 : 0) + (rivals ? 0.03 : 0) + (divebomb ? 0.01 : 0) + w * 0.01 + Math.max(0, 88 - d.craft) * 0.001 + (A.order === 'defend' ? 0.006 : 0)
           + (car.order === 'attack' ? (A.order === 'defend' ? 0.05 : 0.02) : 0);   // all-out attack on a defending car: +5% risk of contact
-        if (Math.random() < pContact) {                           // contact!
+        const pC = pContact * (traitOf(d) === 'hothead' ? 1.6 : traitOf(d) === 'iceman' ? 0.6 : 1);
+        if (Math.random() < pC) {                                 // contact!
           const at = start + raw * clamp(cornerAt(R.track) + rnd(-0.01, 0.01), 0.05, 0.95), sev = Math.random(), fA = clamp((at - A.cross[L - 1]) / Math.max(1, aEnd - A.cross[L - 1]), 0.05, 0.95);
           let txt;
           if (sev < (rivals ? 0.08 : 0.02)) {                  // both out
@@ -1644,10 +1845,11 @@ function computeLap(G, car, L) {
           (R.fx || (R.fx = [])).push({ k: 'contact', id: car.id, vs: A.id, t: at });
           if ((A.pos || 99) <= 10) comm(G, 'contact', { a: d.name, b: dA.name }, at, (A.pos || 99) <= 5);
           car.inc = (car.inc || 0) + 1;
+          grudgeHit(G, d, dA, team, getTeam(G, A));
           if (car.dnf) { arr = Infinity; break; }
           if (Math.random() < 0.5) { arr = aEnd + rnd(0.5, 2); break; }      // lost the move in the chaos
         }
-        if (Math.random() < p) {
+        if (Math.random() < p + (traitOf(d) === 'charger' || traitOf(d) === 'hothead' ? 0.05 : 0)) {
           if (divebomb || L === 1) R.events.push({ k: divebomb ? 'divebomb' : 'pass', who: d.name, vs: dA.name, lap: L });
           const forLead = R.cars.every((o) => o === A || o.status !== 'run' || !(o.cross[L - 1] < A.cross[L - 1]));   // A crossed the line first: it was leading
           if (forLead) R.events.push({ k: 'lead', who: d.name, vs: dA.name, lap: L });
@@ -1657,6 +1859,11 @@ function computeLap(G, car, L) {
           passEvent(G, car, A, clamp(at, sB, eB));
           if (forLead && !sc && !vsc) comm(G, 'leadchange', { a: d.name.toUpperCase(), b: dA.name }, clamp(at, sB, eB), true);
           else if ((A.pos || 99) <= 3 && L > 1) comm(G, 'podium', { a: d.name, b: dA.name, p: A.pos }, clamp(at, sB, eB));
+          else if ((A.pos || 99) >= 8 && (A.pos || 99) <= 11 && L > 1) comm(G, (A.pos || 99) === 10 ? 'intopts' : 'points', { a: d.name, b: dA.name, p: A.pos }, clamp(at, sB, eB));
+          else if (car.ti === A.ti && L > 1 && !(R.matesT && R.matesT[car.ti] > L - 6)) { (R.matesT = R.matesT || {})[car.ti] = L; comm(G, 'mates', { a: d.name, b: dA.name, t: team.name }, clamp(at, sB, eB)); }
+          if (isGrudge(G, d.code, dA.code)) comm(G, 'grudge', { a: d.name, b: dA.name }, clamp(at, sB, eB) + 1, true);
+          if (L > 1 && ((A.pos || 99) <= 3 || team.owner)) camReact(G, car, 'joy', clamp(at, sB, eB) + 0.5);
+          else if (L > 1 && getTeam(G, A).owner && (A.pos || 99) <= 15) camReact(G, A, 'rage', clamp(at, sB, eB) + 1.5);
           car.passes = (car.passes || 0) + 1;
           (R.fx || (R.fx = [])).push({ k: divebomb ? 'divebomb' : 'pass', id: car.id, vs: A.id, t: clamp(at, sB, eB) });
           A = aheadOf(R, car, L, A.cross[L - 1] - 1e-6);
@@ -1964,7 +2171,7 @@ function advance(G, dtReal) {
   recordReplay(G);
   if (R.pendingFeed && R.pendingFeed.length) {               // news is told when it happens on track, not when it's worked out
     R.pendingFeed.sort((a, b) => a.at - b.at);
-    while (R.pendingFeed.length && R.pendingFeed[0].at <= R.t) { const f = R.pendingFeed.shift(); feed(G, f.txt, f.k, null, f.to ?? null); }
+    while (R.pendingFeed.length && R.pendingFeed[0].at <= R.t) { const f = R.pendingFeed.shift(); feed(G, f.txt, f.k, null, f.to ?? null, f.x || null); }
   }
 }
 
@@ -1993,6 +2200,7 @@ function retire(G, car) {
   feed(G, `${d.name} (${t.short}) is OUT: ${car.dnf.cause} on lap ${car.lap + 1}.`, 'dnf');
   if (!/retired/.test(car.dnf.cause)) comm(G, /crash|spin|collision/.test(car.dnf.cause) ? 'crash' : 'failure', { a: d.name.toUpperCase() }, car.dnf.t + 0.5, (car.pos || 99) <= 8);
   R.events.push({ k: 'dnf', who: d.name, team: t.name, cause: car.dnf.cause, lap: car.lap + 1 });
+  if (!/retired by the team/.test(car.dnf.cause)) camReact(G, car, crash ? 'rage' : 'sad', car.dnf.t + 1, (car.pos || 99) <= 5);
   // Real F1: a car parked in the wall usually brings out the safety car (more often on street tracks), a car that
   // stops with a failure is usually a VSC or nothing at all, and a car retired by the team just drives into the pits.
   // Every neutralisation already this race makes another one less likely.
@@ -2023,6 +2231,7 @@ function completeLap(G, car) {
       const first = !R.fastest.car;
       R.fastest = { t: lt, car: car.id, lap: L, who: d.name };
       if (!first && team.owner !== null) feed(G, `Fastest lap for ${d.name} (${team.short}): ${fmtLap(lt)}.`, 'fl');
+      if (!first && L >= R.laps - 5 && R.kind !== 'sprint') { tv(G, { k: 'fl', ti: car.ti, code: d.code, t: fmtLap(lt) }, car.cross[L] + 0.3); comm(G, 'flfight', { a: d.name, t: fmtLap(lt) }, car.cross[L] + 0.8, true); }
       if (!first && L > R.laps * 0.4 && Math.random() < 0.5) comm(G, 'fl', { a: d.name, t: fmtLap(lt) }, car.cross[L] + 1);
     }
   }
@@ -2035,6 +2244,7 @@ function completeLap(G, car) {
     if ((car.pos || 99) === 1 && !car.scArr[L]) comm(G, 'pitlead', { a: d.name, tb: TYRES[car.nextTyre || car.tyre].name.toLowerCase() + 's' }, car.cross[L] - 8);
     car.tyre = car.nextTyre || car.tyre;
     car.wear = 0; car.age = 0; car.stops++;
+    if (p.err && team.owner !== null) tv(G, { k: 'wall', ti: car.ti, mood: 'pit', code: d.code }, car.cross[L] - 3);
     if (p.served && team.owner !== null) feed(G, `${d.code} sits for ${p.served} s in the box: penalty served.`, 'pit');
     if (p.repair || car.damage) { const was = p.repair || car.damage; car.damage = 0; if (team.owner) feed(G, `${d.code}: ${was}% damage repaired in the stop (+${repairTime(was).toFixed(1)} s).`, 'pit'); }
     if (!car.used.includes(car.tyre)) car.used.push(car.tyre);
@@ -2074,6 +2284,15 @@ function completeLap(G, car) {
   if (L >= R.laps || car.cross[L] >= R.finishT) {
     car.status = 'fin';
     R.finishOrder.push(car.id);
+    const n = R.finishOrder.length, prev = n > 1 ? R.cars[R.finishOrder[n - 2]] : null;
+    if (prev && n <= 10 && car.lap === prev.lap) {
+      const gap = car.cross[L] - prev.cross[L];
+      if (gap >= 0 && gap < 0.1) {
+        tv(G, { k: 'photo', a: prev.ti, ac: getDriver(G, prev).code, b: car.ti, bc: d.code, gap: +gap.toFixed(3), pos: n - 1 }, car.cross[L] + 0.5);
+        comm(G, 'photo', { a: getDriver(G, prev).name, b: d.name, g: gap.toFixed(3), p: n - 1 }, car.cross[L] + 1, 'force');
+      }
+    }
+    if (n === 1) camReact(G, car, 'win', car.cross[L] + 1, true);
     if (R.finishOrder.length === 1) {
       feed(G, `CHEQUERED FLAG! ${d.name} wins ${R.kind === 'sprint' ? 'the SPRINT ' : ''}for ${team.name}!`, 'sc'); radio(G, car, 'win');
       comm(G, 'win', { a: d.name.toUpperCase(), gp: (R.track.gp + (R.kind === 'sprint' ? ' sprint' : '')).toUpperCase(), t: team.name.toUpperCase() }, car.cross[L], 'force');
@@ -2091,6 +2310,15 @@ function completeLap(G, car) {
 // commentary: two voices. MIKE calls the action, ELLIE (a former race engineer) reads the strategy.
 const VOICES = { pbp: 'MIKE', col: 'ELLIE' };
 const COMM = {
+  points: ['{a} goes past {b} for P{p}! Every point counts.', 'Into P{p} goes {a}, that is a big move in the fight for points.', '{a} through on {b}. P{p} now.'],
+  intopts: ['{a} is INTO THE POINTS! Past {b} for P10!', 'P10 for {a}! {b} drops out of the points.', 'That move puts {a} in the points!'],
+  mates: ['Team-mates at war! {a} goes past {b}, the {t} garage holds its breath.', '{a} gets the better of team-mate {b}! That will be a tense debrief.'],
+  grudge: ['These two again! {a} and {b} have history, and {a} gets one over on his rival!', 'The grudge match continues: {a} past {b}! No love lost there.'],
+  flfight: ['PURPLE! {a} goes fastest of all: {t}!', 'Fastest lap fight! {a} sets a {t}, the bonus point is on the line!', 'Look at the time from {a}: {t}! Purple, purple, purple!'],
+  photo: ['PHOTO FINISH! {a} and {b} across the line together for P{p}! {g} seconds!', "You couldn't split them! {a} holds P{p} from {b} by {g} seconds!"],
+  decider: ['This is it. The title decider. {a} leads {b} by {g} points, and everything comes down to this race.', 'Welcome to the championship showdown! {a} or {b}? We find out today.'],
+  smoke: ['Oh no, smoke from the back of the {t}! {a} is in trouble!', "That's not good: {a} is trailing smoke. Can he nurse it home?"],
+  celeb: ['A famous face in the {t} garage today: {a} is here! Will it bring them luck?'],
   n_hot: ['Marina Bay under the lights, and it is still 30 degrees out there. Fitness will decide this one late on.', 'Singapore at night: the toughest race of the year on the body. Watch for drivers fading in the last third.'],
   n_cold: ['Las Vegas under the neon, and the track is freezing. Nobody wants to be on cold tyres tonight.', 'Cold, dark and fast on the Strip. Tyre warm-up is everything here, especially after a safety car.'],
   n_night: ['Racing under the floodlights in {gp}. Cooler air, kinder tyres tonight.', '{gp} under the lights, and the cooler track should help the tyres go longer.'],
@@ -2122,7 +2350,7 @@ const COMM = {
 function say(G, voice, txt, at, big) {
   const R = G.race; if (!R || !txt) return;
   const now = at ?? R.t;
-  if (!big && R.commT != null && Math.abs(now - R.commT) < 14) return;   // they don't talk over each other
+  if (!big && R.commT != null && Math.abs(now - R.commT) < 8) return;   // they don't talk over each other
   if (big && big !== 'force' && R.commT != null && Math.abs(now - R.commT) < 1.5) return;
   R.commT = now;
   feed(G, `🎙️ ${VOICES[voice]}: ${txt}`, 'comm', at);
@@ -2320,7 +2548,7 @@ function raceView(G) {
       gap: i === 0 ? (c.status === 'fin' ? 'WINNER' : 'LEADER') : c.status === 'dnf' ? 'DNF' : gapText(c, leader, pr.get(c.id), pr.get(leader.id)),
       int: i === 0 || c.status === 'dnf' ? '' : gapText(c, order[i - 1], pr.get(c.id), pr.get(order[i - 1].id)),
       advice: tm.owner !== null ? adviceFor(G, c) : null,
-      dt: c.dt || 0, pen: c.pen || 0, appealed: !!c.appealed, sl: d.sl || 0, sub: d.sub || null,
+      dt: c.dt || 0, pen: c.pen || 0, appealed: !!c.appealed, sl: d.sl || 0, sub: d.sub || null, limp: c.limp ? c.limp.loss : 0, trait: traitOf(d),
       eng: tm.owner !== null ? engineerRadio(G, c) : null,
     };
   });
@@ -2472,6 +2700,7 @@ function finishRace(G) {
   const sp = G.lastSprint && G.lastSprint.round === G.round ? G.lastSprint.pts : {};
   G.history.push({ ti: R.ti, round: G.round, winner: rows[0].code, wteam: rows[0].team, events: R.events.filter((e) => ['piterr', 'gridpen', 'failure', 'contact', 'doublednf', 'mistake', 'puncture'].includes(e.k)).length,
     rows: rows.map((r) => ({ id: r.id, ti: r.ti, di: r.di, code: r.code, pos: r.pos, pts: r.pts + (sp[r.code] || 0), st: r.dsq ? 2 : r.dnf ? 1 : 0, g: r.grid, q: r.qpos, s: r.stops, pa: r.passes, inc: r.inc, pit: r.pits, pen: r.pen, fl: r.fl ? 1 : 0, comp: r.comp ? 1 : 0, led: r.led || 0 })) });
+  try { postRace(G, R, rows); } catch (e) { /* stories must never break a race */ }
   for (const r of rows) { const d = G.teams[r.ti].drivers[r.di]; if (d) { d.careerStarts = (d.careerStarts || 0) + 1; d.careerPts = (d.careerPts || 0) + r.pts; if (r.pos === 1 && !r.dnf) d.careerWins = (d.careerWins || 0) + 1; if (r.pos <= 3 && !r.dnf) d.careerPod = (d.careerPod || 0) + 1; } }
   G.results.charts = raceCharts(G, R);
   if (!sprint) { scorePredictions(G, rows); updateReputation(G, R, rows); }
@@ -2688,10 +2917,11 @@ function nextRound(G) {
   declineOld(G);
   academyRound(G);
   aduoCheck(G);
+  midAwards(G);
   if (G.round % 2 === 0 || !G.staffMarket) refreshStaffMarket(G);
   G.phase = G.round >= G.calendar.length ? 'final' : 'hq';
-  if (G.phase === 'final') { resolvePress(G); rookieRule(G); seasonPrizes(G); }
-  else for (const t of G.teams) if (t.owner) refreshOffers(G, t);
+  if (G.phase === 'final') { resolvePress(G); rookieRule(G); seasonPrizes(G); seasonTrophies(G); }
+  else { contractDrama(G); for (const t of G.teams) if (t.owner) refreshOffers(G, t); }
 }
 
 // driver training between races: +1 to one skill, a little more expensive each time
@@ -2824,6 +3054,11 @@ function finance(t) {
 // end of season: prize money by constructors' position like the real thing, plus a bonus for the top three drivers' teams
 const CONSTRUCTOR_PRIZE = [45, 40, 36, 32, 29, 26, 23, 20, 18, 16, 14];
 const DRIVER_PRIZE = [10, 6, 4];
+function seasonTrophies(G) {
+  const T = (G.trophies = G.trophies || []), teams = G.teams.slice().sort((a, b) => b.points - a.points), ds = G.teams.flatMap((t) => t.drivers.map((d) => ({ d, t }))).sort((a, b) => b.d.points - a.d.points);
+  if (teams[0] && teams[0].owner) T.push({ ti: teams[0].i, k: 'wcc', s: G.season, gp: `Season ${G.season}` });
+  if (ds[0] && ds[0].t.owner) T.push({ ti: ds[0].t.i, k: 'wdc', code: ds[0].d.code, name: ds[0].d.name, s: G.season, gp: `Season ${G.season}` });
+}
 function seasonPrizes(G) {
   const teams = G.teams.slice().sort((a, b) => b.points - a.points);
   const drivers = G.teams.flatMap((t) => t.drivers.map((d) => ({ d, t }))).sort((a, b) => b.d.points - a.d.points || b.d.wins - a.d.wins);
@@ -3420,6 +3655,6 @@ const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd
   COMP_MODES, PARTS, PART_KEYS, PART_LIFE, compPower, okComps, compAlloc, compPerRace, initComps, fitComp, newComp, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
   answerPress, resolvePress, voteDotd, dotdShares, resolveDotd, ageAndRetire, proposeDeal, answerDeal, makeAwards, AGES, ownerOf,
   rateDrivers, TEAM_CAP, teamCap, HELMET_PATTERNS, defaultHelmet, setHelmet, fixStarts, is26, ERS, PU_OF, PU26, harvestMJ, OT_MIN, ES_CAP, energyProfile26, lapEnergy, ersSwitch, aiErs, setPrediction, joinAcademy, releaseJunior, promoteJunior, academyFee, ACADEMY_MAX, academyWage, repOf, repStars, REP0, carProg, deploySC, deployVSC, scLap, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, LIVERY_FINISH, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
-  refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, devGain, declineChance, rebaseDev, planDry, NIGHT, trackTemp, TRACK_TEMP, ENGINES, createMyTeam, allDriverPool, expectOf, tierOf, PEOPLE, personFee, personOf, hiredBy, hirePerson, setRookieRun, rookieNeed, appealPenalty, serveDT, radar, wetLabel, failChance,  salaryOf, withSkills };
+  refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, devGain, declineChance, rebaseDev, planDry, NIGHT, trackTemp, TRACK_TEMP, ENGINES, createMyTeam, allDriverPool, expectOf, tierOf, PEOPLE, TRAITS, traitOf, resignTalk, resignCost, pressFeud, personFee, personOf, hiredBy, hirePerson, setRookieRun, rookieNeed, appealPenalty, serveDT, radar, wetLabel, failChance,  salaryOf, withSkills };
 if (typeof module !== 'undefined') module.exports = Sim;
 if (typeof window !== 'undefined') window.Sim = Sim;
