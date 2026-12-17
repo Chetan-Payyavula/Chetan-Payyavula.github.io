@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261217163638';
+const BUILD = '20261217171650';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -178,7 +178,7 @@ function broadcast() {
     const round = (k, v) => (typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 1000) / 1000 : v);
     const parts = {}, liveNow = s.phase === 'race' || s.phase === 'quali', tNow = performance.now();
     App.slowCache = App.slowCache || { at: 0, parts: {} };
-    const refreshSlow = !liveNow || tNow - App.slowCache.at >= 4000;
+    const refreshSlow = !liveNow || tNow - App.slowCache.at >= 4000;   // (teams/history/replays then only go out every 12 s)
     for (const k of STICKY) {
       if (liveNow && SLOW_STICKY.has(k) && !refreshSlow && k in App.slowCache.parts) { parts[k] = App.slowCache.parts[k]; continue; }
       parts[k] = JSON.stringify(s[k] ?? null);
@@ -205,14 +205,14 @@ function broadcast() {
       // (a queue makes their screen fall further and further behind). The next one they get is a full refresh.
       const dc = c.dataChannel, backed = (c.bufferSize || 0) > 1 || (dc && dc.bufferedAmount > 48000);
       if (backed) { c.__lagged = true; continue; }
-      if (c.__lagged) { c.__lagged = false; c.__n = 0; c.__last = {}; }
+      if (c.__lagged) { c.__lagged = false; c.__n = 0; }   // cars resent in full; the big parts they already have are not sent again
       c.__last = c.__last || {};
       const me = App.G.players.find((p) => App.conns.get(p.id) === c), myTi = me && me.team != null ? me.team : -1, mine = { ...parts, feed: feedPart(myTi) };
       // during a session the team data (money, parts wear...) changes all the time but nobody needs it every
       // third of a second: it goes out at most every 4 s, which is most of the saving for friends on the relay
       const liveSess = s.phase === 'race' || s.phase === 'quali', nowB = performance.now();
       c.__at = c.__at || {};
-      const keys = STICKY.filter((k) => c.__last[k] !== mine[k] && !(liveSess && SLOW_STICKY.has(k) && nowB - (c.__at[k] || 0) < 4000));
+      const keys = STICKY.filter((k) => c.__last[k] !== mine[k] && !(liveSess && SLOW_STICKY.has(k) && nowB - (c.__at[k] || 0) < (k === 'teams' || k === 'history' || k === 'replays' ? 12000 : 4000)));
       const extra = keys.map((k) => `"${k}":${mine[k]}`);
       keys.forEach((k) => { c.__last[k] = mine[k]; c.__at[k] = nowB; });
       const lv = packCars(c, livePart(myTi), round);
@@ -226,12 +226,13 @@ function broadcast() {
 function packCars(conn, obj, round) {
   const sid = `${obj.phase}-${obj.round}`;
   if (conn.__sid !== sid) { conn.__sid = sid; conn.__cc = {}; conn.__n = 0; }
-  const full = conn.__n++ % 20 === 0, out = { ...obj }, add = {};
+  const full = conn.__n++ % 60 === 0, out = { ...obj }, add = {};
   for (const k of ['race', 'quali']) {
     const v = obj[k];
     if (!v || !Array.isArray(v.cars)) continue;
     const cache = conn.__cc[k] || (conn.__cc[k] = new Map()), ch = [];
-    for (const car of v.cars) { const j = JSON.stringify(car, round); if (full || cache.get(car.id) !== j) { cache.set(car.id, j); ch.push(j); } }
+    // the gap texts tick every update; a car isn't resent just for those (friends' screens work gaps out themselves)
+    for (const car of v.cars) { const j = JSON.stringify(car, round), key = k === 'race' ? JSON.stringify({ ...car, gap: 0, int: 0 }, round) : j; if (full || cache.get(car.id) !== key) { cache.set(car.id, key); ch.push(j); } }
     const { cars, ...rest } = v;
     out[k] = { ...rest, co: v.cars.map((x) => x.id), cd: '__CD_' + k + '__', ...(full ? { cfull: 1 } : {}) };
     add[k] = `[${ch.join(',')}]`;
@@ -273,7 +274,7 @@ function snapshot() {
   const G = App.G;
   return {
     phase: G.phase, code: G.code, online: App.online, round: G.round, calendar: G.calendar, settings: G.settings,
-    players: G.players, ready: G.ready, feed: G.feed.slice(-40), results: G.results, history: G.history,
+    players: G.players, ready: G.ready, feed: G.feed.slice(G.phase === 'race' || G.phase === 'quali' ? -16 : -40), results: G.results, history: G.history,
     season: G.season, seasonPrize: G.seasonPrize, market: G.market, staffMarket: G.staffMarket, news: G.news || [],
     social: (G.social || []).slice(0, 40), trophies: G.trophies || [], talks: G.talks || [], grudges: G.grudges || [], midAwards: G.midAwards || null, launch: G.launch || null, celebrate: G.celebrate || null, celebNow: G.celebNow || null,
     replays: G.replays || [], seasonClips: G.phase === 'final' ? G.seasonClips || [] : [], pred: G.pred || {}, predPts: G.predPts || {},
@@ -2334,6 +2335,7 @@ function renderLive() {
     setHTML($('#mine'), qtab === 'times' ? timesHTML(v, cars) : cars.length ? (qtab === 'radio' ? qRadioHTML(cars, v) : cars.map((c) => qualiPanel(c, v, t)).join('')) : `<div class="dp"><p class="hint">Spectating qualifying. Click any driver in the tower to follow them.</p></div>`);
   } else {
     const G2 = liveGaps(v, t);
+    if (App.role !== 'host') for (const c of v.cars) { const g = G2.get(c.id); if (g && c.st === 'run') c.int = c.pos === 1 ? '' : g.ahead || c.int; }
     setHTML($('#tower'), v.cars.map((c) => {
       const tm = s.teams[c.ti], own = driverOwner(c.ti, c.di), g = G2.get(c.id) || {};
       const inPit = c.pit && lapFrac(c, t) > PIT_IN;
