@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261217101612';
+const BUILD = '20261217103000';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -1376,7 +1376,7 @@ function renderLobby() {
 function myTeamBuilder(s) {
   if (!App.mk) return `<button class="btn dark full mkopen" data-act="mkopen">🆕 CREATE YOUR OWN TEAM (MY TEAM)</button>`;
   const m = App.mk, pool = Sim.allDriverPool(s).sort((a, b) => Sim.ovrOf(b.d) - Sim.ovrOf(a.d));
-  const opt = (sel) => pool.map(({ d, ti }) => `<option value="${d.code}" ${sel === d.code ? 'selected' : ''}>${esc(d.name)} · ${Sim.ovrOf(d)} OVR · ${ti != null ? esc(s.teams[ti].short) : 'FREE AGENT'} · $${Sim.baseSalary(d)}M</option>`).join('');
+  const opt = (sel) => pool.map(({ d }) => `<option value="${d.code}" ${sel === d.code ? 'selected' : ''}>${esc(d.name)} · ${Sim.ovrOf(d)} OVR${d.pot ? ` (POT ${d.pot})` : ''} · ${d.tier === 'F2' ? 'F2' : d.tier === 'F3' ? 'F3' : 'FREE AGENT'} · age ${d.age ?? '?'} · $${Sim.baseSalary(d)}M</option>`).join('');
   return `<div class="mkteam panel">
     <h4>🆕 MY TEAM <small>NEW ENTRY · 86 OVR MIDFIELD CAR</small></h4>
     <div class="mkrow"><input id="mkname" maxlength="24" placeholder="Team name" value="${esc(m.name || '')}"><input id="mkshort" maxlength="3" placeholder="ABC" value="${esc(m.short || '')}" style="width:70px;text-transform:uppercase">
@@ -1384,7 +1384,7 @@ function myTeamBuilder(s) {
     <div class="mkrow"><label>DRIVER 1 <select id="mkd1">${opt(m.d1)}</select></label></div>
     <div class="mkrow"><label>DRIVER 2 <select id="mkd2">${opt(m.d2 || (pool[1] && pool[1].d.code))}</select></label></div>
     <div class="mkrow"><span>No.1 DRIVER</span><button class="chip ${(m.no1 ?? 0) === 0 ? 'on' : ''}" data-act="mkno1" data-v="0">DRIVER 1</button><button class="chip ${m.no1 === 1 ? 'on' : ''}" data-act="mkno1" data-v="1">DRIVER 2</button></div>
-    <p class="hint">2-year contracts. A driver signed from another team is replaced there by the best free agent.</p>
+    <p class="hint">Only unsigned drivers: free agents plus F2 and F3 rookies (POT = how good they can become). 2-year contracts.</p>
     <h4>ENGINE</h4><div class="engines">${Object.entries(Sim.ENGINES).map(([k, e]) => `<button class="eng ${(m.engine || 'Mercedes') === k ? 'on' : ''}" data-act="mkeng" data-v="${k}"><b>${k === 'Own' ? '🔧 BUILD YOUR OWN' : esc(k)}</b><span>POWER ${e.power >= 0 ? '+' : ''}${e.power} · REL ${e.rel >= 0 ? '+' : ''}${e.rel} · ${e.fee ? `$${e.fee}M fee` : 'no fee'}</span><small>${esc(e.desc)}</small></button>`).join('')}</div>
     <div class="mkrow"><button class="btn green" data-act="mkgo">CREATE TEAM</button><button class="btn dark" data-act="mkclose">CANCEL</button></div>
   </div>`;
@@ -1418,7 +1418,7 @@ function hqDashboard(t) {
   const drvRank = s.teams.slice().sort((a, b) => (b.drivers[0].pace + b.drivers[1].pace) - (a.drivers[0].pace + a.drivers[1].pace)).findIndex((x) => x.i === t.i) + 1;
   const cornering = 1 - tr.pw;
   const ex = Sim.expectOf(t), bd = t.board ?? 70;
-  const board = `<div class="boardbar ${bd <= 25 ? 'bad' : bd >= 60 ? 'good' : ''}"><span>🏛 BOARD CONFIDENCE <b>${bd}%</b></span><div class="bb"><i style="width:${bd}%"></i></div><small>Expectation: ${esc(ex.txt)}. Judged across the season${bd <= 25 ? ' · <b>AT RISK OF THE SACK</b>' : ''}.</small>
+  const board = `<div class="boardbar ${bd <= 25 ? 'bad' : bd >= 60 ? 'good' : ''}"><span>🏛 BOARD CONFIDENCE <b>${bd}%</b></span><div class="bb"><i style="width:${bd}%"></i></div><small>Expectation: ${esc(ex.txt)}. Judged across the season${t.custom ? ' · your own team: nobody can sack you' : bd <= 25 ? ' · <b>AT RISK OF THE SACK</b>' : ''}.</small>
     ${t.aduo ? '<small class="aduo">📐 ADUO ACTIVE: power upgrades 40% cheaper and 25% stronger, bigger budget cap next season</small>' : ''}${t.frozen ? '<small class="aduo">❄️ DEVELOPMENT FROZEN (ADUO): no aero or power parts until the season ends</small>' : ''}${t.ownEngine ? `<small>🔧 Own power unit: power parts find +25%, and it keeps most of its gains into next season.</small>` : ''}</div>`;
   return `${dashAlerts(t)}${board}<div class="grid3">
     <section class="panel"><h4>TEAM OVERVIEW</h4><div class="ov-name" style="--c:${t.color}">${esc(t.name)}</div><img class="bigcar" src="${carImg(t.i)}" alt="">

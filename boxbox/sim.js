@@ -394,9 +394,10 @@ const ENGINES = {
   Own: { power: -4, rel: -5, fee: 0, own: true, desc: 'Your own power unit: slowest and fragile at first, no fee, power upgrades find +25% and it gets ADUO help' },
 };
 const MYTEAM_BASE = 86;          // a new team starts with a midfield car
-function allDriverPool(G) {      // every driver you could sign for a new team: the grid and the free agents
+function allDriverPool(G) {      // drivers a new team can sign: anyone without an F1 seat (free agents, F2 and F3 rookies), never a driver another team has
+  if (!G.market) initMarket(G);
   const taken = new Set(G.teams.flatMap((t) => t.drivers.map((d) => d.code)));
-  return [...G.teams.flatMap((t) => t.drivers.map((d, di) => ({ d, ti: t.i, di }))), ...FREE_AGENTS.filter((d) => !taken.has(d.code)).map((d) => ({ d: withSkills(d), ti: null, di: null }))];
+  return G.market.filter((d) => !taken.has(d.code)).map((d) => ({ d, ti: null, di: null }));
 }
 function createMyTeam(G, o) {
   if (G.phase !== 'lobby') return { ok: false, why: 'Teams can only be created in the lobby, before the season.' };
@@ -408,16 +409,10 @@ function createMyTeam(G, o) {
   const codes = [o.d1, o.d2];
   if (!codes[0] || !codes[1] || codes[0] === codes[1]) return { ok: false, why: 'Pick two different drivers.' };
   const pool = allDriverPool(G), picked = codes.map((c) => pool.find((x) => x.d.code === c));
-  if (picked.some((x) => !x)) return { ok: false, why: 'Driver not found.' };
-  if (picked.some((x) => x.ti != null && G.teams[x.ti].custom && G.teams[x.ti].owners.length)) return { ok: false, why: "You can't poach from another player's new team." };
-  const usedCodes = new Set([...G.teams.flatMap((t) => t.drivers.map((d) => d.code)), ...codes]);
-  const spare = FREE_AGENTS.filter((d) => !usedCodes.has(d.code)).map(withSkills).sort((a, b) => ovrOf(b) - ovrOf(a));
+  if (picked.some((x) => !x)) return { ok: false, why: 'That driver is already signed to a team.' };
+  G.market = G.market.filter((d) => !codes.includes(d.code));             // off the market and into your cars
   const drivers = picked.map((x, k) => {
-    if (x.ti != null) {                                                     // signed away from a team: it promotes a free agent / junior
-      const rep = spare.shift() || withSkills({ code: 'RES' + k, name: `Reserve Driver ${k + 1}`, ovr: 80, age: 21 });
-      G.teams[x.ti].drivers[x.di] = { ...rep, points: 0, wins: 0, podiums: 0, trained: 0 };
-    }
-    const d = { ...x.d, points: 0, wins: 0, podiums: 0, trained: x.d.trained || 0 };
+    const d = { ...x.d, tier: 'F1', points: 0, wins: 0, podiums: 0, trained: x.d.trained || 0, rookie: x.d.tier !== 'F1' || undefined };
     d.contract = { salary: baseSalary(d), years: 2, no1: (o.no1 ?? 0) === k };
     return d;
   });
@@ -482,7 +477,7 @@ function startSeason(G, carry) {
   }
   for (const t of G.teams) { if (!t.owner) { aiSpend(G, t); aiSponsors(G, t); } else refreshOffers(G, t); }
   G.history = [];
-  if (!carry || !G.market) initMarket(G);
+  if ((!carry && !G.teams.some((t) => t.custom)) || !G.market) initMarket(G);
   G.predPts = {}; G.pred = {}; G.seasonClips = [];
   for (const t of G.teams) {
     if (t.rep == null) t.rep = REP0[t.i] ?? 60;
@@ -893,7 +888,8 @@ function boardReview(G, rows) {
     t.boardLog = [...(t.boardLog || []), Math.round(delta)].slice(-8);
     if (t.board <= 25 && t.board > 0 && !t.boardWarned) { t.boardWarned = true; G.news = [{ r: G.round + 1, gp: TRACKS[G.calendar[G.round]].gp, tag: 'BOARD', title: `${t.name}'s board is losing patience`, body: `Expectation: ${ex.txt.toLowerCase()}. Results need to improve, fast.`, at: Date.now() }, ...(G.news || [])].slice(0, 80); }
     if (t.board > 40) t.boardWarned = false;
-    if (t.board <= 0 && G.round >= 4) sackPlayer(G, t);
+    if (t.custom) t.board = Math.max(t.board, 10);                     // it's your own team: nobody can sack you, the investors just grumble
+    else if (t.board <= 0 && G.round >= 4) sackPlayer(G, t);
   }
 }
 function sackPlayer(G, t) {
