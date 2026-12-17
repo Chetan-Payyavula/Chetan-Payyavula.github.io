@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261217092509';
+const BUILD = '20261217101612';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -253,7 +253,7 @@ function snapshot() {
     season: G.season, seasonPrize: G.seasonPrize, market: G.market, staffMarket: G.staffMarket, news: G.news || [],
     replays: G.replays || [], seasonClips: G.phase === 'final' ? G.seasonClips || [] : [], pred: G.pred || {}, predPts: G.predPts || {},
     press: G.press || null, dotd: G.dotd ? { ...G.dotd, shares: Sim.dotdShares(G) } : null, deals: G.deals || [], awards: G.awards || null, hall: G.hall || [], hof: hofList(),
-    meta: { teamCaps: G.teamCaps || null, rules: G.rules || {}, ruleChanges: G.ruleChanges || [], retired: G.retired || [], retiredNow: G.retiredNow || [], alloc: Sim.compAlloc(G), perRace: +Sim.compPerRace(G).toFixed(1), capCar: Sim.capCar({ ...G, teamCaps: null }), capDrv: Sim.capDrv(G) },
+    meta: { caps: G.teams.map((t) => Sim.capCar(G, t)), teamCaps: G.teamCaps || null, rules: G.rules || {}, ruleChanges: G.ruleChanges || [], retired: G.retired || [], retiredNow: G.retiredNow || [], alloc: Sim.compAlloc(G), perRace: +Sim.compPerRace(G).toFixed(1), capCar: Sim.capCar({ ...G, teamCaps: null }), capDrv: Sim.capDrv(G) },
     teams: G.teams.map((t) => ({ ...t, drivers: t.drivers.map((d) => ({ ...d })) })),
     race: G.race && (G.phase === 'prerace' || G.phase === 'race') ? Sim.raceView(G) : null,
     quali: G.race && G.phase === 'quali' ? Sim.qualiView(G) : null,
@@ -394,6 +394,13 @@ function handleCmd(cmd, origin) {
       leaveTeam(G, p); p.spec = false;
       if (mate) { const mine = cmd.car === 0 || cmd.car === 1 ? cmd.car : mate.car === 1 ? 0 : 1; p.car = mine; mate.car = 1 - mine; } else p.car = null;
       t.owners.push(p.id); syncOwner(t); p.team = t.i;
+      break;
+    }
+    case 'mkteam': {
+      if (G.phase !== 'lobby') return;
+      const r = Sim.createMyTeam(G, cmd.o || {});
+      if (!r.ok) { if (origin.conn) origin.conn.send({ t: 'toast', msg: r.why }); else toast(r.why); return; }
+      const t = G.teams[r.ti]; leaveTeam(G, p); p.spec = false; p.car = null; t.owners.push(p.id); syncOwner(t); p.team = t.i;
       break;
     }
     case 'unpick': if (G.phase === 'lobby') leaveTeam(G, p); break;
@@ -833,6 +840,13 @@ function nightLevel(ti, opts) {
   const v = S() && S().race; const p = v && v.laps ? Math.min(1, (v.lap || 0) / v.laps) : 0.8;
   return 0.45 + 0.55 * p;
 }
+let _lightSprite = null;
+const LIGHT_SPRITE = () => {
+  if (_lightSprite) return _lightSprite;
+  const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'), g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, 'rgba(255,236,200,0.26)'); g.addColorStop(0.45, 'rgba(255,226,180,0.12)'); g.addColorStop(1, 'rgba(255,220,170,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 128, 128); return (_lightSprite = c);
+};
 // darkness over the whole scene, then pools of floodlight along the circuit (drawn additively so the track glows)
 function drawNight(ctx, dpr, W, H, z, cx, cy, P, bx, by, TW, k, dusk) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -850,9 +864,7 @@ function drawNight(ctx, dpr, W, H, z, cx, cy, P, bx, by, TW, k, dusk) {
     for (const sd of L.main ? [1, -1] : [L.side]) {
       const x = x0 + (-dy / l) * TW * 1.15 * sd, y = y0 + (dx / l) * TW * 1.15 * sd, sx = (x - cx) * z + W / 2, sy = (y - cy) * z + H / 2;
       if (sx < -rs || sy < -rs || sx > W + rs || sy > H + rs) continue;
-      const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, rs);
-      g.addColorStop(0, `rgba(255,236,200,${(0.26 * k).toFixed(3)})`); g.addColorStop(0.45, `rgba(255,226,180,${(0.12 * k).toFixed(3)})`); g.addColorStop(1, 'rgba(255,220,170,0)');
-      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(sx, sy, rs, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = k; ctx.drawImage(LIGHT_SPRITE(), sx - rs, sy - rs, rs * 2, rs * 2); ctx.globalAlpha = 1;   // one cached sprite, not a new gradient per light per frame
       if (z > 2.5) { ctx.fillStyle = `rgba(255,250,235,${(0.9 * k).toFixed(3)})`; ctx.beginPath(); ctx.arc(sx + (-dy / l) * TW * 0.9 * sd * z, sy + (dx / l) * TW * 0.9 * sd * z, Math.max(1, TW * 0.09 * z), 0, Math.PI * 2); ctx.fill(); }   // the light tower
     }
   }
@@ -1078,7 +1090,7 @@ function drawMap(cv, ti, cars, opts = {}) {
         ctx.lineCap = 'round';
       }
       // grid boxes behind the line
-      for (let g = 0; g < 11; g++) {
+      for (let g = 0; g < Math.ceil(((App.S && App.S.teams) || []).length || 11); g++) {
         const p = pointAt(P, 1 - 0.0016 - g * 0.0032), l = Math.hypot(p.tx * P.aspect, p.ty) || 1, nx = -p.ty / l, ny = (p.tx * P.aspect) / l;
         const ang = Math.atan2(p.ty * sc, p.tx * sc * P.aspect);
         for (const s of [-1, 1]) {
@@ -1346,6 +1358,7 @@ function renderLobby() {
       <h3>${myTeam ? 'YOUR TEAM' : "PICK A TEAM · OR JOIN A FRIEND'S"}</h3>
       ${me ? `<button class="btn ${me.spec ? 'green' : 'dark'} sm specbtn" data-act="spectate" data-seat="${me.id}">${me.spec ? '👁 SPECTATING · TAP TO STOP' : '👁 JUST WATCH (SPECTATOR)'}</button>${me.spec ? '<p class="hint">You\'ll see every session live, the whole timing tower, battles, replays and standings, and you can still vote for Driver of the Day and predict the podium.</p>' : ''}` : ''}
       ${myTeam ? `<div class="drivepick">${mate ? `Sharing with <b>${esc(mate.name)}</b>. You drive: ${myTeam.drivers.map((d, di) => `<button class="chip ${me.car === di ? 'on' : ''}" data-pick="${myTeam.i}" data-car="${di}">${esc(d.name)}</button>`).join('')}` : 'You run both cars. A friend can join to drive one.'}<button class="btn dark sm" data-act="unpick">LEAVE TEAM</button></div>` : ''}
+      ${myTeamBuilder(s)}
       <div class="teams">${s.teams.map((t) => {
         const own = me && t.owners.includes(me.id), full = t.owners.length >= 2 && !own, shared = t.owners.length === 1 && !own;
         return `<button class="team ${own ? 'own' : ''} ${full ? 'taken' : ''}" data-pick="${t.i}" ${full ? 'disabled' : ''} style="--c:${t.color}">
@@ -1358,6 +1371,25 @@ function renderLobby() {
     </section>
   </div>`;
 }
+
+/* ---------- MY TEAM builder (lobby) ---------- */
+function myTeamBuilder(s) {
+  if (!App.mk) return `<button class="btn dark full mkopen" data-act="mkopen">🆕 CREATE YOUR OWN TEAM (MY TEAM)</button>`;
+  const m = App.mk, pool = Sim.allDriverPool(s).sort((a, b) => Sim.ovrOf(b.d) - Sim.ovrOf(a.d));
+  const opt = (sel) => pool.map(({ d, ti }) => `<option value="${d.code}" ${sel === d.code ? 'selected' : ''}>${esc(d.name)} · ${Sim.ovrOf(d)} OVR · ${ti != null ? esc(s.teams[ti].short) : 'FREE AGENT'} · $${Sim.baseSalary(d)}M</option>`).join('');
+  return `<div class="mkteam panel">
+    <h4>🆕 MY TEAM <small>NEW ENTRY · 86 OVR MIDFIELD CAR</small></h4>
+    <div class="mkrow"><input id="mkname" maxlength="24" placeholder="Team name" value="${esc(m.name || '')}"><input id="mkshort" maxlength="3" placeholder="ABC" value="${esc(m.short || '')}" style="width:70px;text-transform:uppercase">
+      <label>Body <input type="color" id="mkcol" value="${m.color || '#1e90ff'}"></label><label>Accent <input type="color" id="mkacc" value="${m.accent || '#ffd400'}"></label></div>
+    <div class="mkrow"><label>DRIVER 1 <select id="mkd1">${opt(m.d1)}</select></label></div>
+    <div class="mkrow"><label>DRIVER 2 <select id="mkd2">${opt(m.d2 || (pool[1] && pool[1].d.code))}</select></label></div>
+    <div class="mkrow"><span>No.1 DRIVER</span><button class="chip ${(m.no1 ?? 0) === 0 ? 'on' : ''}" data-act="mkno1" data-v="0">DRIVER 1</button><button class="chip ${m.no1 === 1 ? 'on' : ''}" data-act="mkno1" data-v="1">DRIVER 2</button></div>
+    <p class="hint">2-year contracts. A driver signed from another team is replaced there by the best free agent.</p>
+    <h4>ENGINE</h4><div class="engines">${Object.entries(Sim.ENGINES).map(([k, e]) => `<button class="eng ${(m.engine || 'Mercedes') === k ? 'on' : ''}" data-act="mkeng" data-v="${k}"><b>${k === 'Own' ? '🔧 BUILD YOUR OWN' : esc(k)}</b><span>POWER ${e.power >= 0 ? '+' : ''}${e.power} · REL ${e.rel >= 0 ? '+' : ''}${e.rel} · ${e.fee ? `$${e.fee}M fee` : 'no fee'}</span><small>${esc(e.desc)}</small></button>`).join('')}</div>
+    <div class="mkrow"><button class="btn green" data-act="mkgo">CREATE TEAM</button><button class="btn dark" data-act="mkclose">CANCEL</button></div>
+  </div>`;
+}
+const mkRead = () => { const g = (id) => { const e = $(id); return e ? e.value : undefined; }; Object.assign(App.mk, { name: g('#mkname'), short: g('#mkshort'), color: g('#mkcol'), accent: g('#mkacc'), d1: g('#mkd1'), d2: g('#mkd2') }); };
 
 /* ---------- team HQ between races ---------- */
 function renderHQ() {
@@ -1385,7 +1417,10 @@ function hqDashboard(t) {
   const carRank = s.teams.slice().sort((a, b) => perf(b) - perf(a)).findIndex((x) => x.i === t.i) + 1;
   const drvRank = s.teams.slice().sort((a, b) => (b.drivers[0].pace + b.drivers[1].pace) - (a.drivers[0].pace + a.drivers[1].pace)).findIndex((x) => x.i === t.i) + 1;
   const cornering = 1 - tr.pw;
-  return `${dashAlerts(t)}<div class="grid3">
+  const ex = Sim.expectOf(t), bd = t.board ?? 70;
+  const board = `<div class="boardbar ${bd <= 25 ? 'bad' : bd >= 60 ? 'good' : ''}"><span>🏛 BOARD CONFIDENCE <b>${bd}%</b></span><div class="bb"><i style="width:${bd}%"></i></div><small>Expectation: ${esc(ex.txt)}. Judged across the season${bd <= 25 ? ' · <b>AT RISK OF THE SACK</b>' : ''}.</small>
+    ${t.aduo ? '<small class="aduo">📐 ADUO ACTIVE: power upgrades 40% cheaper and 25% stronger, bigger budget cap next season</small>' : ''}${t.frozen ? '<small class="aduo">❄️ DEVELOPMENT FROZEN (ADUO): no aero or power parts until the season ends</small>' : ''}${t.ownEngine ? `<small>🔧 Own power unit: power parts find +25%, and it keeps most of its gains into next season.</small>` : ''}</div>`;
+  return `${dashAlerts(t)}${board}<div class="grid3">
     <section class="panel"><h4>TEAM OVERVIEW</h4><div class="ov-name" style="--c:${t.color}">${esc(t.name)}</div><img class="bigcar" src="${carImg(t.i)}" alt="">
       <div class="stats"><div class="st"><span>AERO</span>${bar(t.aero, 70)}<b>${t.aero}</b></div><div class="st"><span>POWER</span>${bar(t.power, 70)}<b>${t.power}</b></div><div class="st"><span>RELIABILITY</span>${bar(t.rel, 70)}<b>${t.rel}</b></div></div>
       <div class="kv" style="margin-top:8px"><span>PLAYERS</span><b>${esc(ownerName(t))}</b></div></section>
@@ -1458,7 +1493,7 @@ function hqMarket(t) {
         <div class="mb"><button class="btn ${c.lv > cur ? 'red' : 'dark'} sm" data-hire="${i}" data-seat="${t.seat}" ${t.money < c.fee ? 'disabled' : ''}>HIRE · ${money(c.fee)}</button></div></div>`; }).join('') || '<p class="hint">Nobody available.</p>'}</section>
     <section class="panel"><h4>BUY OUT A RIVAL'S DRIVER <small>AI TEAMS ONLY</small></h4>${rivals.map(({ d, x, di }) => row(d, `data-signteam="${x.i}" data-from="${di}"`, Sim.signFee(d, true), esc(x.name))).join('')}</section>`;
 }
-const capC = (t) => { const i = t ? t.i : (myTeams()[0] || { i: 0 }).i, m = S().meta || {}; return m.teamCaps && m.teamCaps[i] != null ? m.teamCaps[i] + ((m.capCar || Sim.CAP_CAR) - Sim.CAP_CAR) : Sim.teamCap(i, m.capCar || Sim.CAP_CAR); }, capD = () => (S().meta && S().meta.capDrv) || Sim.CAP_DRV;
+const capC = (t) => { const i = t ? t.i : (myTeams()[0] || { i: 0 }).i, m = S().meta || {}; if (m.caps && m.caps[i] != null) return m.caps[i]; return m.teamCaps && m.teamCaps[i] != null ? m.teamCaps[i] + ((m.capCar || Sim.CAP_CAR) - Sim.CAP_CAR) : Sim.teamCap(i, m.capCar || Sim.CAP_CAR); }, capD = () => (S().meta && S().meta.capDrv) || Sim.CAP_DRV;
 function capBars(t) {
   const c = t.capCar || 0, d = t.capDrv || 0;
   return `<div class="kv"><span>BUDGET CAP · CAR UPGRADES</span><b class="${c > capC(t) * 0.85 ? 'bad' : ''}">${money(c)} / ${money(capC(t))}</b></div>
@@ -2124,11 +2159,12 @@ function renderLive() {
   const speeds = `<div class="hbox spd">${SPEEDS.map((x) => `<button class="${v.speed === x ? 'on' : ''}" data-speed="${x}">${x}x</button>`).join('')}${pauseBtn}</div>`;
   const wx = (() => {
     const now = `<span class="now">${v.w > 0.6 ? '🌧️' : v.w > 0.15 ? '🌦️' : '☀️'}<b>${Math.round(v.w * 100)}%</b><small>WET</small></span>`;
-    if (quali) return `<div class="hbox wx">${now}</div>`;
+    const tT = v.temp != null ? `<span class="now ttemp" title="Track temperature: hotter = more tyre wear (about 1.2% per °C above 35°C)"><b class="${v.temp >= 45 ? 'hot' : v.temp <= 22 ? 'cold' : ''}">${v.temp}°</b><small>TRACK</small></span>` : '';
+    if (quali) return `<div class="hbox wx">${now}${tT}</div>`;
     const W = s.race.forecast;
     const wp = v.wprof || [], secW = [0, 1, 2].map((k) => Math.max(...wp.slice(Math.round(k * 8 / 3), Math.round((k + 1) * 8 / 3)), 0));
     const local = wp.length && Math.max(...wp) > 0.15 && Math.min(...secW) < Math.max(...secW) - 0.3 ? `<span class="radar"><small>RADAR</small>${secW.map((x, k) => `<i class="${x > 0.6 ? 'hv' : x > 0.15 ? 'lt' : ''}">S${k + 1}</i>`).join('')}</span>` : '';
-    return `<div class="hbox wx">${now}${local}${[3, 6, 9].map((k) => { const lap = v.lap + k, rainy = W && W.pct >= 50 && Math.abs(lap - W.around) <= 3; return `<span><small>+${k}L</small>${rainy ? '🌧️' : v.w > 0.15 ? '🌦️' : '☀️'}</span>`; }).join('')}</div>`;
+    return `<div class="hbox wx">${now}${tT}${local}${[3, 6, 9].map((k) => { const lap = v.lap + k, rainy = W && W.pct >= 50 && Math.abs(lap - W.around) <= 3; return `<span><small>+${k}L</small>${rainy ? '🌧️' : v.w > 0.15 ? '🌦️' : '☀️'}</span>`; }).join('')}</div>`;
   })();
   if (quali) {
     const left = v.flag - t, segPct = Sim.clamp(1 - left / (v.len || 1), 0, 1);
@@ -2253,6 +2289,11 @@ function sectorBoxes(sec, s, t, mineBest, allBest, done) {
 }
 
 // MFD: the engineer's screen for one of your cars: tyres, pit window, where a stop now would drop you, and a rival
+// tyre carcass temperature for the MFD: track heat, driving mode, a battle, fresh tyres still coming in, and wear all move it
+function tyreTemp(c, v) {
+  const mode = { push: 8, normal: 0, save: -7 }[c.mode || 'normal'] || 0;
+  return Math.round(86 + ((v.temp ?? 35) - 35) * 0.6 + mode + (c.order === 'attack' ? 6 : c.order === 'defend' ? 3 : 0) + (c.age === 0 ? -18 : c.age === 1 ? -6 : 0) + (c.wear || 0) * 12 + (TYRES[c.tyre] && !TYRES[c.tyre].slick ? -10 : 0));
+}
 function mfdHTML(c, tm, v, t) {
   if (c.st !== 'run') return `<div class="dp mfd" style="--c:${tm.color}"><div class="dp-h"><span class="pos">P${c.pos}</span><b>${esc(c.name)}</b></div><p class="hint">${c.st === 'fin' ? 'Finished.' : 'Out of the race.'}</p></div>`;
   const tr = TRACKS[v.ti], wear = wearNow(c, t), life = 1 - wear, pw = tr.pw;
@@ -2283,6 +2324,8 @@ function mfdHTML(c, tm, v, t) {
     <div class="dp-h"><span class="pos">P${c.pos}</span><b>${esc(c.name)}</b><span class="dfb">MFD</span></div>
     <div class="mfdgrid">
       <div class="tyre4">${tyres.map(([n, k]) => { const x = corner(k); return `<div class="t4 ${x < 40 ? 'bad' : x < 55 ? 'mid' : 'good'}"><small>${n}</small><b>${x}%</b></div>`; }).join('')}<div class="t4c" style="--tc:${TYRES[c.tyre].color}">${c.tyre}<small>${c.age}L</small></div></div>
+      <div class="kv"><span>TRACK TEMP</span><b class="${v.temp >= 45 ? 'bad' : v.temp <= 22 ? 'cold' : ''}">${v.temp ?? '—'}°C · ${v.temp >= 45 ? 'HOT: tyres wear fast' : v.temp <= 22 ? 'COLD: kind to tyres, slow to warm up' : 'normal wear'}</b></div>
+      <div class="kv"><span>TYRE TEMP</span><b class="${tyreTemp(c, v) > 110 ? 'bad' : tyreTemp(c, v) < 88 ? 'cold' : 'good'}">${tyreTemp(c, v)}°C · ${tyreTemp(c, v) > 110 ? 'OVERHEATING: ease off' : tyreTemp(c, v) < 88 ? 'COLD: no grip yet' : 'IN THE WINDOW (90–110°C)'}</b></div>
       <div class="kv"><span>WEAR PER LAP</span><b>${(perLap * 100).toFixed(1)}%</b></div>
       <div class="kv"><span>LAPS TO 50% (DROP-OFF)</span><b class="${to50 < 1 ? 'bad' : ''}">${to50.toFixed(1)}</b></div>
       <div class="kv"><span>LAPS TO 30%</span><b>${to30.toFixed(1)}</b></div>
@@ -2873,6 +2916,11 @@ function handlePress(b, e) {
     case 'review': openReview(); return;
     case 'sound': Snd.on = !Snd.on; store.set('boxbox.sound', Snd.on ? '1' : '0'); if (Snd.on) { sctx(); SFX.radio(); } else engineUpdate(null, false); App.built = null; render(); return;
     case 'spectate': return act({ t: 'spectate', seat });
+    case 'mkopen': App.mk = { engine: 'Mercedes', no1: 0 }; App.built = null; render(); return;
+    case 'mkclose': App.mk = null; App.built = null; render(); return;
+    case 'mkeng': mkRead(); App.mk.engine = d.v; App.built = null; render(); return;
+    case 'mkno1': mkRead(); App.mk.no1 = +d.v; App.built = null; render(); return;
+    case 'mkgo': { mkRead(); act({ t: 'mkteam', o: { ...App.mk }, seat }); App.mk = null; App.built = null; return; }
     case 'addlocal': { const n = $('#lname').value.trim(); act({ t: 'addlocal', name: n || undefined }); return; }
     case 'standings': App.modal = App.modal ? null : 'standings'; renderModal(); return;
     case 'podclose': { const el = document.querySelector('.cere'); App.podSeen = el ? el.dataset.pod : App.podSeen; if (el) el.remove(); return; }
