@@ -600,6 +600,15 @@ button.pitbox:hover { background: #151518; } button.pitbox:disabled { opacity: .
 @media (max-width: 800px) { .rsgrid { grid-template-columns: 1fr 1fr; } .rcols { grid-template-columns: 1fr; } }
 .part .eff { color: #ffd21f; font-weight: 800; }
 .bdg.night { background: #1b2350; color: #cfd8ff; border: 1px solid #3a4a9a; }
+.syncbox { margin-top: 8px; padding: 10px; border-radius: 8px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); display: flex; flex-direction: column; gap: 6px; }
+.syncbox > b { font-size: 0.9rem; letter-spacing: 0.04em; }
+.syncbox small { opacity: 0.7; }
+.syncrow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.syncrow input { flex: 1; min-width: 80px; text-transform: uppercase; font: inherit; padding: 5px 8px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.15); background: #111; color: #fff; }
+.syncrow #syncLink { text-transform: none; font-size: 0.75rem; }
+.syncrow label.btn { cursor: pointer; }
+.synccode { font-size: 2rem; font-weight: 900; letter-spacing: 0.25em; text-align: center; color: #ffd700; }
+.syncst { font-size: 0.85rem; } .syncst.ok { color: #5fd38d; }
 .slotlist { display: flex; flex-direction: column; gap: 6px; max-height: 300px; overflow-y: auto; padding-right: 2px; }
 .ttemp b.hot { color: #ff7a2f; } .ttemp b.cold { color: #6fc3ff; } .mfd .kv b.cold { color: #6fc3ff; }
 .mkopen { margin: 8px 0 12px; } .mkteam { margin-bottom: 12px; } .mkrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; } .mkrow input, .mkrow select { background: #111; color: #fff; border: 1px solid #333; padding: 6px; border-radius: 6px; max-width: 100%; }
@@ -641,8 +650,8 @@ button.pitbox:hover { background: #151518; } button.pitbox:disabled { opacity: .
 <div id="busy" hidden></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script>if (typeof Peer === 'undefined') document.write('<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"><\/script>');</script>
-<script src="tracks.js?v=20261220143829"></script>
-<script src="sim.js?v=20261220143829"></script>
-<script src="app.js?v=20261220143829"></script>
+<script src="tracks.js?v=20261220152234"></script>
+<script src="sim.js?v=20261220152234"></script>
+<script src="app.js?v=20261220152234"></script>
 </body>
 </html>

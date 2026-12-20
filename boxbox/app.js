@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261220143829';
+const BUILD = '20261220152234';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -383,6 +383,7 @@ function readSlot(n) { try { const j = store.get(slotKey(n)); return j ? JSON.pa
 function save() {
   const G = App.G;
   if (!G || App.role !== 'host' || !['results', 'hq', 'final', 'prerace'].includes(G.phase) || G.phase === 'hq' && G.round === 0 && !G.history.length) return;
+  if (!G.cid) G.cid = Math.random().toString(36).slice(2, 10);
   const race = G.phase === 'prerace' && G.race ? { ...G.race, trail: null, hlq: null, highlights: null } : null;
   const ok = store.set(slotKey(App.slot || 1), JSON.stringify({ ...G, race, savedAt: Date.now() }, INF_OUT));
   if (!ok && !App.saveWarned) { App.saveWarned = true; toast('⚠ Could not save: this browser\'s storage is full. Delete an old career slot on the home screen to keep saving.'); }
@@ -1413,6 +1414,143 @@ function render() {
   renderModal();
 }
 
+// ---- moving saves to another device: no accounts. The two devices talk directly for a moment (PeerJS), or use a backup file.
+// Nothing is ever overwritten: an incoming career goes into an empty slot, or replaces only an older copy of the same career.
+const SYNC_PREFIX = PREFIX + 'sync-';
+function allSaves() {
+  const slots = {};
+  SLOTS.forEach((n) => { const j = store.get(slotKey(n)); if (j) slots[n] = j; });
+  return { boxbox: 1, slots, hof: store.get('boxbox.hof') || '[]', name: store.get('boxbox.name') || '' };
+}
+function mergeSaves(p) {
+  if (!p || p.boxbox !== 1 || typeof p.slots !== 'object') throw new Error('That is not a Box Box save file.');
+  const parse = (j) => { try { return JSON.parse(j); } catch (e) { return null; } };
+  const r = { added: 0, updated: 0, same: 0, full: 0 };
+  for (const j of Object.values(p.slots)) {
+    if (typeof j !== 'string') continue;
+    const g = parse(j);
+    if (!g || !Array.isArray(g.teams) || !Array.isArray(g.calendar)) continue;
+    const local = SLOTS.map((n) => { const lj = store.get(slotKey(n)); return { n, j: lj, cid: lj ? (parse(lj) || {}).cid : null, at: lj ? (parse(lj) || {}).savedAt || 0 : 0 }; });
+    if (local.some((x) => x.j === j)) { r.same++; continue; }
+    const twin = g.cid ? local.find((x) => x.cid === g.cid) : null;
+    if (twin) {
+      if ((g.savedAt || 0) > twin.at) { if (store.set(slotKey(twin.n), j)) r.updated++; else r.full++; } else r.same++;
+      continue;
+    }
+    const empty = local.find((x) => !x.j);
+    if (!empty) { r.full++; continue; }
+    if (store.set(slotKey(empty.n), j)) r.added++; else r.full++;
+  }
+  try {                                            // hall of fame: keep everything from both devices
+    const mine = JSON.parse(store.get('boxbox.hof') || '[]'), theirs = JSON.parse(p.hof || '[]'), seen = new Set(mine.map((x) => JSON.stringify(x)));
+    const all = [...mine, ...theirs.filter((x) => !seen.has(JSON.stringify(x)))].sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 60);
+    store.set('boxbox.hof', JSON.stringify(all));
+  } catch (e) { /* ignore */ }
+  if (!store.get('boxbox.name') && p.name) store.set('boxbox.name', p.name);
+  return r;
+}
+function mergeText(r) {
+  const parts = [];
+  if (r.added) parts.push(`${r.added} career${r.added > 1 ? 's' : ''} added`);
+  if (r.updated) parts.push(`${r.updated} brought up to date`);
+  if (r.same) parts.push(`${r.same} already here`);
+  if (r.full) parts.push(`${r.full} didn't fit: delete a slot and try again`);
+  return parts.length ? parts.join(' · ') : 'No saves to move.';
+}
+function syncStop() { try { if (App.syncPeer) App.syncPeer.destroy(); } catch (e) { /* ignore */ } App.syncPeer = null; App.sync = null; }
+function syncCode() { const a = 'ABCDEFGHJKMNPQRSTUVWXYZ'; return Array.from({ length: 6 }, () => a[Math.floor(Math.random() * a.length)]).join(''); }
+function syncSend() {
+  if (typeof Peer === 'undefined') return toast('Could not load the online library. Use the backup file instead.');
+  syncStop();
+  const code = syncCode();
+  App.sync = { mode: 'send', code, st: 'Getting ready…' };
+  renderHome();
+  iceReady.then(() => {
+    if (!App.sync || App.sync.code !== code) return;
+    const peer = new Peer(SYNC_PREFIX + code, peerOpts());
+    App.syncPeer = peer;
+    peer.on('open', () => { if (App.sync && App.sync.code === code) { App.sync.st = 'Waiting for your other device…'; renderHome(); } });
+    peer.on('error', (e) => { if (App.sync && App.sync.code === code) { App.sync.st = `Something went wrong (${e.type}). Press DONE and try again.`; renderHome(); } });
+    peer.on('connection', (conn) => {
+      conn.on('open', () => {
+        const data = JSON.stringify(allSaves()), CH = 5000, n = Math.ceil(data.length / CH);   // small pieces: the JSON channel takes up to ~16 KB a message
+        conn.send({ k: 'meta', n });
+        for (let i = 0; i < n; i++) conn.send({ k: 'part', i, d: data.slice(i * CH, (i + 1) * CH) });
+        conn.send({ k: 'done' });
+        if (App.sync && App.sync.code === code) { App.sync.st = 'Sending…'; renderHome(); }
+      });
+      conn.on('data', (m) => { if (m && m.k === 'got' && App.sync && App.sync.code === code) { App.sync.st = `✓ Done. Your other device says: ${m.txt}`; App.sync.ok = true; renderHome(); } });
+    });
+  });
+}
+function syncGet(raw) {
+  const code = String(raw || '').toUpperCase().replace(/[^A-Z]/g, '');
+  if (code.length !== 6) return toast('Type the 6-letter code from your other device.');
+  if (typeof Peer === 'undefined') return toast('Could not load the online library. Use the backup file instead.');
+  syncStop();
+  App.sync = { mode: 'get', code, st: 'Connecting…' };
+  renderHome();
+  iceReady.then(() => {
+    if (!App.sync || App.sync.code !== code) return;
+    const peer = new Peer(peerOpts());
+    App.syncPeer = peer;
+    const parts = [];
+    let n = 0;
+    const fail = (msg) => { if (App.sync && App.sync.code === code && !App.sync.ok) { App.sync.st = msg; renderHome(); } };
+    const timer = setTimeout(() => fail("Couldn't reach your other device. Check the code, and keep Box Box open on that screen."), 25000);
+    peer.on('error', (e) => { clearTimeout(timer); fail(e.type === 'peer-unavailable' ? 'No device found with that code. Check it and make sure the other screen is still open.' : `Something went wrong (${e.type}). Try again.`); });
+    peer.on('open', () => {
+      const conn = peer.connect(SYNC_PREFIX + code, { reliable: true, serialization: 'json' });
+      conn.on('data', (m) => {
+        if (!m || !App.sync || App.sync.code !== code) return;
+        if (m.k === 'meta') { n = m.n; parts.length = 0; }
+        else if (m.k === 'part') { parts[m.i] = m.d; App.sync.st = `Receiving… ${Math.round(parts.filter(Boolean).length / Math.max(1, n) * 100)}%`; renderHome(); }
+        else if (m.k === 'done') {
+          clearTimeout(timer);
+          let txt;
+          try { txt = mergeText(mergeSaves(JSON.parse(parts.join('')))); } catch (e) { txt = 'The saves arrived damaged. Try again.'; }
+          App.sync.st = `✓ ${txt}`; App.sync.ok = true;
+          try { conn.send({ k: 'got', txt }); } catch (e) { /* ignore */ }
+          renderHome();
+        }
+      });
+    });
+  });
+}
+function syncDownload() {
+  const blob = new Blob([JSON.stringify(allSaves())], { type: 'application/json' }), a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `boxbox-saves-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+function syncLoadFile(file) {
+  if (!file) return;
+  const rd = new FileReader();
+  rd.onload = () => { try { toast(`📂 ${mergeText(mergeSaves(JSON.parse(rd.result)))}`); } catch (e) { toast(e.message && e.message.startsWith('That') ? e.message : 'That file is not a Box Box save.'); } renderHome(); };
+  rd.readAsText(file);
+}
+function syncHTML() {
+  const s = App.sync, link = `${location.origin}${location.pathname}?sync=`;
+  if (!s) return `<div class="syncbox"><b>📲 PLAY ON ANOTHER DEVICE</b><small>Copy your careers to your phone or another computer. No account needed. Nothing gets overwritten.</small>
+    <div class="syncrow"><button class="btn red sm" id="bSyncSend">SEND MY SAVES TO ANOTHER DEVICE</button></div>
+    <div class="syncrow"><input id="syncCode" maxlength="6" placeholder="6-LETTER CODE"><button class="btn green sm" id="bSyncGet">GET SAVES</button></div>
+    <div class="syncrow"><button class="btn dark sm" id="bSyncDown">⬇ BACKUP FILE</button><label class="btn dark sm">⬆ LOAD BACKUP<input type="file" id="syncFile" accept=".json,application/json" hidden></label></div></div>`;
+  return `<div class="syncbox on"><b>📲 ${s.mode === 'send' ? 'SENDING YOUR SAVES' : 'GETTING SAVES'}</b>
+    ${s.mode === 'send' ? `<div class="synccode">${esc(s.code)}</div><small>On your other device open Box Box, type this code next to GET SAVES. Or open this link there:</small><div class="syncrow"><input readonly value="${esc(link + s.code)}" id="syncLink"><button class="btn dark sm" id="bSyncCopy">${navigator.share ? 'SHARE' : 'COPY'}</button></div>` : ''}
+    <div class="syncst ${s.ok ? 'ok' : ''}">${esc(s.st)}</div><div class="syncrow"><button class="btn ${s.ok ? 'green' : 'dark'} sm" id="bSyncDone">DONE</button></div></div>`;
+}
+function syncWire() {
+  const on = (id, f) => { const el = document.getElementById(id); if (el) el.onclick = f; };
+  on('bSyncSend', syncSend);
+  on('bSyncGet', () => syncGet(($('#syncCode') || {}).value));
+  on('bSyncDown', syncDownload);
+  on('bSyncDone', () => { syncStop(); renderHome(); });
+  on('bSyncCopy', () => { const v = ($('#syncLink') || {}).value; if (navigator.share) navigator.share({ title: 'Box Box saves', url: v }).catch(() => {}); else if (navigator.clipboard) navigator.clipboard.writeText(v).then(() => toast('Link copied.')).catch(() => {}); });
+  const f = $('#syncFile'); if (f) f.onchange = () => syncLoadFile(f.files && f.files[0]);
+  const c = $('#syncCode'); if (c) c.onkeydown = (e) => { if (e.key === 'Enter') syncGet(c.value); };
+}
+
 function renderHome() {
   App.built = 'home';
   const q = new URLSearchParams(location.search), code = q.get('join') || '';
@@ -1432,7 +1570,7 @@ function renderHome() {
       <button class="tile" id="bLocal"><b>PASS &amp; PLAY</b><span class="ico">👥</span><small>Everyone on one device</small></button>
       <div class="tile slots"><b>CAREER SLOTS</b><div class="slotlist">
         ${slots.map(({ n, g }) => `<div class="slot ${App.newSlot === n ? 'sel' : ''}"><span class="sn">${n}</span>${g ? `<div class="si"><small>${esc((() => { try { return slotInfo(g); } catch (e) { return 'Saved career'; } })())}</small></div><button class="btn green sm" data-resume="${n}">RESUME</button><button class="btn dark sm" data-delslot="${n}">${App.confirmDel === n ? 'SURE?' : '✕'}</button>` : `<div class="si"><small>EMPTY</small></div><button class="btn dark sm" data-newslot="${n}">${App.newSlot === n ? 'NEW GAME SAVES HERE' : 'USE FOR NEW GAME'}</button>`}</div>`).join('')}
-        </div><small>A new game saves into the highlighted slot. Resume picks a save back up and hosts it. Saves use ${(storageUsed() / 1048576).toFixed(1)} MB of about 5 MB this browser allows.</small></div>
+        </div><small>A new game saves into the highlighted slot. Resume picks a save back up and hosts it. Saves use ${(storageUsed() / 1048576).toFixed(1)} MB of about 5 MB this browser allows.</small>${syncHTML()}</div>
     </div>
     <p class="disc">Unofficial fan game. Not affiliated with Formula 1, the FIA or any team.</p>
   </div>`;
@@ -1444,6 +1582,8 @@ function renderHome() {
   $('#bLocal').onclick = () => { const n = name(); if (n) { App.slot = App.newSlot; hostOffline(n); } };
   document.querySelectorAll('[data-resume]').forEach((b) => { b.onclick = () => { const n = name(); if (!n) return; const k = +b.dataset.resume, g = readSlot(k); if (!g) return; App.slot = k; hostOnline(n, resumeState(g)); }; });
   document.querySelectorAll('[data-regs]').forEach((b) => { b.onclick = () => { store.set('boxbox.regs', b.dataset.regs); renderHome(); }; });
+  syncWire();
+  if (q.get('sync') && !App.syncAuto) { App.syncAuto = true; setTimeout(() => syncGet(q.get('sync')), 50); }
   document.querySelectorAll('[data-newslot]').forEach((b) => { b.onclick = () => { App.newSlot = +b.dataset.newslot; renderHome(); }; });
   document.querySelectorAll('[data-delslot]').forEach((b) => { b.onclick = () => { const k = +b.dataset.delslot; if (App.confirmDel === k) { try { localStorage.removeItem(slotKey(k)); } catch (e) { /* ignore */ } App.confirmDel = null; App.newSlot = k; } else App.confirmDel = k; renderHome(); }; });
 }
