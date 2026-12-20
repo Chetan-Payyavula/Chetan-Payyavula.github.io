@@ -1765,7 +1765,11 @@ function aiDecide(G, car, L) {
   if (car.box || car.pitAt) return;
   if (car.dt > 0 && L > (car.dtLap || 0) && serveDT(G, car, car.cross[L - 1])) return;
   const call = engineerCall(G, car, L);
-  if (call && (call.why !== 'weather' || Math.random() < 0.8)) { car.box = call.box; (car.whys = car.whys || []).push(call.why); }
+  if (call && (call.why !== 'weather' || Math.random() < 0.8)) {
+    car.box = call.box; (car.whys = car.whys || []).push(call.why);
+    const tm = G.teams[car.ti];
+    if (tm && tm.owner !== null) feed(G, `📻 ${getDriver(G, car).code}: AUTO strategy is boxing for ${TYRES[call.box].name}s (${{ weather: 'weather', sc: 'cheap stop under the safety car', tyres: 'tyres worn', damage: 'damage', rule: 'mandatory stop' }[call.why] || call.why}).`, 'radio');
+  }
   const R = G.race, left = R.laps - L + 1;
   const ahead = aheadOf(R, car, L, car.cross[L - 1]);
   const gap = ahead ? car.cross[L - 1] - ahead.cross[L - 1] : 99;

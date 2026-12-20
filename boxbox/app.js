@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261217220321';
+const BUILD = '20261220143457';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -3078,7 +3078,7 @@ function renderFinal() {
 /* ===================== input ===================== */
 // Race controls react on pointer-down: the panels redraw several times a second, and a click (down + up) can land
 // on a button that was just replaced. The change also shows immediately instead of after the host's next update.
-const FAST = '[data-ers],[data-otarm],[data-cmpref],[data-cmpmine],[data-cmpclear],[data-qtow],[data-order],[data-side],[data-qstay],[data-mode],[data-next],[data-box],[data-cancel],[data-qrun],[data-qtyre],[data-qmode],[data-speed],[data-act="pause"],[data-cam],[data-gapmode],.tr[data-follow],.bt[data-follow],.follow';
+const FAST = '[data-ers],[data-otarm],[data-cmpref],[data-cmpmine],[data-cmpclear],[data-qtow],[data-order],[data-side],[data-qstay],[data-mode],[data-next],[data-cancel],[data-qrun],[data-qtyre],[data-qmode],[data-speed],[data-act="pause"],[data-cam],[data-gapmode],.tr[data-follow],.bt[data-follow],.follow';
 let fastPress = { el: null, at: 0 };
 document.addEventListener('pointerdown', () => { if (Snd.on && (!Snd.ctx || Snd.ctx.state !== 'running')) sctx(); }, { capture: true });
 document.addEventListener('pointerdown', (e) => {
@@ -3089,6 +3089,23 @@ document.addEventListener('pointerdown', (e) => {
   optimistic(b.dataset);
   handlePress(b, e);
 });
+// a BOX button that has just appeared or moved (a line popped in above it) can't be hit by accident
+const BOXPOS = new Map();
+function watchBoxes() {
+  const now = performance.now(), seen = new Set();
+  document.querySelectorAll('.live [data-box]').forEach((b) => {
+    const k = (b.dataset.car || '') + '|' + b.className.split(' ')[0], r = b.getBoundingClientRect(), o = BOXPOS.get(k);
+    seen.add(k);
+    if (!o || Math.abs(o.y - r.top) > 3 || Math.abs(o.x - r.left) > 3) BOXPOS.set(k, { x: r.left, y: r.top, at: now });
+  });
+  for (const k of BOXPOS.keys()) if (!seen.has(k)) BOXPOS.delete(k);
+  requestAnimationFrame(watchBoxes);
+}
+requestAnimationFrame(watchBoxes);
+function boxJustMoved(b) {
+  const o = BOXPOS.get((b.dataset.car || '') + '|' + b.className.split(' ')[0]);
+  return !o || performance.now() - o.at < 600;
+}
 const fastKey = (b) => Object.entries(b.dataset).map(([k, v]) => `${k}=${v}`).join('&') + '|' + b.className.split(' ')[0];
 function optimistic(d) {
   const v = liveView(), c = v && v.cars && v.cars.find((x) => x.id === +(d.car ?? d.cancel ?? d.qrun));
@@ -3219,7 +3236,7 @@ function handlePress(b, e) {
   if (d.mode) return act({ t: 'mode', car: +d.car, mode: d.mode, seat });
   if (d.ers) return act({ t: 'ers', car: +d.car, mode: d.ers, seat });
   if (d.otarm != null) return act({ t: 'otarm', car: +d.otarm, on: d.on === '1', seat });
-  if (d.box) return act({ t: 'box', car: +d.car, tyre: d.box, seat });
+  if (d.box) { if (boxJustMoved(b)) return; return act({ t: 'box', car: +d.car, tyre: d.box, seat }); }
   if (d.cancel) return act({ t: 'cancel', car: +d.cancel, seat });
   if (d.auto != null && b.type === 'checkbox') return act({ t: 'auto', car: +d.auto, on: b.checked, seat });
   if (d.speed) return act({ t: 'speed', v: +d.speed });
