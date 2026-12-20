@@ -3289,7 +3289,7 @@ function finance(t) {
   return { score, label, runway: +runway.toFixed(1), net: +net.toFixed(1), wages: sal.total, staffWages: sal.staff, driverWages: sal.drivers, sponsorBase: +income.toFixed(1) };
 }
 // end of season: prize money by constructors' position like the real thing, plus a bonus for the top three drivers' teams
-const CONSTRUCTOR_PRIZE = [45, 40, 36, 32, 29, 26, 23, 20, 18, 16, 14];
+const CONSTRUCTOR_PRIZE = [60, 47, 40, 34, 30, 26, 23, 20, 18, 16, 14];   // the champions earn a real premium over second place
 const DRIVER_PRIZE = [10, 6, 4];
 function seasonTrophies(G) {
   const T = (G.trophies = G.trophies || []), teams = G.teams.slice().sort((a, b) => b.points - a.points), ds = G.teams.flatMap((t) => t.drivers.map((d) => ({ d, t }))).sort((a, b) => b.d.points - a.d.points);
