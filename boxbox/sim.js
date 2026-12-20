@@ -80,7 +80,7 @@ const UPGRADES = {
 const SPRINT_GPS = ['Chinese GP', 'Miami GP', 'Canadian GP', 'British GP', 'Dutch GP', 'Singapore GP'];
 const TWO_STOP_GPS = ['Monaco GP', 'Qatar GP'];
 const SPRINT_PTS = [8, 7, 6, 5, 4, 3, 2, 1];
-const TEAM_HOME = { MCL: ['British GP'], WIL: ['British GP'], AMR: ['British GP'], MER: ['British GP', 'German GP'], RBR: ['Austrian GP'], RB: ['Italian GP', 'Emilia Romagna GP'], FER: ['Italian GP', 'Emilia Romagna GP'], HAA: ['United States GP'], CAD: ['Miami GP', 'Las Vegas GP'], ALP: ['Monaco GP'], AUD: ['German GP', 'Eifel GP'] };
+const TEAM_HOME = { MCL: ['British GP'], WIL: ['British GP'], AMR: ['British GP'], MER: ['British GP', 'German GP', 'Eifel GP'], RBR: ['Austrian GP'], RB: ['Italian GP', 'Emilia Romagna GP'], FER: ['Italian GP', 'Emilia Romagna GP'], HAA: ['United States GP'], CAD: ['Miami GP', 'Las Vegas GP'], ALP: ['Monaco GP'], AUD: ['German GP', 'Eifel GP'] };
 const DRIVER_HOME = { NOR: 'British GP', RUS: 'British GP', HAM: 'British GP', BEA: 'British GP', LIN: 'British GP', VER: 'Dutch GP', LEC: 'Monaco GP', SAI: 'Spanish GP', ALO: 'Spanish GP', PIA: 'Australian GP',
   ANT: 'Italian GP', STR: 'Canadian GP', BOR: 'São Paulo GP', PER: 'Mexico City GP', COL: 'São Paulo GP', LAW: 'Australian GP', ALB: 'Bahrain GP', OCO: 'Monaco GP', GAS: 'Monaco GP', HAD: 'Monaco GP', HUL: 'German GP', BOT: 'Australian GP' };
 const isHome = (team, d, gp) => (TEAM_HOME[team.short] || []).includes(gp) || DRIVER_HOME[d.code] === gp;
