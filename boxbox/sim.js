@@ -666,6 +666,96 @@ function postRace(G, R, rows) {
   if (R.kind === 'sprint') { trophies(G, rows, R); return; }
   socialPosts(G, rows, R); narratives(G, rows, R); milestones(G, rows, R); trophies(G, rows, R); grudgeBonus(G, rows); feudCheck(G, rows);
 }
+/* ---------------- championships: won the moment nobody can catch the leader ---------------- */
+// most points anyone can still score after this session (a sprint just run still leaves its grand prix)
+function pointsLeft(G, sprintJustRun) {
+  const fl = rule(G, 'noFL', false) ? 0 : 1;
+  let d = sprintJustRun ? 25 + fl : 0, t = sprintJustRun ? 43 + fl : 0;
+  for (const i of G.calendar.slice(G.round + 1)) { const sp = TRACKS[i] && SPRINT_GPS.includes(TRACKS[i].gp); d += 25 + fl + (sp ? 8 : 0); t += 43 + fl + (sp ? 15 : 0); }
+  return { d, t };
+}
+const allDrivers = (G) => G.teams.flatMap((t) => t.drivers.map((d) => ({ d, t })));
+function champRecord(G, k, R, extra) {
+  const s = G.season || 1, left = Math.max(0, G.calendar.length - 1 - G.round) + (R.kind === 'sprint' ? 1 : 0);
+  return { k, s, gp: R.track.gp, round: G.round, left, final: left === 0, ...extra };
+}
+// live, as the cars take the flag: called each time one finishes. Only certain results count: a rival who is still
+// running gets the best place left, the champion's own result must be in (and carry no penalty still to come).
+function liveTitle(G, R, t) {
+  const s = G.season || 1; G.champs = G.champs || {}; R.liveTitle = R.liveTitle || {};
+  const sprint = R.kind === 'sprint', table = sprint ? SPRINT_PTS : PTS, fl = sprint || rule(G, 'noFL', false) ? 0 : 1, left = pointsLeft(G, sprint);
+  const fo = R.finishOrder, posOf = (c) => fo.indexOf(c.id), free = (k) => table[fo.length + k] || 0;
+  const carsOf = (pred) => R.cars.filter(pred);
+  const worst = (c) => (c.dnf || c.status === 'dnf' ? 0 : posOf(c) >= 0 && !(c.pen > 0) && !(c.dt > 0) ? table[posOf(c)] || 0 : null);
+  const best = (c, k) => (c.dnf || c.status === 'dnf' ? 0 : posOf(c) >= 0 ? (table[posOf(c)] || 0) + (fl && R.fastest.car === c.id && posOf(c) < 10 ? 1 : 0) : free(k) + fl);
+  if (!G.champs['wdc' + s] && !R.liveTitle.wdc) {
+    const ds = allDrivers(G);
+    for (const x of ds) {
+      const xc = carsOf((c) => getDriver(G, c) === x.d)[0], xw = xc ? worst(xc) : 0;
+      if (xw == null || x.d.points + xw <= 0) continue;
+      const mine = x.d.points + xw;
+      const ok = ds.every((y) => { if (y === x) return true; const yc = carsOf((c) => getDriver(G, c) === y.d)[0]; return y.d.points + (yc ? best(yc, 0) : 0) + left.d < mine; });
+      if (ok) {
+        R.liveTitle.wdc = true;
+        const rival = ds.filter((y) => y !== x).sort((a, b) => b.d.points - a.d.points)[0];
+        feed(G, `👑 ${x.d.name.toUpperCase()} IS THE SEASON ${s} WORLD CHAMPION!`, 'sc', t + 0.5);
+        tv(G, { k: 'champ', ti: x.t.i, code: x.d.code, name: x.d.name }, t + 1);
+        comm(G, 'champ', { a: x.d.name, t: x.t.name, r: rival ? `, beating ${rival.d.name}` : '' }, t + 1.2, 'force');
+        break;
+      }
+    }
+  }
+  if (!G.champs['wcc' + s] && !R.liveTitle.wcc) {
+    const pts = (t2, f) => { const cs = carsOf((c) => c.ti === t2.i); let k = 0, sum = 0; for (const c of cs) { const v = f(c, k); if (v == null) return null; if (!(c.dnf || c.status === 'dnf') && posOf(c) < 0) k++; sum += v; } return sum; };
+    for (const x of G.teams) {
+      const xw = pts(x, (c) => worst(c));
+      if (xw == null || x.points + xw <= 0) continue;
+      const mine = x.points + xw;
+      if (G.teams.every((y) => y === x || y.points + pts(y, (c, k) => best(c, k)) + left.t < mine)) {
+        R.liveTitle.wcc = true;
+        feed(G, `🏛️ ${x.name.toUpperCase()} ARE THE SEASON ${s} CONSTRUCTORS' CHAMPIONS!`, 'sc', t + 0.7);
+        tv(G, { k: 'champt', ti: x.i, name: x.name }, t + 1.4);
+        comm(G, 'champt', { t: x.name }, t + 2.5, 'force');
+        break;
+      }
+    }
+  }
+}
+// official, after the session: records the titles, the news, the trophies and what the screens celebrate
+function titleCheck(G, R) {
+  if (R.pendingFeed && R.pendingFeed.length) {             // the live call at the flag is never lost if the race ends a moment later
+    const keep = [];
+    for (const f of R.pendingFeed) { if (/👑|🏛️/.test(f.txt || '')) feed(G, f.txt, f.k); else keep.push(f); }
+    R.pendingFeed = keep;
+  }
+  const s = G.season || 1, left = pointsLeft(G, R.kind === 'sprint'), out = [];
+  G.champs = G.champs || {};
+  const end = G.round >= G.calendar.length - 1 && R.kind !== 'sprint';
+  const ds = allDrivers(G).sort((a, b) => b.d.points - a.d.points || b.d.wins - a.d.wins);
+  const H = (G.history || []).filter((h) => h.s == null || h.s === s);
+  const poles = (code) => H.reduce((a, h) => a + (h.rows || []).filter((r) => !Array.isArray(r) && r.code === code && r.q === 1).length, 0);
+  if (!G.champs['wdc' + s] && ds[0] && ds[0].d.points > 0 && (end || ds[0].d.points - (ds[1] ? ds[1].d.points : 0) > left.d)) {
+    const a = ds[0], b = ds[1];
+    const x = champRecord(G, 'wdc', R, { name: a.d.name, code: a.d.code, ti: a.t.i, team: a.t.name, pts: a.d.points, gap: b ? a.d.points - b.d.points : 0, rival: b ? b.d.name : '', wins: a.d.wins || 0, pods: a.d.podiums || 0, poles: poles(a.d.code) });
+    G.champs['wdc' + s] = x; out.push(x);
+    news(G, 'WORLD CHAMPION', `${a.d.name} is the Season ${s} World Champion!`, `${x.final ? 'Decided at the final round' : `Wrapped up with ${x.left} round${x.left > 1 ? 's' : ''} to spare`} at the ${R.track.gp}. ${x.wins} wins, ${x.pods} podiums, ${x.pts} points${b ? `, ${x.gap} clear of ${b.d.name}` : ''}.`);
+    if (a.t.owner && !(G.trophies || []).some((y) => y.k === 'wdc' && y.s === s)) (G.trophies = G.trophies || []).push({ ti: a.t.i, k: 'wdc', code: a.d.code, name: a.d.name, s, gp: R.track.gp });
+    G.social = [{ r: G.round, s, gp: R.track.gp, code: a.d.code, name: a.d.name, ti: a.t.i, txt: `WORLD CHAMPION. I can't believe it. To ${a.t.name}, to every mechanic, to everyone who believed in me: THANK YOU. 👑🏆`, likes: 4200000, rt: 610000 },
+      ...(b ? [{ r: G.round, s, gp: R.track.gp, code: b.d.code, name: b.d.name, ti: b.t.i, txt: `Congratulations ${a.d.name}, a deserved champion. I'll be back stronger next year. 🤝`, likes: 980000, rt: 74000 }] : []), ...(G.social || [])].slice(0, 80);
+    if (!(R.liveTitle && R.liveTitle.wdc)) feed(G, `👑 ${a.d.name.toUpperCase()} IS THE SEASON ${s} WORLD CHAMPION!`, 'sc');
+  }
+  const ts = G.teams.slice().sort((a, b) => b.points - a.points);
+  if (!G.champs['wcc' + s] && ts[0] && ts[0].points > 0 && (end || ts[0].points - (ts[1] ? ts[1].points : 0) > left.t)) {
+    const a = ts[0], b = ts[1];
+    const x = champRecord(G, 'wcc', R, { name: a.name, ti: a.i, team: a.name, pts: a.points, gap: b ? a.points - b.points : 0, rival: b ? b.name : '', wins: a.drivers.reduce((n, d) => n + (d.wins || 0), 0), pods: a.drivers.reduce((n, d) => n + (d.podiums || 0), 0), drivers: a.drivers.map((d) => d.name) });
+    G.champs['wcc' + s] = x; out.push(x);
+    news(G, 'CONSTRUCTORS', `${a.name} are the Season ${s} Constructors' Champions!`, `${x.final ? 'Decided at the final round' : `Sealed with ${x.left} round${x.left > 1 ? 's' : ''} to go`} at the ${R.track.gp}. ${x.pts} points${b ? `, ${x.gap} ahead of ${b.name}` : ''}.`);
+    if (a.owner && !(G.trophies || []).some((y) => y.k === 'wcc' && y.s === s)) (G.trophies = G.trophies || []).push({ ti: a.i, k: 'wcc', s, gp: R.track.gp });
+    if (!(R.liveTitle && R.liveTitle.wcc)) feed(G, `🏛️ ${a.name.toUpperCase()} ARE THE SEASON ${s} CONSTRUCTORS' CHAMPIONS!`, 'sc');
+  }
+  if (out.length && G.results) G.results.champs = out;
+}
+
 function titleDecider(G) {
   const R = G.race; if (!R || R.kind === 'sprint' || G.round !== G.calendar.length - 1 || G.calendar.length < 3) return;
   const ds = G.teams.flatMap((t) => t.drivers.map((d) => ({ d, t }))).sort((a, b) => b.d.points - a.d.points);
@@ -2431,6 +2521,7 @@ function completeLap(G, car) {
       }
     }
     if (n === 1) camReact(G, car, 'win', car.cross[L] + 1, true);
+    try { liveTitle(G, R, car.cross[L]); } catch (e) { /* the celebration must never break a race */ }
     if (R.finishOrder.length === 1) {
       feed(G, `CHEQUERED FLAG! ${d.name} wins ${R.kind === 'sprint' ? 'the SPRINT ' : ''}for ${team.name}!`, 'sc'); radio(G, car, 'win');
       comm(G, 'win', { a: d.name.toUpperCase(), gp: (R.track.gp + (R.kind === 'sprint' ? ' sprint' : '')).toUpperCase(), t: team.name.toUpperCase() }, car.cross[L], 'force');
@@ -2454,6 +2545,11 @@ const COMM = {
   grudge: ['These two again! {a} and {b} have history, and {a} gets one over on his rival!', 'The grudge match continues: {a} past {b}! No love lost there.'],
   flfight: ['PURPLE! {a} goes fastest of all: {t}!', 'Fastest lap fight! {a} sets a {t}, the bonus point is on the line!', 'Look at the time from {a}: {t}! Purple, purple, purple!'],
   photo: ['PHOTO FINISH! {a} and {b} across the line together for P{p}! {g} seconds!', "You couldn't split them! {a} holds P{p} from {b} by {g} seconds!"],
+  champ: ['{a} IS THE WORLD CHAMPION! Crosses the line and the title is theirs. {t} have done it, and the paddock erupts!',
+    'THERE IT IS! {a}, WORLD CHAMPION! Nobody can catch them now. What a season, what a driver!',
+    'History! {a} becomes World Champion{r}. Tears on the pit wall, fireworks over the grandstand!'],
+  champt: ['{t} ARE THE CONSTRUCTORS\' WORLD CHAMPIONS! The whole factory will be celebrating tonight!',
+    'The constructors\' crown goes to {t}! Every mechanic, every engineer: this one is for them.'],
   decider: ['This is it. The title decider. {a} leads {b} by {g} points, and everything comes down to this race.', 'Welcome to the championship showdown! {a} or {b}? We find out today.'],
   smoke: ['Oh no, smoke from the back of the {t}! {a} is in trouble!', "That's not good: {a} is trailing smoke. Can he nurse it home?"],
   celeb: ['A famous face in the {t} garage today: {a} is here! Will it bring them luck?'],
@@ -2803,6 +2899,7 @@ function finishRace(G) {
   });
   if (sprint) {                                           // sprint: points only, then on to the grand prix qualifying
     G.results = { round: G.round, ti: R.ti, rows, money: {}, sprint: true, fastest: null };
+    try { titleCheck(G, R); } catch (e) { /* ignore */ }
     G.lastSprint = { round: G.round, pts: Object.fromEntries(rows.map((r) => [r.code, r.pts])) };
     G.news = [...makeNews(G, R, rows), ...(G.news || [])].slice(0, 80);
     G.phase = 'results'; G.ready = {};
@@ -2840,6 +2937,7 @@ function finishRace(G) {
   G.history.push({ ti: R.ti, round: G.round, winner: rows[0].code, wteam: rows[0].team, events: R.events.filter((e) => ['piterr', 'gridpen', 'failure', 'contact', 'doublednf', 'mistake', 'puncture'].includes(e.k)).length,
     rows: rows.map((r) => ({ id: r.id, ti: r.ti, di: r.di, code: r.code, pos: r.pos, pts: r.pts + (sp[r.code] || 0), st: r.dsq ? 2 : r.dnf ? 1 : 0, g: r.grid, q: r.qpos, s: r.stops, pa: r.passes, inc: r.inc, pit: r.pits, pen: r.pen, fl: r.fl ? 1 : 0, comp: r.comp ? 1 : 0, led: r.led || 0 })) });
   try { postRace(G, R, rows); } catch (e) { /* stories must never break a race */ }
+  try { titleCheck(G, R); } catch (e) { /* ignore */ }
   for (const r of rows) { const d = G.teams[r.ti].drivers[r.di]; if (d) { d.careerStarts = (d.careerStarts || 0) + 1; d.careerPts = (d.careerPts || 0) + r.pts; if (r.pos === 1 && !r.dnf) d.careerWins = (d.careerWins || 0) + 1; if (r.pos <= 3 && !r.dnf) d.careerPod = (d.careerPod || 0) + 1; } }
   G.results.charts = raceCharts(G, R);
   if (!sprint) { scorePredictions(G, rows); updateReputation(G, R, rows); }
@@ -3195,8 +3293,8 @@ const CONSTRUCTOR_PRIZE = [45, 40, 36, 32, 29, 26, 23, 20, 18, 16, 14];
 const DRIVER_PRIZE = [10, 6, 4];
 function seasonTrophies(G) {
   const T = (G.trophies = G.trophies || []), teams = G.teams.slice().sort((a, b) => b.points - a.points), ds = G.teams.flatMap((t) => t.drivers.map((d) => ({ d, t }))).sort((a, b) => b.d.points - a.d.points);
-  if (teams[0] && teams[0].owner) T.push({ ti: teams[0].i, k: 'wcc', s: G.season, gp: `Season ${G.season}` });
-  if (ds[0] && ds[0].t.owner) T.push({ ti: ds[0].t.i, k: 'wdc', code: ds[0].d.code, name: ds[0].d.name, s: G.season, gp: `Season ${G.season}` });
+  if (teams[0] && teams[0].owner && !T.some((x) => x.k === 'wcc' && x.s === G.season)) T.push({ ti: teams[0].i, k: 'wcc', s: G.season, gp: `Season ${G.season}` });
+  if (ds[0] && ds[0].t.owner && !T.some((x) => x.k === 'wdc' && x.s === G.season)) T.push({ ti: ds[0].t.i, k: 'wdc', code: ds[0].d.code, name: ds[0].d.name, s: G.season, gp: `Season ${G.season}` });
 }
 function seasonPrizes(G) {
   const teams = G.teams.slice().sort((a, b) => b.points - a.points);

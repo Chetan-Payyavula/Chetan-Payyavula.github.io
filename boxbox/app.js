@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261220161107';
+const BUILD = '20261220171748';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -1407,7 +1407,7 @@ function render() {
     const views = { lobby: renderLobby, hq: renderHQ, prerace: renderPrerace, results: renderResults, final: renderFinal };
     setHTML(root, views[phase]());
     if (phase === 'prerace') requestAnimationFrame(() => { const cv = $('#premap'); if (cv) drawMap(cv, s.race.ti, null, { mini: true }); });
-    if (phase === 'results') requestAnimationFrame(() => { drawChart(); startCeremony(); });
+    if (phase === 'results') requestAnimationFrame(() => { drawChart(); startTitle(); startCeremony(); });
     if (phase === 'final' && App.reviewSeen !== (s.season || 1)) { App.reviewSeen = s.season || 1; setTimeout(openReview, 600); }
     if (phase === 'hq' && App.tab === 'dashboard') requestAnimationFrame(() => { const cv = $('#nextmap'); if (cv) drawMap(cv, s.calendar[s.round], null, { mini: true }); });
   }
@@ -1907,7 +1907,8 @@ function hqTrophies(t) {
     ${seasons.map((se) => `<h5 class="tseason">SEASON ${se}</h5><div class="cabinet">${T.filter((x) => x.s === se).map((x) => `<div class="trophy k-${x.k}"><i>${E[x.k] || '🏆'}</i><b>${esc(x.k === 'ms' ? x.name : N[x.k])}${x.sprint ? ' · SPRINT' : ''}</b><small>${esc(x.code || x.name || '')} · ${esc(x.gp)}</small></div>`).join('')}</div>`).join('')}</section>`;
 }
 function hqNewsList() {
-  const items = S().news || [];
+  const all = S().news || [], big = (n) => n.tag === 'WORLD CHAMPION' || n.tag === 'CONSTRUCTORS';
+  const items = [...all.filter(big), ...all.filter((n) => !big(n))];          // championship headlines stay at the top
   return `<section class="panel"><h4>PADDOCK NEWS <small>HIGHLIGHTS, DRAMA, TRANSFERS AND NONSENSE</small></h4>
     ${items.length ? items.map((n) => `<article class="news t-${esc(n.tag).toLowerCase()}"><div class="nh"><span class="tag">${esc(n.tag)}</span><small>${n.r ? `ROUND ${n.r} · ` : ''}${esc(n.gp)}</small></div><b>${esc(n.title)}</b><p>${esc(n.body)}</p></article>`).join('') : '<p class="hint">No news yet. Go racing!</p>'}</section>`;
 }
@@ -2589,14 +2590,15 @@ function tvTick(s, v, myT) {
   if (!TV.seen) TV.seen = fd.length ? fd[fd.length - 1].id : 1;
   for (const f of fd) {
     if (!(f.id > TV.seen)) continue; TV.seen = f.id;
-    if (f.k === 'tv' && f.x) tvPush(f.x);
+    if (f.k === 'tv' && f.x && (f.x.k === 'champ' || f.x.k === 'champt')) { TV.q.unshift(f.x); TV.until = 0; }   // a title beats everything else on screen
+    else if (f.k === 'tv' && f.x) tvPush(f.x);
     else if (f.k === 'radio' && /^📻/.test(f.txt)) { const m = f.txt.match(/^📻\s*([A-Z]{3})?:?\s*(.*)$/); if (m) tvPush({ k: 'radio', code: m[1] || '', txt: m[2] || f.txt }); }
   }
   const now = performance.now(), el = $('#tv'); if (!el) return;
   if (TV.cur && now < TV.until) return;
   TV.cur = TV.q.shift() || null;
   if (!TV.cur) { if (el.innerHTML) el.innerHTML = ''; return; }
-  TV.until = now + (TV.cur.k === 'decider' ? 7000 : TV.cur.k === 'photo' ? 5500 : 3800);
+  TV.until = now + (TV.cur.k === 'champ' || TV.cur.k === 'champt' ? 9000 : TV.cur.k === 'decider' ? 7000 : TV.cur.k === 'photo' ? 5500 : 3800);
   el.innerHTML = tvHTML(TV.cur, s);
 }
 const MOOD = { joy: '🤩', win: '🏆', rage: '😤', sad: '😩', smoke: '😰', pit: '🤦' };
@@ -2610,6 +2612,8 @@ function tvHTML(x, s) {
   if (x.k === 'fl') return `<div class="tvc fl"><div class="tvh">🟣 FASTEST LAP FIGHT</div><div class="bvs"><b style="--c:${tm(x.ti).color}">${esc(x.code)}</b><span class="purple">${esc(x.t)}</span></div></div>`;
   if (x.k === 'photo') return `<div class="tvc photo"><div class="tvh">📸 PHOTO FINISH · P${x.pos}</div><div class="pf"><div><img src="${carImg(x.a)}"><b>${esc(x.ac)}</b></div><span>${x.gap.toFixed(3)}s</span><div><img src="${carImg(x.b)}"><b>${esc(x.bc)}</b></div></div></div>`;
   if (x.k === 'grudge') return `<div class="tvc battle"><div class="tvh">⚔️ IT'S PERSONAL NOW</div><div class="bvs"><b>${esc(x.a)}</b><span>GRUDGE</span><b>${esc(x.b)}</b></div></div>`;
+  if (x.k === 'champ') { const t = tm(x.ti), d = drv(x.ti, x.code); return `<div class="tvc champtv" style="--c:${t.color}"><div class="tvh">👑 WORLD CHAMPION</div><div class="ctv">${d ? helmetSVG(helmetOf(t, d), 72) : ''}<div><b>${esc(x.name)}</b><small>${esc(t.name || '')}</small></div></div></div>`; }
+  if (x.k === 'champt') { const t = tm(x.ti); return `<div class="tvc champtv" style="--c:${t.color}"><div class="tvh">🏛️ CONSTRUCTORS' CHAMPIONS</div><div class="ctv"><img src="${carImg(x.ti)}" alt=""><div><b>${esc(x.name)}</b><small>WORLD CHAMPIONS</small></div></div></div>`; }
   if (x.k === 'decider') { const da = drv(x.at, x.ac), db = drv(x.bt, x.bc); return `<div class="tvc decider"><div class="tvh">🏆 TITLE DECIDER</div><div class="dvs"><div style="--c:${tm(x.at).color}">${da ? helmetSVG(helmetOf(tm(x.at), da), 64) : ''}<b>${esc(x.a)}</b><small>LEADS BY ${x.g}</small></div><span>VS</span><div style="--c:${tm(x.bt).color}">${db ? helmetSVG(helmetOf(tm(x.bt), db), 64) : ''}<b>${esc(x.b)}</b><small>${x.n > 2 ? `+${x.n - 2} MORE IN THE FIGHT` : 'MUST BEAT HIM'}</small></div></div></div>`; }
   return '';
 }
@@ -3118,12 +3122,62 @@ function makePoster() {
     }, 'image/png');
   }, 120);
 }
+// world champions: the biggest moment of the season. Full screen, before the podium, for everyone in the room.
+function champKey(x) { return `${x.k}-${x.s}`; }
+function titleHTML(x) {
+  const s = S(), t = s.teams[x.ti] || {}, d = x.k === 'wdc' ? (t.drivers || []).find((y) => y.code === x.code) : null, mine = myTeams().some((m) => m.i === x.ti);
+  const conf = Array.from({ length: 140 }, (_, i) => `<i style="left:${(i * 37) % 100}%;background:${['#ffd400', '#fff3b0', t.color || '#e10600', '#ffffff', t.accent2 || '#ffd400'][i % 5]};animation-delay:${(0.4 + ((i * 0.07) % 3)).toFixed(2)}s;animation-duration:${(2.4 + (i % 6) * 0.45).toFixed(1)}s"></i>`).join('');
+  const how = x.final ? `Decided at the final round, the ${esc(x.gp)}` : `Clinched at the ${esc(x.gp)} with ${x.left} round${x.left > 1 ? 's' : ''} to spare`;
+  const stat = (l, v) => `<div><b>${v}</b><small>${l}</small></div>`;
+  const hero = x.k === 'wdc'
+    ? `<div class="thero"><div class="thel">${d ? helmetSVG(helmetOf(t, d), 150) : ''}</div><div class="ttro">${TROPHY('#ffd400', '#a07800')}</div></div>`
+    : `<div class="thero"><img class="tcar" src="${carImg(x.ti)}" alt=""><div class="ttro">${TROPHY('#ffd400', '#a07800')}</div></div>`;
+  return `<div class="titlec ${x.k}" data-champ="${champKey(x)}" style="--c:${t.color || '#e10600'}"><div class="tglow"></div><div class="trays"></div><div class="conf">${conf}</div><canvas id="fworks"></canvas>
+    <div class="tbox">
+      <div class="tcrown">${x.k === 'wdc' ? '👑' : '🏛️'}</div>
+      <div class="tkind">SEASON ${x.s} · ${x.k === 'wdc' ? "DRIVERS' WORLD CHAMPION" : "CONSTRUCTORS' WORLD CHAMPIONS"}</div>
+      <h1 class="tname">${esc(x.name)}</h1>
+      <div class="tteam">${x.k === 'wdc' ? esc(x.team) : esc((x.drivers || []).join(' · '))}${(() => { const o = s.players.filter((p) => p.team === x.ti).map((p) => p.name); return o.length ? ` · <span class="towner">run by ${esc(o.join(' & '))}</span>` : ''; })()}</div>
+      ${hero}
+      <div class="tstats">${stat('POINTS', x.pts)}${stat('WINS', x.wins)}${stat('PODIUMS', x.pods)}${x.k === 'wdc' ? stat('POLES', x.poles || 0) : ''}${x.rival ? stat(`AHEAD OF ${esc((x.k === 'wdc' ? x.rival.split(' ').slice(-1)[0] : x.rival).toUpperCase())}`, '+' + x.gap) : ''}</div>
+      <p class="thow">${how}.${mine ? ' <b>This one is yours. 🏆</b>' : ''}</p>
+      <button class="btn big" data-champclose="${champKey(x)}">${mine ? '🍾 CELEBRATE AND CONTINUE' : 'CONTINUE'}</button>
+    </div></div>`;
+}
+function startTitle() {
+  const el = document.querySelector('.titlec'); if (!el || el.dataset.go) return;
+  el.dataset.go = '1';
+  const timers = [setTimeout(() => SFX.fanfare(), 600), setTimeout(() => SFX.cheer(), 1400), setTimeout(() => SFX.pop(), 2600), setTimeout(() => SFX.cheer(), 3200), setTimeout(() => SFX.fanfare(), 5200)];
+  const cv = el.querySelector('#fworks'), ctx = cv.getContext('2d'), P = [];
+  const fit = () => { cv.width = innerWidth; cv.height = innerHeight; }; fit();
+  const cols = ['#ffd400', '#ffffff', getComputedStyle(el).getPropertyValue('--c').trim() || '#e10600', '#fff3b0'];
+  let next = 0;
+  const loop = (now) => {
+    if (!document.body.contains(el)) { timers.forEach(clearTimeout); return; }
+    if (now > next) {                                   // a new firework burst every so often
+      next = now + 380 + Math.random() * 520;
+      const x = cv.width * (0.1 + Math.random() * 0.8), y = cv.height * (0.1 + Math.random() * 0.35), c = cols[Math.floor(Math.random() * cols.length)];
+      for (let i = 0; i < 70; i++) { const a = (i / 70) * Math.PI * 2, v = 1.5 + Math.random() * 3.2; P.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1, c }); }
+    }
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    for (let i = P.length - 1; i >= 0; i--) {
+      const p = P[i]; p.x += p.vx; p.y += p.vy; p.vy += 0.035; p.vx *= 0.985; p.life -= 0.012;
+      if (p.life <= 0) { P.splice(i, 1); continue; }
+      ctx.globalAlpha = Math.max(0, p.life); ctx.fillStyle = p.c; ctx.fillRect(p.x, p.y, 2.6, 2.6);
+    }
+    ctx.globalAlpha = 1;
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+}
 function renderResults() {
   const s = S(), r = s.results, tr = TRACKS[r.ti];
   const pod = r.rows.slice(0, 3), mine = myTeams(), seen = new Set();
   const podKey = `${s.season || 0}-${r.round}-${r.sprint ? 's' : 'g'}`;
-  const cere = !r.sprint && pod.length === 3 && App.podSeen !== podKey ? ceremonyHTML(tr, pod, podKey) : '';
-  return `${cere}${topbar(`<b class="tname">${esc(tr.gp).toUpperCase()} · ${r.sprint ? 'SPRINT RESULT' : 'RESULT'}</b>`)}
+  App.champSeen = App.champSeen || new Set();
+  const champ = (r.champs || []).find((x) => !App.champSeen.has(champKey(x)));
+  const cere = !champ && !r.sprint && pod.length === 3 && App.podSeen !== podKey ? ceremonyHTML(tr, pod, podKey) : '';
+  return `${champ ? titleHTML(champ) : ''}${cere}${topbar(`<b class="tname">${esc(tr.gp).toUpperCase()} · ${r.sprint ? 'SPRINT RESULT' : 'RESULT'}</b>`)}
   <div class="page">
     <div class="postbar"><button class="btn dark" data-poster="1">📸 SHARE RACE POSTER</button></div>
     <div class="podium">${[1, 0, 2].map((i) => pod[i] ? `<div class="pd p${i + 1}" style="--c:${pod[i].color}"><span class="pp">${i + 1}</span><img src="${carImg(pod[i].ti)}" alt=""><b>${esc(pod[i].name)}</b><small>${esc(pod[i].team)}</small></div>` : '').join('')}</div>
@@ -3363,6 +3417,7 @@ function handlePress(b, e) {
     renderLive(); return;
   }
   if (d.fs) { goLandscape(); return; }
+  if (d.champclose) { (App.champSeen = App.champSeen || new Set()).add(d.champclose); App.built = null; render(); return; }
   if (d.cmpref) { App.cmpRef = d.cmpref; renderLive(); return; }
   if (d.cmpmine) { App.cmpMine = +d.cmpmine; renderLive(); return; }
   if (d.cmpclear) { App.cmp = []; renderLive(); return; }
