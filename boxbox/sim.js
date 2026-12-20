@@ -931,10 +931,18 @@ function startSeason(G, carry) {
   G.calendar = cal.length ? cal.slice() : shuffle(pool).slice(0, n).sort((a, b) => (TRACKS[a].ord || a) - (TRACKS[b].ord || b));   // custom calendar: your tracks, in your order
   if (cal.length) G.settings.races = cal.length;
   G.round = 0;
+  if (carry) {
+    // next season's car budget caps follow how fast each car ended this season: the fastest car gets the least to spend
+    const order = G.teams.slice().sort((a, b) => (b.aero + b.power) - (a.aero + a.power)), last = TEAM_CAP[TEAM_CAP.length - 1];
+    G.teamCaps = G.teams.map(() => 100);
+    order.forEach((t, k) => { G.teamCaps[t.i] = TEAM_CAP[k] ?? last + 2 * (k - TEAM_CAP.length + 1); });
+    G.capNews = order.map((t) => `${t.name} $${G.teamCaps[t.i]}M`).join(' · ');
+  }
   if (carry) { G.season = (G.season || 1) + 1; contractsSeasonEnd(G); ageAndRetire(G); } else { G.season = 1; G.seasonPrize = null; G.news = []; G.hall = G.hall || []; }
   G.awards = null; G.dotd = null; G.press = null; G.deals = []; G.retired = carry ? G.retired || [] : [];
   G.capNext = carry ? G.capBoost || {} : {}; G.capBoost = {};                 // last season's ADUO raises this season's caps
   if (carry) talksSeasonEnd(G);
+  if (carry && G.capNews) G.news = [{ r: 0, gp: `Season ${G.season}`, tag: 'BUDGET CAP', title: `Season ${G.season} car budget caps set by last year's pace`, body: `Fastest car spends the least: ${G.capNews}. ADUO help is added on top.`, at: Date.now() }, ...(G.news || [])];
   G.launch = carry ? G.season : null; G.grudges = (G.grudges || []).filter(() => false); G.gcount = {}; G.feuds = []; G.midAwards = null;
   for (const t of G.teams) { t.board = Math.round(rnd(90, 100)); t.boardWarned = false; t.aduo = false; t.frozen = false; t.rookieRaces = 0; t.dsqSeason = false; t.rookieRun = null; t.swaps = []; t.failed = []; t.drivers.forEach((d) => { d.sl = Math.floor((d.sl || 0) / 2); }); }
   for (const t of G.teams) {
