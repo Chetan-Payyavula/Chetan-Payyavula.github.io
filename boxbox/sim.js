@@ -134,6 +134,7 @@ function applyRuleChanges(G) {
 // (McLaren $80M, Mercedes $84M, Red Bull and Ferrari $96M, Williams $98M rising to Cadillac $108M).
 // A season's rule change raises or cuts every team's cap by the same amount.
 const TEAM_CAP = [80, 84, 96, 96, 98, 99, 100, 102, 104, 106, 108];
+const CAP_NEXT = { base: 86, perPt: 3.5, max: 110 };                       // from season 2: caps set by the gap to the fastest car
 const teamCap = (i, ruleCap) => (TEAM_CAP[i] ?? 100) + ((ruleCap ?? CAP_CAR) - CAP_CAR);
 // a save can carry its own per-team caps (G.teamCaps), set by the host; otherwise the default ladder
 const capCar = (G, t) => { const i = t ? t.i : 0, r = rule(G, 'capCar', CAP_CAR), b = (G && G.capNext && G.capNext[i]) || 0; return Math.round((G && G.teamCaps && G.teamCaps[i] != null ? G.teamCaps[i] + (r - CAP_CAR) : teamCap(i, r)) * (1 + b)); }, capDrv = (G) => rule(G, 'capDrv', CAP_DRV);
@@ -932,17 +933,21 @@ function startSeason(G, carry) {
   if (cal.length) G.settings.races = cal.length;
   G.round = 0;
   if (carry) {
-    // next season's car budget caps follow how fast each car ended this season: the fastest car gets the least to spend
-    const order = G.teams.slice().sort((a, b) => (b.aero + b.power) - (a.aero + a.power)), last = TEAM_CAP[TEAM_CAP.length - 1];
-    G.teamCaps = G.teams.map(() => 100);
-    order.forEach((t, k) => { G.teamCaps[t.i] = TEAM_CAP[k] ?? last + 2 * (k - TEAM_CAP.length + 1); });
-    G.capNews = order.map((t) => `${t.name} $${G.teamCaps[t.i]}M`).join(' · ');
+    // next season's car budget caps follow the gap to the fastest car at the end of this season: the fastest gets $86M,
+    // everyone else $3.5M more for every point of car rating (average of aero and power) they are behind, up to $110M.
+    // Cars that are close get almost the same cap; real stragglers get real help.
+    const carOvr = (t) => (t.aero + t.power) / 2, top = Math.max(...G.teams.map(carOvr));
+    G.teamCaps = G.teams.map((t) => Math.min(CAP_NEXT.max, Math.round(CAP_NEXT.base + CAP_NEXT.perPt * (top - carOvr(t)))));
+    G.capOrder = G.teams.slice().sort((a, b) => carOvr(b) - carOvr(a)).map((t) => ({ i: t.i, car: +carOvr(t).toFixed(1) }));
   }
   if (carry) { G.season = (G.season || 1) + 1; contractsSeasonEnd(G); ageAndRetire(G); } else { G.season = 1; G.seasonPrize = null; G.news = []; G.hall = G.hall || []; }
   G.awards = null; G.dotd = null; G.press = null; G.deals = []; G.retired = carry ? G.retired || [] : [];
   G.capNext = carry ? G.capBoost || {} : {}; G.capBoost = {};                 // last season's ADUO raises this season's caps
   if (carry) talksSeasonEnd(G);
-  if (carry && G.capNews) G.news = [{ r: 0, gp: `Season ${G.season}`, tag: 'BUDGET CAP', title: `Season ${G.season} car budget caps set by last year's pace`, body: `Fastest car spends the least: ${G.capNews}. ADUO help is added on top.`, at: Date.now() }, ...(G.news || [])];
+  if (carry && G.capOrder) {                                       // after this season's rule changes and ADUO help: the caps teams actually get
+    const rc = rule(G, 'capCar', CAP_CAR) - CAP_CAR, list = G.capOrder.map((x) => `${G.teams[x.i].name} (car ${x.car}) $${capCar(G, G.teams[x.i])}M`).join(' · ');
+    G.news = [{ r: 0, gp: `Season ${G.season}`, tag: 'BUDGET CAP', title: `Season ${G.season} car budget caps set by last year's pace`, body: `The fastest car gets $${CAP_NEXT.base}M, everyone else $${CAP_NEXT.perPt}M more for each point of car rating behind it${rc ? `, then this season's rules ${rc > 0 ? 'add' : 'take off'} $${Math.abs(rc)}M each` : ''}${Object.keys(G.capNext || {}).length ? ', plus ADUO help for the strugglers' : ''}: ${list}.`, at: Date.now() }, ...(G.news || [])];
+  }
   G.launch = carry ? G.season : null; G.grudges = (G.grudges || []).filter(() => false); G.gcount = {}; G.feuds = []; G.midAwards = null;
   for (const t of G.teams) { t.board = Math.round(rnd(90, 100)); t.boardWarned = false; t.aduo = false; t.frozen = false; t.rookieRaces = 0; t.dsqSeason = false; t.rookieRun = null; t.swaps = []; t.failed = []; t.drivers.forEach((d) => { d.sl = Math.floor((d.sl || 0) / 2); }); }
   for (const t of G.teams) {
