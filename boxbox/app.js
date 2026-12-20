@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261220152234';
+const BUILD = '20261220161107';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -1551,6 +1551,25 @@ function syncWire() {
   const c = $('#syncCode'); if (c) c.onkeydown = (e) => { if (e.key === 'Enter') syncGet(c.value); };
 }
 
+// phones: full screen and turn sideways for the whole pit wall. Android can lock it sideways; iPhones can't, so they get a tip.
+const SIDEWAYS_TIP = '📱 Turn your phone sideways for the full pit wall: timing, map and controls side by side.';
+async function goLandscape() {
+  const el = document.documentElement;
+  if (document.fullscreenElement) {
+    try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (e) { /* ignore */ }
+    try { await document.exitFullscreen(); } catch (e) { /* ignore */ }
+    return;
+  }
+  if (!el.requestFullscreen) return toast(SIDEWAYS_TIP);
+  try { await el.requestFullscreen({ navigationUI: 'hide' }); } catch (e) { return toast(SIDEWAYS_TIP); }
+  try { if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape'); } catch (e) { toast(SIDEWAYS_TIP); }
+}
+function sidewaysHint() {
+  if (App.sidewaysHinted || !window.matchMedia || !matchMedia('(orientation: portrait) and (max-width: 600px)').matches) return;
+  App.sidewaysHinted = true;
+  setTimeout(() => toast('📱 Tip: turn your phone sideways (or tap ⛶ on the map) for the full pit wall.'), 1500);
+}
+
 function renderHome() {
   App.built = 'home';
   const q = new URLSearchParams(location.search), code = q.get('join') || '';
@@ -2437,7 +2456,7 @@ function renderPrerace() {
       <canvas id="premap" class="premap"></canvas>
       <div class="forecast">${forecastText(v.forecast)}</div>${objectivesHTML()}</section>
     <section class="panel"><h4>STARTING GRID</h4>
-      <div class="gridlist">${v.cars.map((c) => { const t = s.teams[c.ti], own = driverOwner(c.ti, c.di); return `<div class="grow ${own ? 'human' : ''} ${mine.some((m) => m.id === c.id) ? 'me' : ''}"><span class="p">${c.pos}</span><i class="sw" style="background:${t.color}"></i><b>${c.code}</b><small>${own ? esc(own) : esc(t.short)}</small>${c.pitlane ? '<em class="penb">PIT LANE</em>' : c.gridPen ? `<em class="penb">+${c.gridPen} GRID</em>` : ''}<span class="qt">${c.pos === 1 && c.q != null ? Sim.fmtLap(c.q) : c.qgap != null ? '+' + c.qgap.toFixed(3) : 'NO TIME'}</span>${tyreDot(c.tyre, 16)}</div>`; }).join('')}</div></section>
+      <div class="gridlist">${v.cars.map((c) => { const t = s.teams[c.ti], own = driverOwner(c.ti, c.di); return `<div class="grow ${own ? 'human' : ''} ${mine.some((m) => m.id === c.id) ? 'me' : ''}"><span class="p">${c.pos}</span><i class="sw" style="background:${t.color}"></i><b>${c.code}</b><small>${own ? esc(own) : esc(t.short)}</small>${c.pitlane ? '<em class="penb">PIT LANE</em>' : c.gridPen ? `<em class="penb">+${c.gridPen} GRID</em>` : ''}<span class="qt">${c.pos === 1 && c.q != null ? Sim.fmtLap(c.q) : c.qgap != null ? (c.qgap < 0 ? '−' : '+') + Math.abs(c.qgap).toFixed(3) : 'NO TIME'}</span>${tyreDot(c.tyre, 16)}</div>`; }).join('')}</div></section>
     <section class="panel"><h4>${v.kind === 'sprint' ? 'SPRINT: ' : ''}START TYRES &amp; FUEL</h4>
       ${mine.length ? mine.sort((a, b) => a.pos - b.pos).map((c) => { const need = v.laps * 1.5, f = c.fuel ?? need + 0.5, diff = f - need; return `<div class="drv" style="--c:${s.teams[c.ti].color}"><b>P${c.pos} ${esc(c.name)} <small>OVR ${c.ovr}${c.home ? ' · 🏠 HOME' : ''}</small></b><div class="tyrebig">${Object.keys(TYRES).map((k) => `<button class="tb-${k} ${c.tyre === k ? 'on' : ''}" data-tyre="${k}" data-car="${c.id}" data-seat="${c.seat}">${k}</button>`).join('')}</div>
         ${c.comp && c.comp.w ? `<div class="kv"><span>POWER UNIT</span><b class="${c.comp.max >= 95 ? 'bad' : c.comp.max >= 75 ? 'gold' : ''}">MOST WORN PART ${c.comp.max}% · ${Sim.COMP_MODES[c.comp.mode].name.toUpperCase()} MODE${c.comp.power ? ` · ⚡ +${c.comp.power} POWER` : ''}${c.comp.risk > 0.02 ? ` · ${Math.round(c.comp.risk * 100)}% FAILURE RISK` : ''}</b></div>` : ''}
@@ -2476,7 +2495,7 @@ function renderLive() {
       <main class="stage">
         <canvas id="map"></canvas>
         <div class="hud2" id="hud"></div>
-        <div class="camctl"><button data-cam="out" title="Zoom out">−</button><button data-cam="in" title="Zoom in">+</button><button data-cam="me">MY CAR</button><button data-cam="tv">TV</button><button data-cam="leader">LEADER</button><button data-cam="fit">TRACK</button></div>
+        <div class="camctl"><button data-cam="out" title="Zoom out">−</button><button data-cam="in" title="Zoom in">+</button><button data-cam="me">MY CAR</button><button data-cam="tv">TV</button><button data-cam="leader">LEADER</button><button data-cam="fit">TRACK</button><button class="fsb" data-fs="1" title="Full screen, sideways">⛶</button></div>
         <div class="camlabel" id="camlabel" hidden></div>
         <canvas id="mini"></canvas>
         <div class="lights" id="lights" hidden></div><div class="banner" id="banner"></div>
@@ -2489,7 +2508,9 @@ function renderLive() {
       </aside>
     </div>`;
     $('#chat').onkeydown = (e) => { if (e.key === 'Enter' && e.target.value.trim()) { act({ t: 'chat', text: e.target.value }); e.target.value = ''; } };
+    if (window.matchMedia && matchMedia('(max-width: 860px), (orientation: landscape) and (max-height: 520px)').matches) { const bt = $('#battles'), lv = root.querySelector('.live'); if (bt && lv) lv.insertBefore(bt, lv.querySelector('.side')); }
     bindMapInput($('#map'));
+    sidewaysHint();
   }
   document.querySelectorAll('[data-gapmode]').forEach((b) => b.classList.toggle('on', b.dataset.gapmode === App.gapMode));
   const tr = TRACKS[v.ti], t = viewT();
@@ -3230,7 +3251,7 @@ document.addEventListener('pointerdown', (e) => {
   handlePress(b, e);
 });
 // a BOX button that has just appeared or moved (a line popped in above it) can't be hit by accident
-const BOXPOS = new Map();
+const BOXPOS = new Map(), TABBAR = { el: null, x: 0 };
 function watchBoxes() {
   const now = performance.now(), seen = new Set();
   document.querySelectorAll('.live [data-box]').forEach((b) => {
@@ -3239,6 +3260,15 @@ function watchBoxes() {
     if (!o || Math.abs(o.y - r.top) > 3 || Math.abs(o.x - r.left) > 3) BOXPOS.set(k, { x: r.left, y: r.top, at: now });
   });
   for (const k of BOXPOS.keys()) if (!seen.has(k)) BOXPOS.delete(k);
+  // phones: the HQ tab bar scrolls sideways. When the screen is redrawn, put it back where it was and keep the open tab in view.
+  const tb = document.querySelector('.tabbar');
+  if (tb && tb !== TABBAR.el) {
+    TABBAR.el = tb;
+    tb.scrollLeft = TABBAR.x;
+    const on = tb.querySelector('button.on');
+    if (on && (on.offsetLeft < tb.scrollLeft || on.offsetLeft + on.offsetWidth > tb.scrollLeft + tb.clientWidth)) tb.scrollLeft = Math.max(0, on.offsetLeft - 8);
+    tb.addEventListener('scroll', () => { TABBAR.x = tb.scrollLeft; }, { passive: true });
+  }
   requestAnimationFrame(watchBoxes);
 }
 requestAnimationFrame(watchBoxes);
@@ -3332,6 +3362,7 @@ function handlePress(b, e) {
     if (L.includes(id)) L.splice(L.indexOf(id), 1); else if (L.length < 6) L.push(id); else toast('Up to 6 drivers. Tap one to remove it first.');
     renderLive(); return;
   }
+  if (d.fs) { goLandscape(); return; }
   if (d.cmpref) { App.cmpRef = d.cmpref; renderLive(); return; }
   if (d.cmpmine) { App.cmpMine = +d.cmpmine; renderLive(); return; }
   if (d.cmpclear) { App.cmp = []; renderLive(); return; }

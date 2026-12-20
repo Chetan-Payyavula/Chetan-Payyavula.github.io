@@ -422,8 +422,14 @@ button.pitbox:hover { background: #151518; } button.pitbox:disabled { opacity: .
   .ib { width: 38px; height: 38px; }
   .lobby, .grid2, .grid21, .grid3, .pre { grid-template-columns: 1fr; }
   .tabbar { gap: 4px; padding-left: 6px; padding-right: 6px; }
-  .tabbar { grid-template-columns: repeat(14, 84px); }
-  .tabbar button { font-size: .64rem; padding: 12px 1px; letter-spacing: 0; }
+  .tabbar { display: flex; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scroll-snap-type: x proximity; scrollbar-width: none; }
+  .tabbar::-webkit-scrollbar { display: none; }
+  .tabbar button { flex: 0 0 auto; min-width: 84px; font-size: .64rem; padding: 12px 8px; letter-spacing: 0; scroll-snap-align: start; white-space: nowrap; }
+  .stage { height: 82vw; min-height: 330px; }
+  .live > .battles { position: static; width: auto; margin: 0; order: 1; border-left-width: 3px; }
+  .srow2 { grid-template-columns: 40px repeat(3, minmax(0, 1fr)); } .srow2 button { font-size: .66rem; padding: 9px 1px; }
+  .dfstats { grid-template-columns: repeat(3, minmax(0, 1fr)); font-size: .56rem; } .dfstats .mbar { min-width: 0; flex: 1; } .dfstats span { flex-wrap: wrap; gap: 2px; }
+  .cls { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; white-space: nowrap; font-size: .78rem; } .cls td, .cls th { padding: 7px 6px; }
   .st.sk { grid-template-columns: 1fr 60px 30px 44px; } .part.staff { grid-template-columns: 1fr 130px; } .spgrid { grid-template-columns: 1fr; }
   .cal { font-size: .72rem; } .cal td, .cal th { padding: 8px 5px; }
   .nwrow { grid-template-columns: 1fr; } .nextmap { width: 100%; }
@@ -534,7 +540,7 @@ button.pitbox:hover { background: #151518; } button.pitbox:disabled { opacity: .
 .rpcard .rpod { display: flex; align-items: center; gap: 10px; margin: 10px auto; width: 340px; font-size: 1rem; animation: rin .6s both; } .rpcard .rpod:nth-child(3) { animation-delay: .3s; } .rpcard .rpod:nth-child(4) { animation-delay: .6s; }
 .rpcard .rpod i { width: 5px; height: 22px; } .rpcard .rpod em { margin-left: auto; color: #aaa; font-style: normal; font-size: .8rem; } .rpcard .rfl { color: #c88cff; margin-top: 14px; }
 .specbtn { margin: 4px 0 8px; }
-.pred .predsel { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; } .pred .predsel label { display: grid; gap: 4px; font-size: .7rem; font-weight: 800; color: #aaa; } .pred .predsel .btn { grid-column: 1 / -1; }
+.pred .predsel { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; } .pred .predsel label { display: grid; gap: 4px; font-size: .7rem; font-weight: 800; color: #aaa; } .pred .predsel .btn { grid-column: 1 / -1; }
 .pred select { background: #121216; color: #fff; border: 1px solid #333; padding: 7px; font: inherit; font-size: .78rem; } .pred h5, .predres h5 { margin: 10px 0 4px; font-size: .7rem; letter-spacing: .08em; color: #c88cff; }
 .charts canvas { width: 100%; height: 380px; display: block; background: #0d0d10; margin-top: 8px; cursor: pointer; } .charts .tabs { display: flex; gap: 6px; flex-wrap: wrap; } .charts .tabs button { background: #1a1a20; border: 0; color: #aaa; padding: 7px 12px; font: inherit; font-weight: 800; font-size: .72rem; cursor: pointer; } .charts .tabs button.on { background: var(--red); color: #fff; }
 .acad .mbar { display: block; height: 5px; background: #222; margin-top: 5px; max-width: 320px; } .acad .mbar i { display: block; height: 100%; background: linear-gradient(90deg, #2a7fff, #16c25a); }
@@ -642,6 +648,31 @@ button.pitbox:hover { background: #151518; } button.pitbox:disabled { opacity: .
 .awards .kv b { color: #ffd400; }
 .crash { position: fixed; inset: 0; z-index: 999; background: #0b0b0f; display: grid; place-items: center; } .crash .cbx { max-width: 520px; text-align: center; display: flex; flex-direction: column; gap: 10px; padding: 20px; } .crash p { color: #ccc; word-break: break-word; }
 .camlabel, .tv, .banner, .battles h5 { pointer-events: none; }
+
+/* phones */
+.fsb { display: none; }
+@media (pointer: coarse) { .camctl .fsb { display: inline-block; font-size: 1rem; padding: 4px 9px; } }
+.pred select { width: 100%; min-width: 0; }
+/* phones turned sideways: timing | map | controls side by side, like on a laptop */
+@media (orientation: landscape) and (max-height: 520px) {
+  body { font-size: 12px; }
+  .live { display: grid; grid-template-columns: 204px minmax(0, 1fr) 270px; grid-template-rows: minmax(0, 1fr) auto; height: 100vh; height: 100dvh; }
+  .live > .tower { grid-column: 1; grid-row: 1 / 3; order: 0; overflow-y: auto; }
+  .live > .stage { grid-column: 2; grid-row: 1; height: auto; min-height: 0; max-height: none; }
+  .live > .battles { grid-column: 2; grid-row: 2; position: static; width: auto; margin: 0; max-height: 84px; overflow-y: auto; font-size: .62rem; padding: 3px 6px; }
+  .live > .side { grid-column: 3; grid-row: 1 / 3; order: 0; overflow-y: auto; }
+  .tr { grid-template-columns: 20px 4px 32px minmax(0, 1fr) 44px 22px; height: 25px; gap: 4px; padding: 0 4px 0 2px; font-size: .68rem; } .tr .p { font-size: .78rem; } .tr .gp, .tr .ty { font-size: .64rem; } .tr .cb { height: 16px; }
+  .twh { padding: 4px; gap: 4px; flex-wrap: wrap; } .twh .ib { width: 30px; height: 30px; font-size: .9rem; } .twh .ib.wide { width: auto; font-size: .56rem; padding: 0 6px; } .twh .room { font-size: .6rem; }
+  .hud2 { top: 4px; left: 4px; right: 4px; gap: 4px; } .lapbox { min-width: 64px; padding: 3px 6px; } .lapbox b { font-size: 1rem; } .flag { min-width: 76px; font-size: .58rem; padding: 3px 5px; } .spd button, .spd span { padding: 4px 5px; font-size: .62rem; }
+  .camctl { right: 4px; bottom: 4px; gap: 3px; } .camctl button { padding: 5px 7px; font-size: .62rem; }
+  .ticker { left: 6px; right: 6px; bottom: 38px; } .ticker div { font-size: .64rem; padding: 3px 6px; }
+  .camlabel { top: 42px; font-size: .64rem; }
+  .tv { top: 42px; right: 4px; transform: scale(.78); transform-origin: top right; }
+  .lights { top: 44px; } .lights i { width: 18px; height: 18px; }
+  .sidetabs { padding: 4px; } .sidetabs button { padding: 6px 4px; font-size: .62rem; }
+  .side .pitbox b { font-size: 1.1rem; } .side .pitbox { padding: 6px; }
+  .tabbar { padding-top: 4px; padding-bottom: calc(4px + env(safe-area-inset-bottom)); } .tabbar button { padding: 8px 8px; }
+}
 </style>
 </head>
 <body>
@@ -650,8 +681,8 @@ button.pitbox:hover { background: #151518; } button.pitbox:disabled { opacity: .
 <div id="busy" hidden></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script>if (typeof Peer === 'undefined') document.write('<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"><\/script>');</script>
-<script src="tracks.js?v=20261220152234"></script>
-<script src="sim.js?v=20261220152234"></script>
-<script src="app.js?v=20261220152234"></script>
+<script src="tracks.js?v=20261220161107"></script>
+<script src="sim.js?v=20261220161107"></script>
+<script src="app.js?v=20261220161107"></script>
 </body>
 </html>
