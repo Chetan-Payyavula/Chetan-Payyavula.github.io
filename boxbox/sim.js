@@ -557,7 +557,7 @@ function resignTalk(G, ti, code) {
   const t = G.teams[ti], k = (G.talks || []).findIndex((x) => x.code === code && x.from === ti), d = t && t.drivers.find((x) => x.code === code);
   if (k < 0 || !d) return { ok: false, why: 'No talks to deal with.' };
   const fee = resignCost(d); if (t.money < fee) return { ok: false, why: 'Not enough money.' };
-  t.money = +(t.money - fee).toFixed(1); d.contract = { ...(d.contract || {}), years: Math.max(2, ((d.contract || {}).years || 1) + 1), salary: +(salaryOf(d) * 1.3).toFixed(2) };
+  t.money = +(t.money - fee).toFixed(1); d.contract = { ...(d.contract || {}), years: Math.max(2, ((d.contract || {}).years || 1) + 1), salary: +(salaryOf(d) * 1.3).toFixed(2), signed: true };
   d.morale = 'high'; d.moraleRaces = 2; G.talks.splice(k, 1);
   news(G, 'CONTRACT', `${d.name} commits his future to ${t.name}`, 'A new, bigger deal ends the rumours.');
   return { ok: true, fee };
@@ -568,7 +568,7 @@ function talksSeasonEnd(G) {                     // unresolved talks: he walks
     if (di < 0 || !to) continue;
     const d = t.drivers[di], wi = to.drivers[0].pace + to.drivers[0].quali < to.drivers[1].pace + to.drivers[1].quali ? 0 : 1, out = to.drivers[wi];
     const rep = (G.market || []).filter((m) => m.tier === 'F1').sort((a, b) => ovrOf(b) - ovrOf(a))[0];
-    to.drivers[wi] = { ...d, contract: { salary: salaryOf(d), years: 2 }, points: 0, wins: 0, podiums: 0 };
+    to.drivers[wi] = { ...d, contract: { salary: salaryOf(d), years: 2, signed: true }, points: 0, wins: 0, podiums: 0 };
     if (rep) { G.market.splice(G.market.indexOf(rep), 1); t.drivers[di] = { ...rep, contract: { salary: baseSalary(rep), years: 1 }, points: 0, wins: 0, podiums: 0 }; }
     else t.drivers[di] = { ...out, contract: { salary: salaryOf(out), years: 1 }, points: 0, wins: 0, podiums: 0 };
     (G.market = G.market || []).push({ ...out, contract: null });
@@ -920,7 +920,7 @@ function createMyTeam(G, o) {
   G.market = G.market.filter((d) => !codes.includes(d.code));             // off the market and into your cars
   const drivers = picked.map((x, k) => {
     const d = { ...x.d, tier: 'F1', points: 0, wins: 0, podiums: 0, trained: x.d.trained || 0, rookie: x.d.tier !== 'F1' || undefined };
-    d.contract = { salary: baseSalary(d), years: 2, no1: (o.no1 ?? 0) === k };
+    d.contract = { salary: baseSalary(d), years: 2, no1: (o.no1 ?? 0) === k, signed: true };
     return d;
   });
   const i = G.teams.length, base = { aero: MYTEAM_BASE, power: +(MYTEAM_BASE + E.power).toFixed(1), rel: Math.round(MYTEAM_BASE + E.rel) };
@@ -3082,7 +3082,7 @@ function promoteJunior(G, ti, ai, di) {
   const out = t.drivers[di];
   t.academy.splice(ai, 1);
   const salary = +baseSalary(j).toFixed(2);
-  t.drivers[di] = { ...j, tier: 'F1', points: 0, wins: 0, podiums: 0, trained: j.trained || 0, contract: { salary, years: 2, no1: false }, rookie: true };
+  t.drivers[di] = { ...j, tier: 'F1', points: 0, wins: 0, podiums: 0, trained: j.trained || 0, contract: { salary, years: 2, no1: false, signed: true }, rookie: true };
   (G.market = G.market || []).push({ ...out, contract: null });
   feed(G, `🎓 PROMOTED: ${j.name} steps up from the ${t.name} academy to a race seat, replacing ${out.name}.`, 'sc');
   return { in: j.name, out: out.name };
@@ -3686,6 +3686,7 @@ function ageAndRetire(G) {
   }
   const gone = [];
   for (const t of G.teams) t.drivers.forEach((d, i) => {
+    if (d.contract && d.contract.signed && d.contract.years > 0) return;   // he signed a contract: he sees it out, whatever his age
     const ovr = ovrOf(d), p = d.age >= 35 ? 0.18 + (d.age - 35) * 0.13 + (ovr < 86 ? 0.15 : 0) : d.age >= 32 && ovr < 83 ? 0.25 : 0;
     if (Math.random() >= p) return;
     G.market = G.market || [];
@@ -3765,8 +3766,8 @@ function offerContract(G, ti, target, offer) {
     t.money = +(t.money - offer.bonus).toFixed(1);
     t.spentRound = +((t.spentRound || 0) + offer.bonus).toFixed(1);
     d.rejected = 0;
-    if (src.i === ti) { d.contract = { years: offer.years, salary: offer.salary, no1: offer.no1 }; return { ok: true, p, msg: `${d.name} signs a new ${offer.years}-year deal with ${t.name}.` }; }
-    (t.incoming = t.incoming || []).push({ from: src.i, di: target.di, name: d.name, seat: offer.seat ?? 1, contract: { years: offer.years, salary: offer.salary, no1: offer.no1 } });
+    if (src.i === ti) { d.contract = { years: offer.years, salary: offer.salary, no1: offer.no1, signed: true }; return { ok: true, p, msg: `${d.name} signs a new ${offer.years}-year deal with ${t.name}.` }; }
+    (t.incoming = t.incoming || []).push({ from: src.i, di: target.di, name: d.name, seat: offer.seat ?? 1, contract: { years: offer.years, salary: offer.salary, no1: offer.no1, signed: true } });
     return { ok: true, p, msg: `${d.name} signs for ${t.name} from next season!` };
   }
   d.rejected = (d.rejected || 0) + 1;
@@ -3780,7 +3781,7 @@ function contractsSeasonEnd(G) {
       const src = G.teams[inc.from], idx = src.drivers.findIndex((x) => x.name === inc.name);
       if (idx < 0) continue;
       const mover = src.drivers[idx], leaving = t.drivers[inc.seat];
-      mover.contract = inc.contract;
+      mover.contract = { ...inc.contract, signed: true };
       t.drivers[inc.seat] = mover;
       src.drivers[idx] = { ...leaving, contract: { years: 1 + Math.floor(Math.random() * 2), salary: baseSalary(leaving) } };   // swap: your driver goes the other way
       G.news = [{ r: 0, gp: 'Transfer', tag: 'TRANSFER', title: `${mover.name} joins ${t.name}`, body: `${leaving.name} heads the other way to ${src.name}.`, at: Date.now() }, ...(G.news || [])];
@@ -3794,7 +3795,7 @@ function contractsSeasonEnd(G) {
     G.market.sort((a, b) => ovrOf(b) - ovrOf(a));
     const nd = G.market.shift();
     G.market.push({ ...d, contract: null });
-    t.drivers[i] = { ...nd, contract: { years: 2, salary: baseSalary(nd) } };
+    t.drivers[i] = { ...nd, contract: { years: 2, salary: baseSalary(nd), signed: true } };
     G.news = [{ r: 0, gp: 'Transfer', tag: 'TRANSFER', title: `${nd.name} replaces ${d.name} at ${t.name}`, body: 'Silly season strikes again.', at: Date.now() }, ...(G.news || [])];
   });
 }
@@ -3911,7 +3912,7 @@ function signDriver(G, ti, di, from) {
     G.market.sort((a, b) => ovrOf(b) - ovrOf(a));
     src.drivers[from.di] = G.market.shift() || { ...out };
   }
-  t.drivers[di] = { ...incoming, points: incoming.points || 0, trained: incoming.trained || 0 };
+  t.drivers[di] = { ...incoming, points: incoming.points || 0, trained: incoming.trained || 0, contract: { ...(incoming.contract || { salary: baseSalary(incoming) }), years: Math.max(2, (incoming.contract || {}).years || 0), signed: true } };
   G.market.push({ ...out });
   return { in: incoming.name, out: out.name, fee };
 }
