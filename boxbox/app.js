@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261221141034';
+const BUILD = '20261221153900';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -330,7 +330,7 @@ function changed() { save(); broadcast(); render(); }
 
 function snapshot() {
   const G = App.G;
-  if (G.phase !== 'race' && G.phase !== 'quali' && G.phase !== 'prerace') { try { Sim.fixTrophies(G); Sim.midAwards(G); } catch (e) { /* never block the game */ } }
+  if (G.phase !== 'race' && G.phase !== 'quali' && G.phase !== 'prerace') { try { Sim.fixTrophies(G); Sim.midAwards(G); } catch (e) { /* never block the game */ } try { Sim.fixTitles(G); } catch (e) { /* never block the game */ } }
   return {
     phase: G.phase, code: G.code, online: App.online, round: G.round, calendar: G.calendar, settings: G.settings,
     players: G.players, ready: G.ready, feed: G.feed.slice(G.phase === 'race' || G.phase === 'quali' ? -16 : -40), results: G.results, history: G.history,
@@ -2107,7 +2107,8 @@ function hqStats(t) {
 function hqHall() {
   const s = S(), hof = s.hof || [], m = s.meta || {};
   const tally = {};
-  for (const e of hof) for (const p of e.players || []) {
+  const ppl = (e) => (e.players || []).filter((p, i, a) => p.pos && a.findIndex((q) => q.pos && q.name === p.name) === i);
+  for (const e of hof) for (const p of ppl(e)) {
     const x = (tally[p.name] = tally[p.name] || { name: p.name, seasons: 0, wcc: 0, wdc: 0, best: 99 });
     x.seasons++; if (p.pos) x.best = Math.min(x.best, p.pos);
     if (e.cons.owner === p.name) x.wcc++; if (e.champ.owner === p.name) x.wdc++;
@@ -2118,7 +2119,7 @@ function hqHall() {
     ${hof.map((e) => `<section class="panel hofe"><h4>${e.year} · SEASON ${e.season} <small>${new Date(e.at).toLocaleDateString()}</small></h4>
       <div class="kv"><span>🏆 DRIVERS' CHAMPION</span><b><i class="sw" style="background:${e.champ.color}"></i>${esc(e.champ.name)} <small>${esc(e.champ.team)}${e.champ.owner ? ` · ${esc(e.champ.owner)}` : ''} · ${e.champ.pts} PTS</small></b></div>
       <div class="kv"><span>🏆 CONSTRUCTORS' CHAMPION</span><b><i class="sw" style="background:${e.cons.color}"></i>${esc(e.cons.team)} <small>${e.cons.owner ? esc(e.cons.owner) + ' · ' : ''}${e.cons.pts} PTS</small></b></div>
-      ${(e.players || []).length ? `<div class="kv"><span>PLAYERS</span><b>${e.players.map((p) => `${esc(p.name)} P${p.pos || '-'}`).join(' · ')}</b></div>` : ''}
+      ${ppl(e).length ? `<div class="kv"><span>PLAYERS</span><b>${ppl(e).map((p) => `${esc(p.name)} P${p.pos || '-'}`).join(' · ')}</b></div>` : ''}
       <div class="kv"><span>AWARDS</span><small>${(e.awards || []).map((a) => `${esc(a.title)}: <b>${esc(a.who)}</b>`).join(' · ')}</small></div></section>`).join('')}
     ${(m.retired || []).length ? `<section class="panel"><h4>LEGENDS WHO RETIRED IN THIS CAREER</h4>${m.retired.map((x) => `<div class="kv"><span>${esc(x.name)} <small>${x.age} · last drove for ${esc(x.team)}</small></span><b>${x.titles ? `${x.titles}× CHAMPION · ` : ''}${x.wins} WINS · ${x.pts} PTS</b></div>`).join('')}</section>` : ''}`;
 }
