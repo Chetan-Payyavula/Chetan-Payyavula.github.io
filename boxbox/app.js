@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261221153900';
+const BUILD = '20261221155152';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -1873,8 +1873,8 @@ function hqCar(t) {
       <div class="avail">AVAILABLE BALANCE <b>${money(t.money)}</b> · BUDGET CAP USED <b class="${(t.capCar || 0) > capC(t) * 0.85 ? 'bad' : ''}">${money(t.capCar || 0)} / ${money(capC(t))}</b></div>
       <p class="hint">Every part costs more at each level, and every purchase (${t.bought || 0} so far this season) makes the next one 3% dearer.${t.staff.td ? ` Your Technical Director takes ${t.staff.td * 5}% off.` : ''}</p>
       <h4 style="margin-top:18px">NEXT SEASON'S CAR</h4>
-      <div class="part"><div class="pn"><b>INVEST IN ${(S().season || 1) + 1}</b><small>No help this year, but much stronger than a normal upgrade: each step is +3 aero AND +3 power when next season starts, up to 5 steps. A new season wipes out 70% of this year's upgrades; you keep 30%. Outside the budget cap.</small></div>
-        <div class="pb">${bar(t.nextCar || 0, 0, 5)}<small>STEP ${t.nextCar || 0} / 5 · +${(t.nextCar || 0) * 3} AERO/POWER BANKED</small></div>
+      <div class="part"><div class="pn"><b>INVEST IN ${(S().season || 1) + 1}</b><small>No help this year: each step is +1 aero AND +1 power when next season starts, up to 5 steps. A new season wipes out 70% of this year's upgrades (you keep 30%); the fund comes on top of that. Outside the budget cap.</small></div>
+        <div class="pb">${bar(t.nextCar || 0, 0, 5)}<small>STEP ${t.nextCar || 0} / 5 · +${(t.nextCar || 0)} AERO/POWER BANKED</small></div>
         <button class="btn red" data-invest="1" data-seat="${t.seat}" ${(t.nextCar || 0) >= 5 || t.money < Sim.nextCarCost(t) ? 'disabled' : ''}>${(t.nextCar || 0) >= 5 ? 'MAXED' : money(Sim.nextCarCost(t))}</button></div></section>
     <section class="panel"><h4>LEAGUE CAR RANKING</h4>${ranked.map((x, i) => `<div class="kv ${x.i === t.i ? 'meline' : ''}"><span>P${i + 1} <i class="sw" style="background:${x.color}"></i>${esc(x.name)}</span><b>${((x.aero + x.power) / 2).toFixed(1)}</b></div>`).join('')}
       <p class="hint">Power tracks reward the engine, twisty tracks reward aero. Gains shrink as your car gets closer to the limit (full gain up to 87, half at 92, almost nothing past 96). AI teams develop by buying parts under their own caps.</p></section>
