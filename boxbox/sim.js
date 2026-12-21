@@ -134,7 +134,27 @@ function applyRuleChanges(G) {
 // (McLaren $80M, Mercedes $84M, Red Bull and Ferrari $96M, Williams $98M rising to Cadillac $108M).
 // A season's rule change raises or cuts every team's cap by the same amount.
 const TEAM_CAP = [80, 84, 96, 96, 98, 99, 100, 102, 104, 106, 108];
-const CAP_NEXT = { base: 86, perPt: 3.5, max: 110 };                       // from season 2: caps set by the gap to the fastest car
+const CAP_NEXT = { base: 86, max: 160 };                                     // from season 2: base cap for the fastest car, and a ceiling
+// what a team would spend, at next season's prices (levels reset, its technical director's discount, +3% per part bought),
+// to bring its aero and power up to the leader's: whole parts only, always the cheapest per point of rating first.
+function catchUpCost(t, lead) {
+  const td = (t.staff && t.staff.td) || 0, lv = {}, v = { aero: t.aero, power: t.power };
+  let cost = 0, parts = 0;
+  for (let n = 0; n < 60; n++) {
+    let best = null;
+    for (const stat of ['aero', 'power']) {
+      if (v[stat] >= lead[stat] - 0.05) continue;                          // close enough: within a twentieth of a point
+      for (const k of Object.keys(UPGRADES)) {
+        const fx = UPGRADES[k].fx[stat]; if (!fx) continue;
+        const c = UPGRADES[k].base * Math.pow(1.22, lv[k] || 0) * (1 + 0.03 * parts) * (1 - 0.05 * td), g = devGain(v[stat], fx);
+        if (g > 0 && (!best || c / g < best.c / best.g)) best = { k, stat, c, g };
+      }
+    }
+    if (!best) break;
+    cost += best.c; v[best.stat] += best.g; lv[best.k] = (lv[best.k] || 0) + 1; parts++;
+  }
+  return { cost, parts };
+}
 const teamCap = (i, ruleCap) => (TEAM_CAP[i] ?? 100) + ((ruleCap ?? CAP_CAR) - CAP_CAR);
 // a save can carry its own per-team caps (G.teamCaps), set by the host; otherwise the default ladder
 const capCar = (G, t) => { const i = t ? t.i : 0, r = rule(G, 'capCar', CAP_CAR), b = (G && G.capNext && G.capNext[i]) || 0; return Math.round((G && G.teamCaps && G.teamCaps[i] != null ? G.teamCaps[i] + (r - CAP_CAR) : teamCap(i, r)) * (1 + b)); }, capDrv = (G) => rule(G, 'capDrv', CAP_DRV);
@@ -933,20 +953,23 @@ function startSeason(G, carry) {
   if (cal.length) G.settings.races = cal.length;
   G.round = 0;
   if (carry) {
-    // next season's car budget caps follow the gap to the fastest car at the end of this season: the fastest gets $86M,
-    // everyone else $3.5M more for every point of car rating (average of aero and power) they are behind, up to $110M.
-    // Cars that are close get almost the same cap; real stragglers get real help.
-    const carOvr = (t) => (t.aero + t.power) / 2, top = Math.max(...G.teams.map(carOvr));
-    G.teamCaps = G.teams.map((t) => Math.min(CAP_NEXT.max, Math.round(CAP_NEXT.base + CAP_NEXT.perPt * (top - carOvr(t)))));
-    G.capOrder = G.teams.slice().sort((a, b) => carOvr(b) - carOvr(a)).map((t) => ({ i: t.i, car: +carOvr(t).toFixed(1) }));
+    // next season's car budget caps: the fastest car's team gets the base cap; every other team gets the base plus what its own
+    // factory would spend, at next season's prices, buying the parts it needs to match the fastest car's aero and power
+    const carOvr = (t) => (t.aero + t.power) / 2, lead = G.teams.slice().sort((a, b) => carOvr(b) - carOvr(a))[0];
+    G.teamCaps = G.teams.map(() => CAP_NEXT.base);
+    G.capOrder = G.teams.slice().sort((a, b) => carOvr(b) - carOvr(a)).map((t) => {
+      const need = t === lead ? { cost: 0, parts: 0 } : catchUpCost(t, lead);
+      G.teamCaps[t.i] = Math.min(CAP_NEXT.max, Math.round(CAP_NEXT.base + need.cost));
+      return { i: t.i, car: +carOvr(t).toFixed(1), parts: need.parts, need: +need.cost.toFixed(1) };
+    });
   }
   if (carry) { G.season = (G.season || 1) + 1; contractsSeasonEnd(G); ageAndRetire(G); } else { G.season = 1; G.seasonPrize = null; G.news = []; G.hall = G.hall || []; }
   G.awards = null; G.dotd = null; G.press = null; G.deals = []; G.retired = carry ? G.retired || [] : [];
   G.capNext = carry ? G.capBoost || {} : {}; G.capBoost = {};                 // last season's ADUO raises this season's caps
   if (carry) talksSeasonEnd(G);
   if (carry && G.capOrder) {                                       // after this season's rule changes and ADUO help: the caps teams actually get
-    const rc = rule(G, 'capCar', CAP_CAR) - CAP_CAR, list = G.capOrder.map((x) => `${G.teams[x.i].name} (car ${x.car}) $${capCar(G, G.teams[x.i])}M`).join(' · ');
-    G.news = [{ r: 0, gp: `Season ${G.season}`, tag: 'BUDGET CAP', title: `Season ${G.season} car budget caps set by last year's pace`, body: `The fastest car gets $${CAP_NEXT.base}M, everyone else $${CAP_NEXT.perPt}M more for each point of car rating behind it${rc ? `, then this season's rules ${rc > 0 ? 'add' : 'take off'} $${Math.abs(rc)}M each` : ''}${Object.keys(G.capNext || {}).length ? ', plus ADUO help for the strugglers' : ''}: ${list}.`, at: Date.now() }, ...(G.news || [])];
+    const rc = rule(G, 'capCar', CAP_CAR) - CAP_CAR, list = G.capOrder.map((x) => `${G.teams[x.i].name} (car ${x.car}${x.parts ? `, ${x.parts} part${x.parts > 1 ? 's' : ''} behind = $${x.need}M` : ', the benchmark'}) $${capCar(G, G.teams[x.i])}M`).join(' · ');
+    G.news = [{ r: 0, gp: `Season ${G.season}`, tag: 'BUDGET CAP', title: `Season ${G.season} car budget caps set by last year's pace`, body: `The fastest car's team gets $${CAP_NEXT.base}M. Everyone else gets $${CAP_NEXT.base}M plus what their own factory needs to buy the parts to catch that car${rc ? `, then this season's rules ${rc > 0 ? 'add' : 'take off'} $${Math.abs(rc)}M each` : ''}${Object.keys(G.capNext || {}).length ? ', plus ADUO help for the strugglers' : ''}: ${list}.`, at: Date.now() }, ...(G.news || [])];
   }
   G.launch = carry ? G.season : null; G.grudges = (G.grudges || []).filter(() => false); G.gcount = {}; G.feuds = []; G.midAwards = null;
   for (const t of G.teams) { t.board = Math.round(rnd(90, 100)); t.boardWarned = false; t.aduo = false; t.frozen = false; t.rookieRaces = 0; t.dsqSeason = false; t.rookieRun = null; t.swaps = []; t.failed = []; t.drivers.forEach((d) => { d.sl = Math.floor((d.sl || 0) / 2); }); }
