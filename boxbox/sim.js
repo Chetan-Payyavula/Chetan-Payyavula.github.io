@@ -3449,7 +3449,7 @@ function rateDrivers(G, rows) {
     const before = ovrOf(d);
     if (d.rform >= 5 && (d.gainS || 0) < 3) {
       const k = quali > race && quali > 0.5 ? 'quali' : pick(['pace', 'craft', 'cons', 'tyre']);
-      d[k] = Math.min(98, d[k] + 1); d.gainS = (d.gainS || 0) + 1; d.rform -= 5;
+      d[k] = Math.max(d[k], Math.min(98, d[k] + 1)); d.gainS = (d.gainS || 0) + 1; d.rform -= 5;   // form lifts a skill to 98 at most, and never lowers one already higher
       (d.rateLog = d.rateLog || []).push({ r: G.round + 1, k, v: 1 });
     } else if (d.rform <= -5 && (d.lossS || 0) < 3) {
       const k = pick(['cons', 'pace', 'craft']);
