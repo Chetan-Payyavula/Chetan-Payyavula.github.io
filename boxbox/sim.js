@@ -2754,7 +2754,7 @@ function makeNews(G, R, rows) {
 }
 
 /* ---------------- liveries ---------------- */
-const LIVERY_PATTERNS = ['classic', 'stripes', 'split', 'chevron', 'fade', 'band', 'sash', 'pinstripe', 'halves', 'arrow', 'lightning', 'checker', 'tricolour', 'flames', 'gulf', 'carbon'];
+const LIVERY_PATTERNS = ['classic', 'stripes', 'split', 'chevron', 'fade', 'band', 'sash', 'pinstripe', 'halves', 'arrow', 'lightning', 'checker', 'tricolour', 'flames', 'gulf', 'carbon', 'wave', 'diamond', 'stars', 'camo', 'retro', 'splatter'];
 const LIVERY_FINISH = ['gloss', 'matte', 'chrome', 'pearl'];
 function setLivery(G, ti, L) {
   const t = G.teams[ti], hex = (x) => /^#[0-9a-f]{6}$/i.test(x);

@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261221155152';
+const BUILD = '20261221161146';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -831,6 +831,15 @@ function drawCarShape(ctx, x, y, ang, L, t, me, st = {}) {
     if (pat === 'flames') { ctx.fillStyle = acc; ctx.beginPath(); ctx.moveTo(0.3 * L, 0); for (let k = 0; k <= 8; k++) { const xx = 0.3 * L - k * 0.08 * L, yy = (k % 2 ? 0.16 : 0.06) * L; ctx.lineTo(xx, -yy); } for (let k = 8; k >= 0; k--) { const xx = 0.3 * L - k * 0.08 * L, yy = (k % 2 ? 0.16 : 0.06) * L; ctx.lineTo(xx, yy); } ctx.closePath(); ctx.fill(); ctx.fillStyle = acc2; ctx.beginPath(); ctx.moveTo(0.22 * L, 0); for (let k = 0; k <= 6; k++) ctx.lineTo(0.22 * L - k * 0.08 * L, -(k % 2 ? 0.08 : 0.03) * L); for (let k = 6; k >= 0; k--) ctx.lineTo(0.22 * L - k * 0.08 * L, (k % 2 ? 0.08 : 0.03) * L); ctx.closePath(); ctx.fill(); }
     if (pat === 'gulf') { ctx.fillStyle = acc; ctx.fillRect(-0.18 * L, -0.2 * L, 0.2 * L, 0.4 * L); ctx.fillStyle = acc2; ctx.fillRect(-0.12 * L, -0.2 * L, 0.08 * L, 0.4 * L); ctx.fillRect(0.12 * L, -0.014 * L, 0.33 * L, 0.028 * L); }
     if (pat === 'carbon') { ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(X0, -0.2 * L, W, 0.4 * L); ctx.strokeStyle = 'rgba(255,255,255,.07)'; ctx.lineWidth = Math.max(0.5, L * 0.004); for (let k = -20; k < 20; k++) { ctx.beginPath(); ctx.moveTo(k * 0.03 * L, -0.2 * L); ctx.lineTo(k * 0.03 * L + 0.4 * L, 0.2 * L); ctx.stroke(); } ctx.fillStyle = acc; ctx.fillRect(X0, -0.012 * L, W, 0.024 * L); }
+    if (pat === 'wave' || pat === 'stars' || pat === 'camo' || pat === 'splatter') {
+      let sd = { wave: 3, stars: 7, camo: 11, splatter: 19 }[pat]; const rn = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
+      if (pat === 'wave') { for (const [c, w, o] of [[acc, 0.05, 0], [acc2, 0.014, 0]]) { ctx.fillStyle = c; ctx.beginPath(); for (let k = 0; k <= 40; k++) { const xx = X0 + (W * k) / 40; ctx.lineTo(xx, (Math.sin(k / 40 * Math.PI * 3) * 0.07 + o - w / 2) * L); } for (let k = 40; k >= 0; k--) { const xx = X0 + (W * k) / 40; ctx.lineTo(xx, (Math.sin(k / 40 * Math.PI * 3) * 0.07 + o + w / 2) * L); } ctx.closePath(); ctx.fill(); } }
+      if (pat === 'stars') { ctx.fillStyle = acc2; ctx.fillRect(0.12 * L, -0.012 * L, 0.33 * L, 0.024 * L); ctx.fillStyle = acc; for (let k = 0; k < 16; k++) { const cx = -0.38 * L + rn() * 0.72 * L, cy = (rn() - 0.5) * 0.26 * L, r = (0.012 + rn() * 0.014) * L; ctx.beginPath(); for (let q = 0; q < 10; q++) { const a = (q * Math.PI) / 5 - Math.PI / 2, rr2 = q % 2 ? r * 0.45 : r; ctx.lineTo(cx + Math.cos(a) * rr2, cy + Math.sin(a) * rr2); } ctx.closePath(); ctx.fill(); } }
+      if (pat === 'camo') { for (let k = 0; k < 22; k++) { ctx.fillStyle = k % 2 ? acc : acc2; ctx.beginPath(); ctx.ellipse(-0.42 * L + rn() * 0.9 * L, (rn() - 0.5) * 0.3 * L, (0.03 + rn() * 0.04) * L, (0.015 + rn() * 0.025) * L, rn() * 3, 0, Math.PI * 2); ctx.fill(); } }
+      if (pat === 'splatter') { for (let k = 0; k < 40; k++) { ctx.fillStyle = k % 3 ? acc : acc2; ctx.beginPath(); ctx.arc(-0.42 * L + rn() * 0.9 * L, (rn() - 0.5) * 0.3 * L, (0.004 + rn() * rn() * 0.03) * L, 0, Math.PI * 2); ctx.fill(); } }
+    }
+    if (pat === 'diamond') { ctx.fillStyle = acc; const q = 0.045 * L; for (let i = 0; i < 6; i++) for (let j = -3; j <= 3; j++) { const cx = -0.38 * L + i * q * 1.1 + (j % 2 ? q * 0.55 : 0), cy = j * q * 0.8; ctx.beginPath(); ctx.moveTo(cx, cy - q * 0.4); ctx.lineTo(cx + q * 0.4, cy); ctx.lineTo(cx, cy + q * 0.4); ctx.lineTo(cx - q * 0.4, cy); ctx.closePath(); ctx.fill(); } ctx.fillStyle = acc2; ctx.fillRect(0.0, -0.012 * L, 0.45 * L, 0.024 * L); }
+    if (pat === 'retro') { ctx.fillStyle = acc; ctx.fillRect(-0.16 * L, -0.2 * L, 0.07 * L, 0.4 * L); ctx.fillStyle = acc2; for (const x of [-0.08, -0.05, -0.2]) ctx.fillRect(x * L, -0.2 * L, 0.018 * L, 0.4 * L); ctx.fillStyle = acc; ctx.fillRect(0.12 * L, -0.03 * L, 0.33 * L, 0.018 * L); ctx.fillRect(0.12 * L, 0.012 * L, 0.33 * L, 0.018 * L); }
     if (pat === 'band') { ctx.fillStyle = acc; ctx.fillRect(-0.22 * L, -0.2 * L, 0.16 * L, 0.4 * L); ctx.fillStyle = acc2; ctx.fillRect(-0.06 * L, -0.2 * L, 0.03 * L, 0.4 * L); ctx.fillRect(0.12 * L, -0.012 * L, 0.33 * L, 0.024 * L); }
     ctx.restore();
   }
@@ -2204,10 +2213,93 @@ const LIVERY_PRESETS = [
   { name: 'Midnight Neon', pattern: 'stripes', body: '#0d0d1a', accent: '#00f0ff', accent2: '#ff2bd6' },
   { name: 'Sky & Sunset', pattern: 'fade', body: '#3aa0ff', accent: '#ff8a3d', accent2: '#ffd23f' },
   { name: 'Racing Green', pattern: 'band', body: '#0b4d2c', accent: '#f2e8c9', accent2: '#c9a34e' },
-  { name: 'Chrome Arrow', pattern: 'chevron', body: '#c9ced6', accent: '#1a1a1a', accent2: '#e10600' },
+  { name: 'Chrome Arrow', pattern: 'chevron', body: '#c9ced6', accent: '#1a1a1a', accent2: '#e10600', finish: 'chrome' },
   { name: 'Carbon Black', pattern: 'split', body: '#121212', accent: '#2b2b2b', accent2: '#ffd400' },
   { name: 'Tropical', pattern: 'fade', body: '#00b38a', accent: '#ffe14d', accent2: '#ff4f8b' },
+  { name: 'Ocean Wave', pattern: 'wave', body: '#0a2a5c', accent: '#2fd6ff', accent2: '#ffffff' },
+  { name: 'Starfield', pattern: 'stars', body: '#0b0b24', accent: '#ffe14d', accent2: '#7b5cff', finish: 'pearl' },
+  { name: 'Urban Camo', pattern: 'camo', body: '#3a3f44', accent: '#5c6268', accent2: '#1d2124', finish: 'matte' },
+  { name: 'Desert Camo', pattern: 'camo', body: '#c2a679', accent: '#8a6f45', accent2: '#e6d2a8', finish: 'matte' },
+  { name: 'Paint Splash', pattern: 'splatter', body: '#f4f4f6', accent: '#ff2bd6', accent2: '#00c2ff' },
+  { name: 'Diamond Pearl', pattern: 'diamond', body: '#f2eef7', accent: '#c7b8e6', accent2: '#5b3fa8', finish: 'pearl' },
+  { name: '70s Retro', pattern: 'retro', body: '#f2e8c9', accent: '#d9481c', accent2: '#2a5a8a' },
+  { name: 'Lava', pattern: 'flames', body: '#1a0c08', accent: '#ff5a1f', accent2: '#ffd23f' },
+  { name: 'Ice', pattern: 'fade', body: '#e8f6ff', accent: '#8fd6ff', accent2: '#2f6fd6', finish: 'pearl' },
+  { name: 'Toxic', pattern: 'lightning', body: '#111111', accent: '#8cff2b', accent2: '#e8ff5a' },
+  { name: 'Royal Purple', pattern: 'pinstripe', body: '#3d1a6e', accent: '#c9a34e', accent2: '#f2e8c9', finish: 'pearl' },
+  { name: 'Bubblegum', pattern: 'halves', body: '#ff8fc8', accent: '#8fd6ff', accent2: '#ffffff' },
+  { name: 'Gold Rush', pattern: 'band', body: '#111111', accent: '#d4af37', accent2: '#f7e7a6', finish: 'chrome' },
+  { name: 'Full Chrome', pattern: 'classic', body: '#c9ced6', accent: '#8b9099', accent2: '#ffffff', finish: 'chrome' },
 ];
+// one-off special editions for each real team: colour schemes inspired by famous one-off liveries (no team or sponsor logos)
+const TEAM_LIVERIES = {
+  RBR: [
+    { name: 'Rising Sun White', pattern: 'sash', body: '#f4f4f6', accent: '#d7182a', accent2: '#1b2a6b' },
+    { name: 'Neon Strip', pattern: 'stars', body: '#101935', accent: '#ff2bd6', accent2: '#c9ced6', finish: 'pearl' },
+    { name: 'Miami Pastel', pattern: 'fade', body: '#162a5c', accent: '#ff8fc8', accent2: '#59d0ff' },
+    { name: 'Fan Graffiti', pattern: 'splatter', body: '#1b2450', accent: '#ffcc00', accent2: '#e10600' },
+    { name: 'Matte Stealth', pattern: 'classic', body: '#0f1a3a', accent: '#c8102e', accent2: '#ffcc00', finish: 'matte' },
+  ],
+  MCL: [
+    { name: 'Chrome Papaya', pattern: 'halves', body: '#c9ced6', accent: '#ff8000', accent2: '#1a1a1a', finish: 'chrome' },
+    { name: 'Retro Red & White', pattern: 'split', body: '#f4f4f4', accent: '#d40d1d', accent2: '#111111' },
+    { name: 'Black Papaya', pattern: 'arrow', body: '#111111', accent: '#ff8000', accent2: '#47c7fc' },
+    { name: 'Papaya Wave', pattern: 'wave', body: '#ff8000', accent: '#47c7fc', accent2: '#111111' },
+    { name: 'Pearl Papaya', pattern: 'classic', body: '#ff8000', accent: '#1a1a1a', accent2: '#ffffff', finish: 'pearl' },
+  ],
+  MER: [
+    { name: 'Silver Arrow', pattern: 'arrow', body: '#c4c9d0', accent: '#00d2be', accent2: '#111111', finish: 'chrome' },
+    { name: 'Black Arrow', pattern: 'arrow', body: '#111214', accent: '#00d2be', accent2: '#c4c9d0' },
+    { name: 'Teal Fade', pattern: 'fade', body: '#1a1a1a', accent: '#00a19b', accent2: '#c4c9d0' },
+    { name: 'Diamond Silver', pattern: 'diamond', body: '#c4c9d0', accent: '#111111', accent2: '#00d2be' },
+    { name: '1950s Silver', pattern: 'classic', body: '#d9dde2', accent: '#b0b5bb', accent2: '#111111', finish: 'chrome' },
+  ],
+  FER: [
+    { name: 'Miami Blue', pattern: 'stripes', body: '#dc0000', accent: '#2fa8ff', accent2: '#0a3d91' },
+    { name: 'Monza Yellow', pattern: 'band', body: '#dc0000', accent: '#ffe500', accent2: '#111111' },
+    { name: 'Vegas White', pattern: 'halves', body: '#f4f4f4', accent: '#dc0000', accent2: '#111111' },
+    { name: 'Heritage Burgundy', pattern: 'pinstripe', body: '#7b0d1e', accent: '#f2e8c9', accent2: '#ffe500', finish: 'pearl' },
+    { name: 'Rosso Matte', pattern: 'classic', body: '#b00000', accent: '#111111', accent2: '#ffffff', finish: 'matte' },
+  ],
+  WIL: [
+    { name: 'Sky & Orange', pattern: 'gulf', body: '#8ec5e8', accent: '#ff7a00', accent2: '#1b2a6b' },
+    { name: 'Heritage Navy', pattern: 'stripes', body: '#0b1f4d', accent: '#ffffff', accent2: '#e10600' },
+    { name: "'90s White & Gold", pattern: 'retro', body: '#f4f4f4', accent: '#0b3d91', accent2: '#ffd400' },
+    { name: 'Electric Blue', pattern: 'lightning', body: '#005aff', accent: '#00e0ff', accent2: '#111111' },
+  ],
+  RB: [
+    { name: 'Street Art', pattern: 'splatter', body: '#f4f4f6', accent: '#1e41ff', accent2: '#ff2bd6' },
+    { name: 'Midnight Wave', pattern: 'wave', body: '#0c1d5c', accent: '#ffffff', accent2: '#ff2b2b' },
+    { name: 'Miami Sunset', pattern: 'fade', body: '#ff5f8a', accent: '#2fd6ff', accent2: '#ffffff' },
+  ],
+  ALP: [
+    { name: 'Pink Edition', pattern: 'split', body: '#f78fc6', accent: '#0d2a7a', accent2: '#ffffff' },
+    { name: 'Yellow Heritage', pattern: 'band', body: '#ffd400', accent: '#111111', accent2: '#ffffff' },
+    { name: 'Blue & Pink', pattern: 'chevron', body: '#0d2a7a', accent: '#f78fc6', accent2: '#00a3ff' },
+  ],
+  HAA: [
+    { name: 'Black & Gold', pattern: 'pinstripe', body: '#111111', accent: '#c9a34e', accent2: '#f2e8c9' },
+    { name: 'Retro Red & White', pattern: 'sash', body: '#f4f4f4', accent: '#d7182a', accent2: '#111111' },
+    { name: 'Stealth Camo', pattern: 'camo', body: '#2b2f33', accent: '#4a4f55', accent2: '#e10600', finish: 'matte' },
+  ],
+  AMR: [
+    { name: 'Green & Lime', pattern: 'stripes', body: '#00594f', accent: '#cedc00', accent2: '#ffffff' },
+    { name: 'Gold Rush Green', pattern: 'retro', body: '#0b3b30', accent: '#c9a34e', accent2: '#f2e8c9', finish: 'pearl' },
+    { name: 'Matte Emerald', pattern: 'classic', body: '#004d3a', accent: '#cedc00', accent2: '#111111', finish: 'matte' },
+  ],
+  AUD: [
+    { name: 'Titanium & Red', pattern: 'split', body: '#b5b9bd', accent: '#e10600', accent2: '#111111', finish: 'chrome' },
+    { name: 'Black Titanium', pattern: 'diamond', body: '#1a1a1a', accent: '#b5b9bd', accent2: '#e10600' },
+    { name: 'Neon Green', pattern: 'lightning', body: '#111111', accent: '#52e252', accent2: '#ffffff' },
+  ],
+  CAD: [
+    { name: 'Stars & Stripes', pattern: 'stars', body: '#0a2e6e', accent: '#ffffff', accent2: '#d7182a' },
+    { name: 'Black Chrome', pattern: 'chevron', body: '#111111', accent: '#c9ced6', accent2: '#ffffff', finish: 'chrome' },
+    { name: 'White Edition', pattern: 'retro', body: '#f4f4f4', accent: '#111111', accent2: '#c9a34e' },
+  ],
+};
+const teamLiveries = (t) => (t && !t.custom && TEAM_LIVERIES[t.short]) || [];
+const presetOf = (t, key) => { const [g, i] = String(key).split(':'); return g === 'g' ? LIVERY_PRESETS[+i] : (TEAM_LIVERIES[g] || [])[+i]; };
 /* ===================== sound =====================
    Everything is synthesised live with Web Audio (no sound files): the engine note of the car the camera follows
    (revs and gear changes from where it is on the lap), the start lights, team radio beeps, pit guns, the safety car
@@ -2345,7 +2437,11 @@ function hqLivery(t) {
       <button class="btn green big full" data-livsave="1" data-seat="${t.seat}">SAVE LIVERY</button>
       <button class="btn dark full" data-livreset="1" data-seat="${t.seat}" style="margin-top:8px" ${!t.livery && !App.liv ? 'disabled' : ''}>RESET TO ORIGINAL LIVERY</button>
       <p class="hint">Your livery shows on track, in the lobby and on the podium for everyone in the room.</p></section>
-    <section class="panel"><h4>SPECIAL LIVERIES</h4>${LIVERY_PRESETS.map((p, i) => `<button class="preset" data-livpre="${i}"><img src="${carImg(t.i, p)}" alt=""><b>${esc(p.name)}</b></button>`).join('')}</section></div>
+    <section class="panel"><h4>SPECIAL LIVERIES</h4>
+      ${teamLiveries(t).length ? `<div class="livgrp"><h5>${esc(t.name.toUpperCase())} SPECIAL EDITIONS</h5><div class="livgrid">${teamLiveries(t).map((p, i) => `<button class="preset" data-livpre="${t.short}:${i}"><img src="${carImg(t.i, p)}" alt=""><b>${esc(p.name)}</b></button>`).join('')}</div></div>` : ''}
+      <div class="livgrp"><h5>ANY TEAM</h5><div class="livgrid">${LIVERY_PRESETS.map((p, i) => `<button class="preset" data-livpre="g:${i}"><img src="${carImg(t.i, p)}" alt=""><b>${esc(p.name)}</b></button>`).join('')}</div></div>
+      <details class="livgrp"><summary>OTHER TEAMS' SPECIAL EDITIONS</summary>${Object.entries(TEAM_LIVERIES).filter(([k]) => k !== t.short).map(([k, ps]) => `<h5>${esc(((App.S.teams || []).find((x) => x.short === k && !x.custom) || { name: k }).name.toUpperCase())}</h5><div class="livgrid">${ps.map((p, i) => `<button class="preset" data-livpre="${k}:${i}"><img src="${carImg(t.i, p)}" alt=""><b>${esc(p.name)}</b></button>`).join('')}</div>`).join('')}</details>
+      <p class="hint">Colour schemes inspired by famous one-off liveries. No real team or sponsor logos.</p></section></div>
     ${helmetDesigner(t)}`;
 }
 function helmetDesigner(t) {
@@ -3446,7 +3542,7 @@ function handlePress(b, e) {
   if (d.ofk) { const o = offerState(d.ofk); if (d.ofv === 'no1') o.no1 = !o.no1; else o[d.ofv] = +d.val; App.built = null; render(); return; }
   if (d.livpat) { App.liv = { ...curLivery(), pattern: d.livpat }; App.built = null; render(); return; }
   if (d.livfin) { App.liv = { ...curLivery(), finish: d.livfin }; App.built = null; render(); return; }
-  if (d.livpre != null) { App.liv = { ...curLivery(), ...LIVERY_PRESETS[+d.livpre] }; App.built = null; render(); return; }
+  if (d.livpre != null) { const p = presetOf(null, d.livpre); if (p) { const { name, ...look } = p; App.liv = { wing: null, finish: 'gloss', ...curLivery(), ...look, finish: look.finish || 'gloss' }; App.built = null; render(); } return; }
   if (d.livsave != null) { act({ t: 'livery', livery: curLivery(), seat }); return; }
   if (d.livreset != null) { App.liv = null; act({ t: 'livery', livery: { reset: true }, seat }); App.built = null; render(); return; }
   if (d.hire != null) return act({ t: 'hirestaff', i: +d.hire, seat });
