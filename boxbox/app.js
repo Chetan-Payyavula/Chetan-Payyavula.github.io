@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261222081859';
+const BUILD = '20261222082326';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -2209,7 +2209,13 @@ function rpSay(c, after) {
 function rpSessions() { return (S().replays || []).slice().sort((a, b) => (a.kind === 'gp') - (b.kind === 'gp')); }
 const rpAfter = (c) => RP.t != null && RP.t >= c.t0 - 0.2;
 const rpCardOn = () => !!(RP.card && performance.now() < RP.card.until);
-function rpTitle(c, n) { return `${RP_KIND[c.k] || ''} ${RP.reel ? `${RP.clip + 1}/${n} · ` : ''}LAP ${c.lap} · ${esc(c.title)}`; }
+// the full programme shows the 14 best moments, in race order: the start and the finish, then drama first and no endless duels
+function reelClips(sess) {
+  const W = { start: 99, finish: 99, lead: 9, crash: 8, contact: 7, divebomb: 7, restart: 6, fail: 6, spin: 5, puncture: 5, pass: 5, duel: 4 }, n = {};
+  const L = sess.clips.map((c, i) => { n[c.k] = (n[c.k] || 0) + 1; return { i, w: (W[c.k] || 4) + (c.pri || 0) * 0.3 - (n[c.k] - 1) * 0.8 }; });
+  return L.sort((a, b) => b.w - a.w).slice(0, 14).map((x) => x.i).sort((a, b) => a - b);
+}
+function rpTitle(c, sess) { const L = RP.reel ? reelClips(sess) : null; return `${RP_KIND[c.k] || ''} ${L && L.includes(RP.clip) ? `${L.indexOf(RP.clip) + 1}/${L.length} · ` : ''}LAP ${c.lap} · ${esc(c.title)}`; }
 // the lower third: who is fighting whom, and the commentary
 function rpLower(c) {
   const who = c.focus.slice(0, 2).map((id) => { const x = c.cars.find((y) => y.id === id), t = x && S().teams[x.ti]; return x ? `<span class="rpwho" style="border-left:4px solid ${t ? t.color : '#888888'}">${esc(rpName(c, id)).toUpperCase()}</span>` : ''; }).join(c.focus.length > 1 ? '<em>VS</em>' : '');
@@ -2227,7 +2233,7 @@ function hqReplays() {
   return `<div class="grid21 rpwrap"><section class="panel"><h4>▶ ${esc(sess.gp)}${sess.kind === 'sprint' ? ' SPRINT' : ''} <small>${clips.length} HIGHLIGHTS</small></h4>
       <button class="btn ${RP.reel ? 'dark' : 'green'} full reelbtn" data-rpreel="1">${RP.reel ? '■ STOP FULL HIGHLIGHTS' : '🎬 WATCH FULL RACE HIGHLIGHTS'}</button>
       ${ss.length > 1 ? `<div class="modes" style="margin-bottom:8px">${ss.map((x, i) => `<button class="chip ${i === RP.sess ? 'on' : ''}" data-rpsess="${i}">${x.kind === 'sprint' ? 'SPRINT' : 'GRAND PRIX'}</button>`).join('')}</div>` : ''}
-      <div class="rpstage"><canvas id="rpcv"></canvas><div class="rptitle" id="rptitle">${c ? rpTitle(c, clips.length) : ''}</div><div class="rplow" id="rplow">${c ? rpLower(c) : ''}</div><div class="rpgap" id="rpgap"></div><div class="rpwipe" id="rpwipe"></div><div class="rpcard ${rpCardOn() ? 'on' : ''}" id="rpcard">${rpCardOn() ? RP.card.html : ''}</div><div class="rpbar"><i id="rpprog"></i></div></div>
+      <div class="rpstage"><canvas id="rpcv"></canvas><div class="rptitle" id="rptitle">${c ? rpTitle(c, sess) : ''}</div><div class="rplow" id="rplow">${c ? rpLower(c) : ''}</div><div class="rpgap" id="rpgap"></div><div class="rpwipe" id="rpwipe"></div><div class="rpcard ${rpCardOn() ? 'on' : ''}" id="rpcard">${rpCardOn() ? RP.card.html : ''}</div><div class="rpbar"><i id="rpprog"></i></div></div>
       <div class="rpctl">
         <button class="btn dark sm" data-rpnav="-1">⏮</button>
         <button class="btn ${RP.playing ? 'dark' : 'green'} sm" data-rpplay="1">${RP.playing ? '❚❚ PAUSE' : '▶ PLAY'}</button>
@@ -2278,25 +2284,31 @@ function rpGap(c, t, cars) {
   const T = c.frames.t, P = c.frames.p[b.id], v = (P[P.length - 1] - P[0]) / Math.max(1, T[T.length - 1] - T[0]), g = v > 0 ? (a.rpr - b.rpr) / v : 0;
   return Math.abs(g) < 0.06 ? 'SIDE BY SIDE' : `${esc(a.code)} ${g > 0 ? '+' : '−'}${Math.abs(g).toFixed(1)}s`;
 }
+// the clip after this one (null = that was the last)
+function rpNext(sess) {
+  const L = RP.reel ? reelClips(sess).filter((i) => i > RP.clip) : RP.clip < sess.clips.length - 1 ? [RP.clip + 1] : [];
+  return L.length ? L[0] : null;
+}
 // moves the replay on to this moment; says what to draw (null = nothing to show)
 function rpStep(now) {
   const sess = rpSessions()[RP.sess], c = sess && sess.clips[RP.clip];
   if (!c) return null;
-  const T = c.frames.t, t0 = T[0], t1 = T[T.length - 1], dt = Sim.clamp((now - RP.last) / 1000, 0, 0.1);
+  const T = c.frames.t, t1 = T[T.length - 1], small = RP.reel && !RP_AGAIN.includes(c.k) && c.k !== 'start';      // in the full programme the smaller moments get a shorter run-up
+  const t0 = small ? Math.max(T[0], c.t0 - 8) : T[0], dt = Sim.clamp((now - RP.last) / 1000, 0, 0.1);
   RP.last = now;
   let snap = false;
   if (RP.t == null || RP.t < t0 || RP.t > t1 + 2) { RP.t = t0; RP.again = false; RP.todo = null; snap = true; }
   if (RP.todo && now - RP.wipeAt >= RP_WIPE / 2) {                    // the screen is covered: change the picture
     const k = RP.todo; RP.todo = null; snap = true;
-    if (k === 'next') { RP.clip++; RP.t = null; return rpStep(now); }
-    RP.again = k === 'again'; RP.t = RP.again ? Math.max(t0, c.t0 - 3.2) : t0;
+    if (k === 'next') { RP.clip = rpNext(sess); RP.t = null; return rpStep(now); }
+    RP.again = k === 'again'; RP.t = RP.again ? Math.max(t0, c.t0 - 2.8) : t0;
   }
-  const cardOn = rpCardOn(), v = Sim.SIM_RATE * RP.rate * (RP.again ? 0.36 : rpRate(c, RP.t));
+  const cardOn = rpCardOn(), v = Sim.SIM_RATE * RP.rate * (RP.again ? 0.45 : rpRate(c, RP.t));
   if (RP.playing && !cardOn && !RP.done) RP.t += dt * v;
   const end = RP.again ? Math.min(t1, c.t0 + 2.6) : t1;
   if (RP.playing && !RP.todo && !RP.done && RP.t >= end - (v * RP_WIPE) / 2000) {     // nearly over: start the sweep while the cars are still moving
     if (!RP.again && RP.reel && RP_AGAIN.includes(c.k)) RP.todo = 'again';
-    else if ((RP.all || RP.reel) && RP.clip < sess.clips.length - 1) RP.todo = 'next';
+    else if ((RP.all || RP.reel) && rpNext(sess) != null) RP.todo = 'next';
     else if (RP.reel) { RP.done = true; rpCard(reelOutro(sess), 1e9); }
     else RP.todo = 'loop';
     if (RP.todo) RP.wipeAt = now;
@@ -2322,7 +2334,7 @@ function startReplay() {
     rpSound(r.c, r);
     if (RP.seen !== r.key) {                                       // new clip, new caption: only the words change, the page stays as it is
       RP.seen = r.key;
-      const a = $id('rptitle'), b = $id('rplow'); if (a) a.innerHTML = rpTitle(r.c, r.sess.clips.length); if (b) b.innerHTML = rpLower(r.c);
+      const a = $id('rptitle'), b = $id('rplow'); if (a) a.innerHTML = rpTitle(r.c, r.sess); if (b) b.innerHTML = rpLower(r.c);
       document.querySelectorAll('.rpitem').forEach((x) => { const on = +x.dataset.rpclip === RP.clip; if (on && !x.classList.contains('on')) { const p = x.parentElement; p.scrollTo({ top: x.offsetTop - p.offsetTop - p.clientHeight / 2 + 20, behavior: 'smooth' }); } x.classList.toggle('on', on); });
     }
     const cel = $id('rpcard'); if (cel && cel.classList.contains('on') !== r.cardOn) { if (r.cardOn) cel.innerHTML = RP.card.html; cel.classList.toggle('on', r.cardOn); }
