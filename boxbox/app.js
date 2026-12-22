@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261221182535';
+const BUILD = '20261222061725';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -545,10 +545,10 @@ function handleCmd(cmd, origin) {
     case 'resign': { if (!team || G.phase !== 'hq') return; const r = Sim.resignTalk(G, team.i, cmd.code); if (!r.ok) { if (origin.conn) origin.conn.send({ t: 'toast', msg: r.why }); else toast(r.why); return; } break; }
     case 'feud': { if (!team) return; const r = Sim.pressFeud(G, team.i, +cmd.to); if (!r.ok) { if (origin.conn) origin.conn.send({ t: 'toast', msg: r.why }); else toast(r.why); return; } break; }
     case 'celebrate': { if (!team || !G.results || !['victory', 'champagne', 'donuts', 'crowd'].includes(cmd.k)) return; const w = G.results.rows[0]; if (!w || w.ti !== team.i) return; G.celebrate = { key: cmd.key, k: cmd.k, ti: team.i, name: w.name, n: Date.now() }; break; }
-    case 'servedt': { const c = myCar(); if (c && G.phase === 'race' && Sim.serveDT(G, c, R.t)) break; return; }
+    case 'servedt': { const c = myCar(); if (c && G.phase === 'race' && Sim.serveDT(G, c, R.t, cmd.at)) break; return; }
     case 'appeal': { const c = myCar(); if (c && G.phase === 'race' && Sim.appealPenalty(G, c)) break; return; }
-    case 'box': { const c = myCar(); if (c && G.phase === 'race' && TYRES[cmd.tyre] && Sim.requestBox(G, c, cmd.tyre, R.t)) c.auto = false; break; }
-    case 'cancel': { const c = myCar(); if (c && G.phase === 'race') Sim.cancelBox(G, c, R.t); break; }
+    case 'box': { const c = myCar(); if (c && G.phase === 'race' && TYRES[cmd.tyre] && Sim.requestBox(G, c, cmd.tyre, R.t, cmd.at)) c.auto = false; break; }
+    case 'cancel': { const c = myCar(); if (c && G.phase === 'race') Sim.cancelBox(G, c, R.t, cmd.at); break; }
     case 'auto': { const c = myCar(); if (c) c.auto = !!cmd.on; break; }
     case 'speed': if (R && SPEEDS.includes(cmd.v) && R.speed !== cmd.v) { R.speed = cmd.v; Sim.feed(G, `${p.name} set the speed to ${cmd.v}x.`, 'chat'); } break;
     case 'qstay': { const c = myCar(); if (c && G.phase === 'quali' && c.qs) { c.qs.stay = !!cmd.on; c.auto = false; } break; }
@@ -773,6 +773,24 @@ function qProgressCar(c, t) {
   if (c.leg === 'fly') return c.sec ? piece(c.sec, c.s, t) : f + Math.min(0.25, over / dur);
   return over ? box : f * box;
 }
+// a box call shows at once and stays shown while the host's answer is on its way (an update sent just before the
+// press would otherwise flick the button back for a moment)
+function holdBoxCalls(v) {
+  const now = performance.now();
+  for (const c of v.cars) {
+    const p = App.calls && App.calls[c.id];
+    if (!p || now - p.at > 1200 || (c.box || null) === p.box) continue;
+    c.box = p.box; c.boxLap = p.lap;
+  }
+}
+// the lap a car would come in on if BOX BOX were pressed now: this one right up to the pit entry, then the next.
+// null = too late, only the final lap is left
+function boxLapOf(c, t, laps) {
+  const pr = vProgress(c, t), lap = Math.max(c.lap, Math.floor(pr)), k = lap + (pr - lap >= PIT_IN ? 2 : 1);
+  return k >= laps ? null : k;
+}
+// already past the pit entry with a stop on: it can't be called off any more
+const inPitLane = (c, t) => !!c.pit && lapFrac(c, t) >= PIT_IN;
 // how far into the pit lane (sideways) a car is at this point of the lap
 function pitSide(fr, inLap, outLap) {
   if (inLap && fr >= PIT_IN) return Sim.clamp((fr - PIT_IN) / 0.012, 0, 1);
@@ -2581,6 +2599,7 @@ function predictHTML(v) {
 /* ---------- live screens: qualifying and the race ---------- */
 function renderLive() {
   const root = $('#app'), s = S(), quali = s.phase === 'quali', v = quali ? s.quali : s.race;
+  if (!quali) holdBoxCalls(v);
   const key = `${s.phase}-${s.round}`;
   if (App.built !== key) {
     App.built = key;
@@ -2889,6 +2908,12 @@ function nextTyreFor(c) {
   if (v && v.w > 0.3) return v.w > 0.75 ? 'W' : 'I';
   return c.tyre === 'H' ? 'M' : 'H';
 }
+function boxButton(c, nxt, v, t) {
+  if (c.box) return `<div class="pitbox armed"><small>${inPitLane(c, t) ? 'IN THE PIT LANE' : c.boxLap === c.lap + 1 ? `BOXING THIS LAP (LAP ${c.boxLap})` : `BOXING END OF LAP ${c.boxLap}`}</small><b>BOX BOX → ${TYRES[c.box].name.toUpperCase()}</b>${inPitLane(c, t) ? '' : `<button class="btn dark sm" data-cancel="${c.id}" data-seat="${c.seat}">CANCEL</button>`}</div>`;
+  const k = boxLapOf(c, t, v.laps);
+  if (k == null) return '<div class="pitbox done">NO STOPS LEFT: FINAL LAP</div>';
+  return `<button class="pitbox" data-box="${nxt}" data-car="${c.id}" data-seat="${c.seat}"><small>${k > Math.max(c.lap, Math.floor(vProgress(c, t))) + 1 ? `PAST THE PIT ENTRY: PIT ON LAP ${k}` : 'PIT THIS LAP'} FOR ${TYRES[nxt].name.toUpperCase()}S</small><b>BOX BOX</b></button>`;
+}
 function racePanel(c, tm, v, t, g) {
   const wear = wearNow(c, t), health = Math.max(0, Math.round((1 - wear) * 100)), col = health < 40 ? '#ff3b3b' : health < 55 ? '#ffb020' : '#2fc06a';
   const nxt = c.box || nextTyreFor(c), done = c.st !== 'run';
@@ -2904,8 +2929,7 @@ function racePanel(c, tm, v, t, g) {
     ${c.damage ? `<div class="tyreinfo dmg">DAMAGE <b class="${c.damage >= 50 ? 'bad' : c.damage >= 20 ? 'gold' : ''}">${c.damage}%</b> · −${Sim.dmgLoss(c.damage).toFixed(2)} s/LAP · ${c.damage < 50 ? `FIXED IN THE NEXT STOP (+${Sim.repairTime(c.damage).toFixed(1)} s)` : "CAN'T BE FIXED"}${c.pen ? ` · <span class="bad">+${c.pen}s PENALTY</span> (served at your next stop)` : ''}</div>` : c.pen ? `<div class="tyreinfo"><span class="bad">+${c.pen}s TIME PENALTY</span> · served in the box at your next stop, or added at the flag</div>` : ''}
     ${done ? `<div class="pitbox done">${c.st === 'fin' ? '🏁 FINISHED' : `💥 OUT · ${esc(c.dnfCause || '')}`}</div>` : `
     <div class="tyrebig">${Object.keys(TYRES).map((k) => `<button class="tb-${k} ${nxt === k ? 'on' : ''}" data-next="${k}" data-car="${c.id}" data-seat="${c.seat}" title="${TYRES[k].name}">${k}</button>`).join('')}</div>
-    ${c.box ? `<div class="pitbox armed"><small>BOXING END OF LAP ${c.boxLap}</small><b>BOX BOX → ${TYRES[c.box].name.toUpperCase()}</b><button class="btn dark sm" data-cancel="${c.id}" data-seat="${c.seat}">CANCEL</button></div>`
-      : `<button class="pitbox" data-box="${nxt}" data-car="${c.id}" data-seat="${c.seat}"><small>PIT THIS LAP FOR ${TYRES[nxt].name.toUpperCase()}S</small><b>BOX BOX</b></button>`}
+    ${boxButton(c, nxt, v, t)}
     ${c.limp ? `<div class="rule urgent">💨 SMOKING: −${c.limp}s a lap. CONSERVE lowers the risk of it blowing up. Or RETIRE it in the radio tab.</div>` : ''}
     ${c.dt ? `<button class="pitbox dtb" data-servedt="${c.id}" data-seat="${c.seat}"><small>${c.dt} DRIVE-THROUGH${c.dt > 1 ? 'S' : ''} PENDING · NOT SERVED = +25 s AT THE FLAG</small><b>SERVE DRIVE-THROUGH</b></button>` : ''}
     ${(c.dt || c.pen) && !c.appealed ? `<button class="ord appeal" data-appeal="${c.id}" data-seat="${c.seat}"><b>⚖️ APPEAL THE PENALTY · $0.5M</b><small>30% chance it's thrown out. Lose and you're fined another $0.5M.</small></button>` : ''}
@@ -3391,16 +3415,31 @@ function renderFinal() {
 // Race controls react on pointer-down: the panels redraw several times a second, and a click (down + up) can land
 // on a button that was just replaced. The change also shows immediately instead of after the host's next update.
 const FAST = '[data-ers],[data-otarm],[data-cmpref],[data-cmpmine],[data-cmpclear],[data-qtow],[data-order],[data-side],[data-qstay],[data-mode],[data-next],[data-cancel],[data-qrun],[data-qtyre],[data-qmode],[data-speed],[data-act="pause"],[data-cam],[data-gapmode],.tr[data-follow],.bt[data-follow],.follow';
-let fastPress = { el: null, at: 0 };
+// The live panels are redrawn several times a second. If that happens between pressing and letting go, the browser
+// never reports a click, so presses are handled here: most buttons (and BOX BOX with a mouse) act the moment they're
+// pressed; the rest, and BOX BOX on a touch screen (where the press may be the start of a scroll), when the finger lifts.
+const PRESS = { b: null, x: 0, y: 0, done: 0 };
 document.addEventListener('pointerdown', () => { if (Snd.on && (!Snd.ctx || Snd.ctx.state !== 'running')) sctx(); }, { capture: true });
-document.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0) return;
-  const b = e.target.closest(FAST);
-  if (!b || !b.closest('.live') || b.disabled) return;
-  fastPress = { key: fastKey(b), at: performance.now() };
+function pressNow(b, e) {
+  PRESS.done = performance.now();                                    // the click that may follow is this same press
+  if (doublePress(b)) return;
   optimistic(b.dataset);
   handlePress(b, e);
+}
+document.addEventListener('pointerdown', (e) => {
+  PRESS.b = null; PRESS.done = 0;
+  if (e.button !== 0) return;
+  const b = e.target.closest('button, .tr[data-follow], .bt[data-follow]');
+  if (!b || !b.closest('.live') || b.disabled) return;
+  if (b.matches(FAST) || (e.pointerType === 'mouse' && b.matches('[data-box],[data-servedt]'))) return pressNow(b, e);
+  PRESS.b = b; PRESS.x = e.clientX; PRESS.y = e.clientY;
 });
+document.addEventListener('pointerup', (e) => {
+  const b = PRESS.b; PRESS.b = null;
+  if (!b || Math.hypot(e.clientX - PRESS.x, e.clientY - PRESS.y) > 14) return;
+  if (!b.isConnected || b.matches('[data-box],[data-servedt]')) pressNow(b, e);       // redrawn under the finger: no click will come
+});
+document.addEventListener('pointercancel', () => { PRESS.b = null; });               // it was a scroll
 // a BOX button that has just appeared or moved (a line popped in above it) can't be hit by accident
 const BOXPOS = new Map(), TABBAR = { el: null, x: 0 };
 function watchBoxes() {
@@ -3408,7 +3447,8 @@ function watchBoxes() {
   document.querySelectorAll('.live [data-box]').forEach((b) => {
     const k = (b.dataset.car || '') + '|' + b.className.split(' ')[0], r = b.getBoundingClientRect(), o = BOXPOS.get(k);
     seen.add(k);
-    if (!o || Math.abs(o.y - r.top) > 3 || Math.abs(o.x - r.left) > 3) BOXPOS.set(k, { x: r.left, y: r.top, at: now });
+    const m = b.closest('.side'), y = r.top + (m ? m.scrollTop : 0) + window.scrollY;                  // scrolling isn't moving
+    if (!o || Math.abs(o.y - y) > 14 || Math.abs(o.x - r.left) > 14) BOXPOS.set(k, { x: r.left, y, at: now });
   });
   for (const k of BOXPOS.keys()) if (!seen.has(k)) BOXPOS.delete(k);
   // phones: the HQ tab bar scrolls sideways. When the screen is redrawn, put it back where it was and keep the open tab in view.
@@ -3425,15 +3465,25 @@ function watchBoxes() {
 requestAnimationFrame(watchBoxes);
 function boxJustMoved(b) {
   const o = BOXPOS.get((b.dataset.car || '') + '|' + b.className.split(' ')[0]);
-  return !o || performance.now() - o.at < 600;
+  return !o || performance.now() - o.at < 250;
 }
-const fastKey = (b) => Object.entries(b.dataset).map(([k, v]) => `${k}=${v}`).join('&') + '|' + b.className.split(' ')[0];
+// a quick second press must not undo the first: BOX BOX turns into CANCEL (and back) right under the pointer
+function doublePress(b) {
+  const now = performance.now(), d = b.dataset;
+  if (d.cancel) return now - (App.boxAt || 0) < 450;
+  if (d.box) return now - (App.cancelAt || 0) < 450 || boxJustMoved(b);
+  return false;
+}
 function optimistic(d) {
   const v = liveView(), c = v && v.cars && v.cars.find((x) => x.id === +(d.car ?? d.cancel ?? d.qrun));
   if (!c) return;
   if (d.mode) c.mode = d.mode;
-  if (d.box) { c.box = d.box; c.boxLap = (c.lap || 0) + 1; }
-  if (d.cancel) c.box = null;
+  if ((d.box || d.cancel) && !App.G) {                       // the host's own screen is already up to date
+    const lap = d.box ? (c.box ? c.boxLap : boxLapOf(c, viewT(), v.laps)) : null;
+    if (d.box && lap == null) return;
+    App.calls = App.calls || {}; App.calls[c.id] = { box: d.box || null, lap, at: performance.now() };
+    c.box = d.box || null; c.boxLap = lap;
+  }
   if (d.qtyre) c.tyre = d.qtyre;
   if (d.qmode) c.qmode = d.qmode;
   if (d.qstay != null) c.stay = d.qstay === '1';
@@ -3444,7 +3494,8 @@ function optimistic(d) {
 document.addEventListener('click', (e) => {
   const b = e.target.closest('button, input[type=checkbox], .tr[data-follow], .bt[data-follow], .mback');
   if (!b) return;
-  if (b.matches(FAST) && b.closest('.live') && fastPress.key === fastKey(b) && performance.now() - fastPress.at < 1500) return;   // already handled on press
+  if (performance.now() - PRESS.done < 1500 && PRESS.done && b.closest('.live')) return;   // already handled on press
+  if (b.closest('.live')) { if (doublePress(b)) return; optimistic(b.dataset); }
   handlePress(b, e);
 });
 function handlePress(b, e) {
@@ -3491,7 +3542,7 @@ function handlePress(b, e) {
   if (d.hire != null) return act({ t: 'hire', name: d.hire, di: d.di != null ? +d.di : 0, seat });
   if (d.mtab != null) { App.mtab = d.mtab; App.built = null; render(); return; }
   if (d.engtab != null) { App.engOpen = !App.engOpen; App.built = null; renderLive && renderLive(); return; }
-  if (d.servedt != null) return act({ t: 'servedt', car: +d.servedt, seat });
+  if (d.servedt != null) return act({ t: 'servedt', car: +d.servedt, seat, at: viewT() });
   if (d.resign != null) return act({ t: 'resign', code: d.resign, seat });
   if (d.feud != null) return act({ t: 'feud', to: +d.feud, seat });
   if (d.celeb != null) return act({ t: 'celebrate', k: d.celeb, key: d.key, seat });
@@ -3524,7 +3575,8 @@ function handlePress(b, e) {
   if (d.next) {                                  // choose the next tyre; if a stop is already called, change it
     App.next[d.car] = d.next;
     const c = myCars().find((x) => x.id === +d.car);
-    if (c && c.box) act({ t: 'box', car: +d.car, tyre: d.next, seat }); else renderLive();
+    if (c && c.box) { if (!App.G) { App.calls = App.calls || {}; App.calls[c.id] = { box: d.next, lap: c.boxLap, at: performance.now() }; c.box = d.next; } act({ t: 'box', car: +d.car, tyre: d.next, seat, at: viewT() }); }
+    renderLive();
     return;
   }
   if (d.pick != null) return act({ t: 'pick', team: +d.pick, car: d.car != null ? +d.car : undefined, seat });
@@ -3559,8 +3611,8 @@ function handlePress(b, e) {
   if (d.mode) return act({ t: 'mode', car: +d.car, mode: d.mode, seat });
   if (d.ers) return act({ t: 'ers', car: +d.car, mode: d.ers, seat });
   if (d.otarm != null) return act({ t: 'otarm', car: +d.otarm, on: d.on === '1', seat });
-  if (d.box) { if (boxJustMoved(b)) return; return act({ t: 'box', car: +d.car, tyre: d.box, seat }); }
-  if (d.cancel) return act({ t: 'cancel', car: +d.cancel, seat });
+  if (d.box) { App.boxAt = performance.now(); act({ t: 'box', car: +d.car, tyre: d.box, seat, at: viewT() }); renderLive(); return; }
+  if (d.cancel) { App.cancelAt = performance.now(); act({ t: 'cancel', car: +d.cancel, seat, at: viewT() }); renderLive(); return; }
   if (d.auto != null && b.type === 'checkbox') return act({ t: 'auto', car: +d.auto, on: b.checked, seat });
   if (d.speed) return act({ t: 'speed', v: +d.speed });
   if (d.buy) return act({ t: 'buy', k: d.buy, seat });

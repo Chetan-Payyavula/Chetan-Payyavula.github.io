@@ -914,12 +914,25 @@ function bkTime(b, s, E, raw) {                    // when that raw distance is 
   if (!b) return s + raw * (E - s);
   return raw <= b.f ? s + (b.T - s) * raw / Math.max(1e-4, b.f) : b.T + (raw - b.f) * (E - b.T) / Math.max(1e-4, 1 - b.f);
 }
+// where the car is on the lap (0 to 1, as drawn on the map), so a call to box counts right up to the pit entry
+const PIT_ENTRY = 0.94, PIT_EXIT = 0.045;
+function trackPos(car, L, t) {
+  const s = car.cross[L - 1], e = car.cross[L], E = car.pitArr[L] || !isFinite(e) ? s + (car.pure[L] || 90) : e;
+  const f0 = car.pitArr[L - 1] ? PIT_EXIT : 0;
+  return f0 + (1 - f0) * bkRaw(car.bk && car.bk.L === L ? car.bk : null, s, E, t);
+}
+// can it still come in this lap? seenT = the moment on the screen of whoever pressed the button: a press made before the
+// pit entry still counts if it reaches the host a moment after the car has gone by
+function canPitNow(G, car, nowT, seenT) {
+  const R = G.race, L = car.lap + 1, lag = SIM_RATE * speedOf(R.speed || 1);
+  const t = seenT == null ? nowT - 0.35 * lag : clamp(+seenT || nowT, nowT - 1.5 * lag, nowT);
+  return trackPos(car, L, t) < PIT_ENTRY && trackPos(car, L, nowT) < 0.985;
+}
 // drive-through: down the pit lane at the limit, no stop
-function serveDT(G, car, nowT) {
+function serveDT(G, car, nowT, seenT) {
   const R = G.race, L = car.lap + 1;
   if (!(car.dt > 0) || car.status !== 'run' || car.dnf || L >= R.laps || car.pitAt === L || car.pitArr[L]) return false;
-  const s = car.cross[L - 1], e = car.cross[L], frac = (nowT - s) / Math.max(1, car.pure[L]);
-  if (frac >= 0.8 || !isFinite(e)) return false;
+  if (!isFinite(car.cross[L]) || !canPitNow(G, car, nowT, seenT)) return false;
   const loss = R.track.pitLoss * 0.95;
   boxMid(car, L, nowT, loss);
   car.pitArr[L] = true; car.pitAt = L; car.nextTyre = car.tyre; car.pitInfo = { loss, stat: 0, dt: true };
@@ -2274,32 +2287,35 @@ function passEvent(G, car, A, at) {
 }
 
 // box this lap if the car hasn't reached the pit entry yet, otherwise next lap
-function requestBox(G, car, tyre, nowT) {
+function requestBox(G, car, tyre, nowT, seenT) {
   const R = G.race, L = car.lap + 1;
   if (car.status !== 'run' || car.dnf || L >= R.laps) return false;
-  const s = car.cross[L - 1], e = car.cross[L];
-  const frac = (nowT - s) / Math.max(1, car.pure[L]);
-  if (car.pitAt === L) { car.nextTyre = tyre; return true; }
-  if (frac < 0.8 && !car.pitArr[L] && isFinite(e)) {
+  if (car.pitAt === L && !(car.pitInfo || {}).dt) { car.nextTyre = tyre; return true; }
+  if (!car.pitArr[L] && isFinite(car.cross[L]) && canPitNow(G, car, nowT, seenT)) {
     const p = addRepair(car, pitTime(G, car));
     boxMid(car, L, nowT, p.loss);
     car.pitArr[L] = true;
     car.pitAt = L;
     car.nextTyre = tyre;
     car.pitInfo = p;
-    if (L === R.laps) R.finishT = Infinity;
+    (car.pitLaps = car.pitLaps || []).push(L);
+    car.box = null;
     return true;
   }
+  if (L + 1 >= R.laps) return false;                                   // next lap is the last one: no stop left to make
   car.box = tyre;
   return true;
 }
 
-function cancelBox(G, car, nowT) {
+function cancelBox(G, car, nowT, seenT) {
   const L = car.lap + 1;
   if (car.box) { car.box = null; return true; }
   if (car.pitAt === L) {
-    const frac = (nowT - car.cross[L - 1]) / Math.max(1, car.pure[L]);
-    if (frac >= 0.8) return false;
+    if ((car.pitInfo || {}).dt || !canPitNow(G, car, nowT, seenT)) return false;   // already in the pit lane
+    car.pitLaps = (car.pitLaps || []).filter((x) => x !== L);
+    const was = car.pitInfo;                                         // no stop, so nothing was repaired and no penalty was served
+    if (was.served) { car.pen = (car.pen || 0) + was.served; car.penServed = Math.max(0, (car.penServed || 0) - was.served); }
+    if (was.repair) car.repaired = Math.max(0, (car.repaired || 0) - was.repair);
     car.cross[L] -= car.pitInfo.loss;
     if (car.sec[L]) car.sec[L][2] = +(car.sec[L][2] - car.pitInfo.loss).toFixed(3);
     car.pitArr[L] = false;
@@ -3965,7 +3981,7 @@ function driverStandings(G) {
 function teamStandings(G) { return G.teams.slice().sort((a, b) => b.points - a.points); }
 
 const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd, pick, gauss, wetLoss, wearLoss, wetClass, wetness,
-  fixTrophies, fixTitles, midAwards, makeWeather, newGame, startSeason, newRace, startRace, advance, process, requestBox, cancelBox, raceView, progress, finishRace,
+  fixTrophies, fixTitles, midAwards, makeWeather, newGame, startSeason, newRace, startRace, advance, process, requestBox, cancelBox, raceView, trackPos, progress, finishRace,
   buy, nextRound, driverStandings, teamStandings, fmtLap, feed, upgradeCost, getDriver, getTeam, engineerCall, wearRate,
   COMP_MODES, PARTS, PART_KEYS, PART_LIFE, compPower, okComps, compAlloc, compPerRace, initComps, fitComp, newComp, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
   answerPress, resolvePress, voteDotd, dotdShares, resolveDotd, ageAndRetire, proposeDeal, answerDeal, makeAwards, AGES, ownerOf,
