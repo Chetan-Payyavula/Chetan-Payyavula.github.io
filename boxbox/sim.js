@@ -1583,7 +1583,7 @@ function aduoCheck(G) {
     extra = ` ${help.map((t) => t.name).join(', ')} also get power parts 40% cheaper and 25% stronger, and a bigger budget cap next season. ${fast.name} can't add aero or power parts until the season ends.`;
   }
   G.news = [{ r: G.round + 1, gp: TRACKS[G.calendar[G.round]].gp, tag: 'ADUO', title: `ADUO opens for ${races} races: extra engine power for every car slower than the ${fast.name}`,
-    body: `Each car gets 1 point of power for every point it is behind the fastest car (up to ${ADUO_MAX}), about half the gap on an average track. ${list || 'Nobody is far enough behind to need it'}.${extra}`, at: Date.now() }, ...(G.news || [])].slice(0, 80);
+    body: `Each car gets 1 point of power for every point it is behind the fastest car (up to ${ADUO_MAX}), about half the gap on an average track. Aero and power parts bought in these races also gain more: +0.3 to +0.8 extra (up to +1.2 on a floor or power unit), the most for the slowest cars. ${list || 'Nobody is far enough behind to need it'}.${extra}`, at: Date.now() }, ...(G.news || [])].slice(0, 80);
   feed(G, `📐 ADUO is open for ${races} races: ${by.filter((x) => x.b > 0).map((x) => `${G.teams[x.i].short} +${x.b.toFixed(1)}`).join(' · ') || 'nobody needs it'}.`, 'sc');
 }
 // the extra power a team really has on this track: never enough to be quicker there than the quickest car without help
@@ -1592,6 +1592,16 @@ function aduoAt(G, track) {
   const pw = track.pw, mix = (t) => (1 - pw) * t.aero + pw * t.power, top = Math.max(...G.teams.map(mix));
   return G.aduo.g.map((x) => +Math.max(0, Math.min(x.b, (top - mix(G.teams[x.i])) / pw)).toFixed(2));
 }
+
+// aero and power parts bought while a window is open are worth more: +0.2 and another +0.1 for every point the car was behind when
+// it opened (so +0.3 to +0.8), half as much again on the big parts (floor, power unit). Never enough to go past the fastest car.
+function aduoPart(G, t, k) {
+  const fx = UPGRADES[k].fx, a = G.aduo;
+  if (!(fx.aero || fx.power) || !a || a.s !== G.season || G.round < a.from || G.round > a.to) return 0;
+  const b = a.g[t.i].b;
+  return b > 0 ? +((0.2 + 0.1 * b) * ((fx.aero || fx.power) > 2 ? 1.5 : 1)).toFixed(1) : 0;
+}
+const aduoRoom = (G, t) => Math.max(0, 2 * (Math.max(...G.teams.map(carPts)) - carPts(t)));
 
 /* ---------------- race objectives (bonus money) ---------------- */
 function perfRank(G, ti) {
@@ -3258,17 +3268,17 @@ function buy(G, ti, k) {
   t.money = +(t.money - cost).toFixed(1);
   t.spentRound = +((t.spentRound || 0) + cost).toFixed(1);
   t.lv[k]++; t.bought = (t.bought || 0) + 1;
-  (t.pending = t.pending || []).push({ k, left: Math.max(1, (u.races || 1) - (((t.staff || {}).eng || 0) >= 3 ? 1 : 0)) });
+  (t.pending = t.pending || []).push({ k, ad: aduoPart(G, t, k), left: Math.max(1, (u.races || 1) - (((t.staff || {}).eng || 0) >= 3 ? 1 : 0)) });
   return true;
 }
 // development gets harder near the limit: a part finds its full gain on a car rated 87 or lower, half at 92, a third at 94, almost nothing past 96
 const devGain = (stat, fx) => +(fx * Math.max(0.06, Math.min(1, (97 - stat) / 10))).toFixed(2);
 // parts reach the car after the races they need to be built
-function applyUpgrade(t, k) {
+function applyUpgrade(t, k, ad) {                                         // ad: the extra from ADUO
   const u = UPGRADES[k];
   t.on = t.on || zeroLv(); t.on[k] = (t.on[k] || 0) + 1;
-  if (u.fx.aero) t.aero = Math.min(99, +(t.aero + devGain(t.aero, u.fx.aero)).toFixed(1));
-  if (u.fx.power) t.power = Math.min(99, +(t.power + devGain(t.power, u.fx.power) * (t.ownEngine ? 1.25 : 1) * (t.aduo ? 1.25 : 1)).toFixed(1));   // own engines develop faster; ADUO boosts
+  if (u.fx.aero) t.aero = Math.min(99, +(t.aero + devGain(t.aero, u.fx.aero) + (ad || 0)).toFixed(1));
+  if (u.fx.power) t.power = Math.min(99, +(t.power + devGain(t.power, u.fx.power) * (t.ownEngine ? 1.25 : 1) * (t.aduo ? 1.25 : 1) + (ad || 0)).toFixed(1));   // own engines develop faster; ADUO boosts
   if (u.fx.rel) t.rel = Math.min(99, t.rel + u.fx.rel);
   if (u.fx.pace) t.drivers.forEach((d) => { d.pace = Math.min(99, d.pace + u.fx.pace); d.quali = Math.min(99, d.quali + u.fx.pace); });
 }
@@ -3285,7 +3295,7 @@ function deliverUpgrades(G) {
         if (t.owner) { feed(G, `❌ UPGRADE FAILURE: ${t.name}'s new ${UPGRADES[p.k].name} doesn't work on track${loss ? ` (−${loss} ${k})` : ''}.`, 'dnf'); (t.failed = t.failed || []).push({ r: G.round, k: p.k, loss }); }
         return;
       }
-      applyUpgrade(t, p.k); arrived.push(UPGRADES[p.k].name);
+      applyUpgrade(t, p.k, Math.min(p.ad || 0, aduoRoom(G, t))); arrived.push(UPGRADES[p.k].name);
     });
     t.pending = t.pending.filter((p) => p.left > 0);
     if (arrived.length) t.lastArrived = { r: G.round, names: arrived };
@@ -4066,7 +4076,7 @@ function teamStandings(G) { return G.teams.slice().sort((a, b) => b.points - a.p
 const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd, pick, gauss, wetLoss, wearLoss, wetClass, wetness,
   fixTrophies, fixTitles, midAwards, makeWeather, newGame, startSeason, newRace, startRace, advance, process, requestBox, cancelBox, raceView, trackPos, pastHistory, fixPast, progress, finishRace,
   buy, nextRound, driverStandings, teamStandings, fmtLap, feed, upgradeCost, getDriver, getTeam, engineerCall, wearRate,
-  aduoCheck, aduoWindows, aduoGaps, aduoAt, COMP_MODES, PARTS, PART_KEYS, PART_LIFE, compPower, okComps, compAlloc, compPerRace, initComps, fitComp, newComp, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
+  aduoCheck, aduoWindows, aduoGaps, aduoAt, aduoPart, COMP_MODES, PARTS, PART_KEYS, PART_LIFE, compPower, okComps, compAlloc, compPerRace, initComps, fitComp, newComp, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
   answerPress, resolvePress, voteDotd, dotdShares, resolveDotd, ageAndRetire, proposeDeal, answerDeal, makeAwards, AGES, ownerOf,
   rateDrivers, TEAM_CAP, teamCap, HELMET_PATTERNS, defaultHelmet, setHelmet, fixStarts, is26, ERS, PU_OF, PU26, harvestMJ, OT_MIN, ES_CAP, energyProfile26, lapEnergy, ersSwitch, aiErs, setPrediction, joinAcademy, releaseJunior, promoteJunior, academyFee, ACADEMY_MAX, academyWage, repOf, repStars, REP0, carProg, deploySC, deployVSC, scLap, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, LIVERY_FINISH, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
   refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, devGain, declineChance, rebaseDev, planDry, NIGHT, trackTemp, TRACK_TEMP, ENGINES, createMyTeam, allDriverPool, expectOf, tierOf, PEOPLE, TRAITS, traitOf, resignTalk, resignCost, pressFeud, personFee, personOf, hiredBy, hirePerson, setRookieRun, rookieNeed, appealPenalty, serveDT, radar, wetLabel, failChance,  salaryOf, withSkills };

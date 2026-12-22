@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261222201150';
+const BUILD = '20261222201417';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -1762,7 +1762,7 @@ function aduoBar(s, t, tr) {
   const g = on ? on.g : Sim.aduoGaps(s), me = g[t.i], at = on ? Sim.aduoAt(s, tr) : null, sec = at ? at[t.i] * tr.pw * 0.11 : 0;
   const chips = g.slice().sort((a, b) => a.gap - b.gap).map((x) => `<b style="${x.i === t.i ? 'color:#ffd21f' : ''}">${esc(s.teams[x.i].short)} ${x.b > 0 ? `+${x.b.toFixed(1)}` : '0'}</b>`).join(' · ');
   const left = on ? on.to - s.round + 1 : next.from - s.round;
-  return `<div class="boardbar ${on && me.b > 0 ? 'good' : ''}"><span>📐 ADUO ${on ? `OPEN · ${left} RACE${left > 1 ? 'S' : ''} LEFT` : `OPENS IN ${left} RACE${left > 1 ? 'S' : ''}, FOR ${next.to - next.from + 1} RACES`}${me.b > 0 ? ` · <b>${on ? 'YOU HAVE' : 'YOU WOULD GET'} +${me.b.toFixed(1)} POWER</b>` : ''}</span><small>${me.b > 0 ? `Your car ${on ? 'was' : 'is'} ${me.gap.toFixed(1)} behind the fastest car.${on ? ` Worth about ${sec.toFixed(2)}s a lap at this track.` : ''}` : me.gap > 0 ? 'Your car is too close to the fastest car to get help.' : 'You have the fastest car: no help.'} 1 point behind = 1 point of extra engine power, up to 6.${on ? '' : ' Measured when the window opens.'}</small><small>${chips}</small></div>`;
+  return `<div class="boardbar ${on && me.b > 0 ? 'good' : ''}"><span>📐 ADUO ${on ? `OPEN · ${left} RACE${left > 1 ? 'S' : ''} LEFT` : `OPENS IN ${left} RACE${left > 1 ? 'S' : ''}, FOR ${next.to - next.from + 1} RACES`}${me.b > 0 ? ` · <b>${on ? 'YOU HAVE' : 'YOU WOULD GET'} +${me.b.toFixed(1)} POWER</b>` : ''}</span><small>${me.b > 0 ? `Your car ${on ? 'was' : 'is'} ${me.gap.toFixed(1)} behind the fastest car.${on ? ` Worth about ${sec.toFixed(2)}s a lap at this track.` : ''}` : me.gap > 0 ? 'Your car is too close to the fastest car to get help.' : 'You have the fastest car: no help.'} 1 point behind = 1 point of extra engine power, up to 6.${on && me.b > 0 ? ` <b>Parts you buy now gain +${Sim.aduoPart(s, t, 'frontwing').toFixed(1)} extra, big ones +${Sim.aduoPart(s, t, 'floor').toFixed(1)}.</b>` : ''}${on ? '' : ' Measured when the window opens.'}</small><small>${chips}</small></div>`;
 }
 function hqDashboard(t) {
   const s = S(), tr = TRACKS[s.calendar[s.round]];
@@ -1931,7 +1931,7 @@ const bt = (t, u) => Math.max(1, (u.races || 1) - ((t.staff.eng || 0) >= 3 ? 1 :
 function upgradeRow(t, k, u) {
         const lv = t.lv[k] || 0, max = u.max ?? 6, maxed = u.max != null && lv >= u.max, cost = Sim.upgradeCost(k, lv, t);
         const pend = (t.pending || []).filter((x) => x.k === k);
-        return `<div class="part"><div class="pn"><b>${u.name.toUpperCase()}</b><small>${u.desc}${u.fx.aero || u.fx.power ? ` <b class="eff">→ +${Sim.devGain(u.fx.aero ? t.aero : t.power, u.fx.aero || u.fx.power).toFixed(1)} on your car now</b>` : ''} · BUILD TIME ${bt(t, u)} RACE${bt(t, u) > 1 ? 'S' : ''}</small></div><div class="pb">${bar(lv, 0, max)}<small>LEVEL ${lv}${u.max != null ? ` / ${u.max}` : ''}${pend.length ? ` · <span class="gold">${pend.map((x) => `${x.left} RACE${x.left > 1 ? 'S' : ''} PENDING`).join(', ')}</span>` : ''}</small></div>
+        return `<div class="part"><div class="pn"><b>${u.name.toUpperCase()}</b><small>${u.desc}${u.fx.aero || u.fx.power ? ` <b class="eff">→ +${Sim.devGain(u.fx.aero ? t.aero : t.power, u.fx.aero || u.fx.power).toFixed(1)}${Sim.aduoPart(S(), t, k) ? ` <span class="gold">+${Sim.aduoPart(S(), t, k).toFixed(1)} ADUO</span>` : ''} on your car now</b>` : ''} · BUILD TIME ${bt(t, u)} RACE${bt(t, u) > 1 ? 'S' : ''}</small></div><div class="pb">${bar(lv, 0, max)}<small>LEVEL ${lv}${u.max != null ? ` / ${u.max}` : ''}${pend.length ? ` · <span class="gold">${pend.map((x) => `${x.left} RACE${x.left > 1 ? 'S' : ''} PENDING`).join(', ')}</span>` : ''}</small></div>
           <button class="btn red" data-buy="${k}" data-seat="${t.seat}" ${maxed || t.money < cost || (t.capCar || 0) + cost > capC(t) ? 'disabled' : ''}>${maxed ? 'MAXED' : (t.capCar || 0) + cost > capC(t) ? 'OVER CAP' : money(cost)}</button></div>`;
       }
 function hqSocial() {
