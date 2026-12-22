@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261222082813';
+const BUILD = '20261222084941';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -396,7 +396,7 @@ function resumeState(g) {
   if (g.phase === 'quali' || g.phase === 'race' || (g.phase === 'prerace' && !g.race)) { g.phase = 'hq'; g.race = null; }   // older saves
   if (g.phase === 'prerace' && g.race) {
     const R = g.race;
-    R.paused = false; R.countdown = null;
+    R.paused = false; R.countdown = 4;                                // it hasn't started yet: hold them on the grid for the lights
     if (R.finishT == null) R.finishT = Infinity;                       // saves from before the fix lost these
     if (R.fastest && R.fastest.t == null) R.fastest.t = Infinity;
     R.over = false; R.overAt = null; R.finishOrder = [];
@@ -709,7 +709,7 @@ function viewT() {
     Clock.recv = App.recvAt; Clock.rate = rate;
   }
   const target = Clock.off + (now / 1000) * rate;
-  if (Clock.key !== key || Clock.t == null || Math.abs(target - Clock.t) > 4 * rate) { Clock.key = key; Clock.t = target; return target; }
+  if (Clock.key !== key || !isFinite(Clock.t ?? NaN) || Math.abs(target - Clock.t) > 4 * rate) { Clock.key = key; Clock.t = target; return target; }
   const err = target - (Clock.t + dt * rate), far = Math.abs(err) > rate * 0.6;      // more than ~0.6s out: correct faster
   Clock.t += dt * rate * (1 + Sim.clamp(err / Math.max(0.05, rate * 0.5), far ? -0.35 : -0.12, far ? 0.35 : 0.12));   // steady, never backwards
   return Clock.t;
@@ -1155,6 +1155,9 @@ function drawMap(cv, ti, cars, opts = {}) {
       const far = Math.abs(tgt.x - Cam.cx) > (W / Cam.zoom) * 2 || Math.abs(tgt.y - Cam.cy) > (H / Cam.zoom) * 2;
       const k = far ? 1 : 1 - Math.exp(-fdt * (fnow < Cam.blendUntil ? 4 : 14));
       Cam.cx += (tgt.x - Cam.cx) * k; Cam.cy += (tgt.y - Cam.cy) * k;
+    } else if (Cam.mode !== 'free') {                      // nobody on track yet: wait over the start line
+      const st = pointAt(P, 0), k = 1 - Math.exp(-fdt * 6);
+      Cam.cx += (bx(st) - Cam.cx) * k; Cam.cy += (by(st) - Cam.cy) * k;
     }
     z = Cam.zoom; cx = Cam.cx; cy = Cam.cy;
     Cam.tvFallback = Cam.mode === 'me' && tgt && !mine.has(tgt.c.id);
@@ -3261,8 +3264,8 @@ function reviewSlides() {
       for (const c of mc) slides.push(clipSlide(c));
     }
   } catch (e) { /* review must always play */ }
-  if (clips.length) slides.push({ d: 3, html: `<div class="rintro"><small>THE MOMENTS</small><h1>BEST OF THE SEASON</h1></div>` });
-  for (const c of clips) slides.push(clipSlide(c));
+  if (clips.some((c) => !slides.some((x) => x.clip === c))) slides.push({ d: 3, html: `<div class="rintro"><small>THE MOMENTS</small><h1>BEST OF THE SEASON</h1></div>` });
+  for (const c of clips) if (!slides.some((x) => x.clip === c)) slides.push(clipSlide(c));
   slides.push({ d: 8, html: `<div class="rstats"><h2>THE NUMBERS</h2><div class="rsgrid">${stat('MOST WINS', per((r) => (r.pos === 1 && !r.st ? 1 : 0)), 'wins')}${stat('MOST POLES', per((r) => (r.q === 1 ? 1 : 0)), 'poles')}${stat('MOST LAPS LED', per((r) => r.led || 0), 'laps')}${stat('MOST OVERTAKES', per((r) => r.pa || 0), 'passes')}${stat('FASTEST LAPS', per((r) => r.fl || 0), 'fastest laps')}
       ${comeback && comeback.gain > 0 ? `<div class="rstat"><small>DRIVE OF THE YEAR</small><div class="rhel">${helmetSVG(helmetOf(byCode[comeback.code]?.t, byCode[comeback.code]?.d), 64)}</div><b>${esc(byCode[comeback.code]?.d.name || comeback.code)}</b><em>P${comeback.pos + comeback.gain} → P${comeback.pos} at the ${esc(comeback.gp)}</em></div>` : ''}</div></div>` });
   const mine = s.teams.filter((t) => t.owner);
