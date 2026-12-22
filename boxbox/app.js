@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261222090638';
+const BUILD = '20261222200743';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -330,12 +330,12 @@ function changed() { save(); broadcast(); render(); }
 
 function snapshot() {
   const G = App.G;
-  if (G.phase !== 'race' && G.phase !== 'quali' && G.phase !== 'prerace') { try { Sim.fixTrophies(G); Sim.midAwards(G); } catch (e) { /* never block the game */ } try { Sim.fixTitles(G); } catch (e) { /* never block the game */ } try { Sim.fixPast(G); } catch (e) { /* never block the game */ } }
+  if (G.phase !== 'race' && G.phase !== 'quali' && G.phase !== 'prerace') { try { Sim.fixTrophies(G); Sim.midAwards(G); if (G.phase === 'hq') Sim.aduoCheck(G); } catch (e) { /* never block the game */ } try { Sim.fixTitles(G); } catch (e) { /* never block the game */ } try { Sim.fixPast(G); } catch (e) { /* never block the game */ } }
   return {
     phase: G.phase, code: G.code, online: App.online, round: G.round, calendar: G.calendar, settings: G.settings,
     players: G.players, ready: G.ready, feed: G.feed.slice(G.phase === 'race' || G.phase === 'quali' ? -16 : -40), results: G.results, history: G.history,
     season: G.season, seasonPrize: G.seasonPrize, market: G.market, staffMarket: G.staffMarket, news: G.news || [],
-    social: (G.social || []).slice(0, 40), trophies: G.trophies || [], talks: G.talks || [], grudges: G.grudges || [], midAwards: G.midAwards || null, launch: G.launch || null, celebrate: G.celebrate || null, celebNow: G.celebNow || null,
+    social: (G.social || []).slice(0, 40), trophies: G.trophies || [], talks: G.talks || [], grudges: G.grudges || [], midAwards: G.midAwards || null, aduo: G.aduo || null, launch: G.launch || null, celebrate: G.celebrate || null, celebNow: G.celebNow || null,
     replays: G.replays || [], seasonClips: G.phase === 'final' ? G.seasonClips || [] : [], pred: G.pred || {}, predPts: G.predPts || {}, past: G.past || [],
     press: G.press || null, dotd: G.dotd ? { ...G.dotd, shares: Sim.dotdShares(G) } : null, deals: G.deals || [], awards: G.awards || null, hall: G.hall || [], hof: hofList(),
     meta: { caps: G.teams.map((t) => Sim.capCar(G, t)), teamCaps: G.teamCaps || null, rules: G.rules || {}, ruleChanges: G.ruleChanges || [], retired: G.retired || [], retiredNow: G.retiredNow || [], alloc: Sim.compAlloc(G), perRace: +Sim.compPerRace(G).toFixed(1), capCar: Sim.capCar({ ...G, teamCaps: null }), capDrv: Sim.capDrv(G) },
@@ -1755,6 +1755,15 @@ function readyButtons(label, waitingLabel) {
   return seats.map((p) => `<button class="btn ${s.ready[p.id] ? 'dark' : 'green'} full big" data-act="ready" data-seat="${p.id}">${s.ready[p.id] ? `${waitingLabel}${seats.length > 1 ? ` (${esc(p.name)})` : ''} · UNDO` : `${label}${seats.length > 1 ? ` · ${esc(p.name)}` : ''}`}</button>`).join('')
     + (isHost() ? `<button class="btn dark sm full" data-act="go">HOST: DON'T WAIT, GO NOW</button>` : '');
 }
+// who gets how much ADUO power, now or when the next window opens
+function aduoBar(s, t, tr) {
+  const w = Sim.aduoWindows(s), on = s.aduo && s.aduo.s === s.season && s.round <= s.aduo.to ? s.aduo : null, next = w.find((x) => x.from > s.round);
+  if (!on && (!next || next.from - s.round > 3)) return '';
+  const g = on ? on.g : Sim.aduoGaps(s), me = g[t.i], at = on ? Sim.aduoAt(s, tr) : null, sec = at ? at[t.i] * tr.pw * 0.11 : 0;
+  const chips = g.slice().sort((a, b) => a.gap - b.gap).map((x) => `<b style="${x.i === t.i ? 'color:#ffd21f' : ''}">${esc(s.teams[x.i].short)} ${x.b > 0 ? `+${x.b.toFixed(1)}` : '0'}</b>`).join(' · ');
+  const left = on ? on.to - s.round + 1 : next.from - s.round;
+  return `<div class="boardbar ${on && me.b > 0 ? 'good' : ''}"><span>📐 ADUO ${on ? `OPEN · ${left} RACE${left > 1 ? 'S' : ''} LEFT` : `OPENS IN ${left} RACE${left > 1 ? 'S' : ''}, FOR ${next.to - next.from + 1} RACES`}${me.b > 0 ? ` · <b>${on ? 'YOU HAVE' : 'YOU WOULD GET'} +${me.b.toFixed(1)} POWER</b>` : ''}</span><small>${me.b > 0 ? `Your car ${on ? 'was' : 'is'} ${me.gap.toFixed(1)} behind the fastest car.${on ? ` Worth about ${sec.toFixed(2)}s a lap at this track.` : ''}` : me.gap > 0 ? 'Your car is too close to the fastest car to get help.' : 'You have the fastest car: no help.'} 1 point behind = 1 point of extra engine power, up to 6.${on ? '' : ' Measured when the window opens.'}</small><small>${chips}</small></div>`;
+}
 function hqDashboard(t) {
   const s = S(), tr = TRACKS[s.calendar[s.round]];
   const teamsSorted = s.teams.slice().sort((a, b) => b.points - a.points);
@@ -1768,13 +1777,13 @@ function hqDashboard(t) {
   const slAlert = t.drivers.filter((d) => (d.sl || 0) >= 6 || d.banNext).map((d) => `<div class="boardbar bad"><span>📋 ${esc(d.name)}: <b>${d.sl || 0}/10</b> superlicence penalty points${d.banNext ? ' · BANNED NEXT RACE' : ''}</span></div>`).join('');
   const ex = Sim.expectOf(t), bd = t.board ?? 70;
   const board = `<div class="boardbar ${bd <= 25 ? 'bad' : bd >= 60 ? 'good' : ''}"><span>🏛 BOARD CONFIDENCE <b>${bd}%</b></span><div class="bb"><i style="width:${bd}%"></i></div><small>Expectation: ${esc(ex.txt)}. Judged across the season${t.custom ? ' · your own team: nobody can sack you' : bd <= 25 ? ' · <b>AT RISK OF THE SACK</b>' : ''}.</small>
-    ${t.aduo ? '<small class="aduo">📐 ADUO ACTIVE: power upgrades 40% cheaper and 25% stronger, bigger budget cap next season</small>' : ''}${t.frozen ? '<small class="aduo">❄️ DEVELOPMENT FROZEN (ADUO): no aero or power parts until the season ends</small>' : ''}${t.ownEngine ? `<small>🔧 Own power unit: power parts find +25%, and it keeps most of its gains into next season.</small>` : ''}</div>`;
+    ${t.aduo ? '<small class="aduo">📐 ADUO EXTRA: power parts 40% cheaper and 25% stronger, bigger budget cap next season</small>' : ''}${t.frozen ? '<small class="aduo">❄️ DEVELOPMENT FROZEN (ADUO): no aero or power parts until the season ends</small>' : ''}${t.ownEngine ? `<small>🔧 Own power unit: power parts find +25%, and it keeps most of its gains into next season.</small>` : ''}</div>`;
   const talks = (s.talks || []).filter((x) => x.from === t.i).map((x) => { const d = t.drivers.find((y) => y.code === x.code); return d ? `<div class="boardbar bad"><span>🤫 RUMOUR: <b>${esc(d.name)}</b> is in secret talks with <b>${esc(s.teams[x.to].name)}</b></span><small>Re-sign him now on a bigger deal, or he walks at the end of the season.</small><button class="btn green sm" data-resign="${esc(d.code)}" data-seat="${t.seat}" ${t.money < Sim.resignCost(d) ? 'disabled' : ''}>RE-SIGN NOW · ${money(Sim.resignCost(d))}</button></div>` : ''; }).join('');
   const rivalsP = s.teams.filter((x) => x.owner && x.i !== t.i);
   const feud = rivalsP.length ? `<div class="boardbar"><span>🗞️ PRESS WAR</span><small>Blast a rival team in the press: their drivers might get rattled (morale down). Beat them next race and the board loves it; lose and it backfires.</small><div>${rivalsP.map((x) => `<button class="btn dark sm" data-feud="${x.i}" data-seat="${t.seat}" ${t.feudRound === s.round ? 'disabled' : ''}>BLAST ${esc(x.short)}</button>`).join(' ')}</div></div>` : '';
   const gr = (s.grudges || []).filter((g) => t.drivers.some((d) => d.code === g.a || d.code === g.b)).map((g) => `<div class="boardbar bad"><span>⚔️ GRUDGE MATCH: <b>${esc(g.an)}</b> vs <b>${esc(g.bn)}</b></span><small>Whoever finishes ahead earns $1M every race.</small></div>`).join('');
   const cel = s.celebNow && s.celebNow.ti === t.i ? `<div class="boardbar good"><span>⭐ ${esc(s.celebNow.who)} is visiting your garage this weekend!</span><small>Morale boost for the drivers. Score points or the fans will call it a curse.</small></div>` : '';
-  return `${dashAlerts(t)}${board}${cel}${talks}${gr}${rookieAlert}${slAlert}${feud}<div class="grid3">
+  return `${dashAlerts(t)}${board}${aduoBar(s, t, tr)}${cel}${talks}${gr}${rookieAlert}${slAlert}${feud}<div class="grid3">
     <section class="panel"><h4>TEAM OVERVIEW</h4><div class="ov-name" style="--c:${t.color}">${esc(t.name)}</div><img class="bigcar" src="${carImg(t.i)}" alt="">
       <div class="stats"><div class="st"><span>AERO</span>${bar(t.aero, 70)}<b>${t.aero}</b></div><div class="st"><span>POWER</span>${bar(t.power, 70)}<b>${t.power}</b></div><div class="st"><span>RELIABILITY</span>${bar(t.rel, 70)}<b>${t.rel}</b></div></div>
       <div class="kv" style="margin-top:8px"><span>PLAYERS</span><b>${esc(ownerName(t))}</b></div></section>
