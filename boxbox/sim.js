@@ -1540,7 +1540,7 @@ function sackPlayer(G, t) {
 }
 
 /* ---------------- ADUO: catch-up help for every car slower than the fastest one ---------------- */
-// Two windows: the 4 races after the summer break, and the last 6 races. When a window opens every car is measured against the
+// Two windows: the 4 races after the British GP, and the last 7 races (round 20 on in a 26-race season). When a window opens every car is measured against the
 // fastest one, (aero + power) / 2, and gets 1 point of extra engine power for every point it is behind (up to 6). That is worth
 // about half the gap on an average track: more at Monza, hardly anything at Monaco. On no track can it make a car quicker than
 // the fastest car (aduoAt). The help is set when the window opens, so buying parts during it never costs you any of it.
@@ -1551,9 +1551,10 @@ function aduoWindows(G) {
   const n = (G.calendar || []).length, w = [];
   if (n < 8) return w;
   const ord = G.calendar.map((i) => TRACKS[i].ord || 0), inOrder = n >= 20 && ord.every((o, k) => !k || o > ord[k - 1]);
-  const b = inOrder ? ord.findIndex((o) => o > 14) : Math.round(n * 0.54), len = Math.min(4, n - 6 - b);          // the break: after Hungary in a real calendar, just past halfway in any other
+  const last = n - (n >= 20 ? 7 : 6);
+  const b = inOrder ? ord.findIndex((o) => o > 11) : Math.round(n * 0.42), len = Math.min(4, last - b - 1);          // after Britain in a real calendar, the same point of the season in any other
   if (len >= 2) w.push({ w: 1, from: b, to: b + len - 1 });
-  w.push({ w: 2, from: n - 6, to: n - 1 });
+  w.push({ w: 2, from: last, to: n - 1 });
   return w;
 }
 const carPts = (t) => (t.aero + t.power) / 2;
