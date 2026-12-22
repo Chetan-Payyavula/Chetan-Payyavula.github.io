@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261222061725';
+const BUILD = '20261222064052';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -826,12 +826,15 @@ function drawCarShape(ctx, x, y, ang, L, t, me, st = {}) {
   ctx.beginPath(); ctx.moveTo(-0.4 * L, -0.1 * L); ctx.lineTo(-0.12 * L, -0.15 * L); ctx.lineTo(0.12 * L, -0.12 * L); ctx.lineTo(0.16 * L, -0.06 * L);
   ctx.lineTo(0.16 * L, 0.06 * L); ctx.lineTo(0.12 * L, 0.12 * L); ctx.lineTo(-0.12 * L, 0.15 * L); ctx.lineTo(-0.4 * L, 0.1 * L); ctx.closePath(); ctx.fill();
   // bodywork
-  ctx.fillStyle = body;
-  ctx.beginPath();
-  ctx.moveTo(0.47 * L, -0.018 * L); ctx.lineTo(0.2 * L, -0.035 * L); ctx.lineTo(0.08 * L, -0.06 * L); ctx.lineTo(-0.02 * L, -0.13 * L);
-  ctx.quadraticCurveTo(-0.16 * L, -0.14 * L, -0.26 * L, -0.09 * L); ctx.lineTo(-0.4 * L, -0.045 * L); ctx.lineTo(-0.4 * L, 0.045 * L);
-  ctx.lineTo(-0.26 * L, 0.09 * L); ctx.quadraticCurveTo(-0.16 * L, 0.14 * L, -0.02 * L, 0.13 * L); ctx.lineTo(0.08 * L, 0.06 * L);
-  ctx.lineTo(0.2 * L, 0.035 * L); ctx.lineTo(0.47 * L, 0.018 * L); ctx.closePath(); ctx.fill();
+  const bodyPath = () => {
+    ctx.beginPath();
+    ctx.moveTo(0.47 * L, -0.018 * L); ctx.lineTo(0.2 * L, -0.035 * L); ctx.lineTo(0.08 * L, -0.06 * L); ctx.lineTo(-0.02 * L, -0.13 * L);
+    ctx.quadraticCurveTo(-0.16 * L, -0.14 * L, -0.26 * L, -0.09 * L); ctx.lineTo(-0.4 * L, -0.045 * L); ctx.lineTo(-0.4 * L, 0.045 * L);
+    ctx.lineTo(-0.26 * L, 0.09 * L); ctx.quadraticCurveTo(-0.16 * L, 0.14 * L, -0.02 * L, 0.13 * L); ctx.lineTo(0.08 * L, 0.06 * L);
+    ctx.lineTo(0.2 * L, 0.035 * L); ctx.lineTo(0.47 * L, 0.018 * L);
+    ctx.closePath();
+  };
+  ctx.fillStyle = body; bodyPath(); ctx.fill();
   if (pat !== 'classic') {                                    // special liveries, painted inside the bodywork
     ctx.save(); ctx.clip();
     if (pat === 'stripes') { ctx.fillStyle = acc; ctx.fillRect(-0.45 * L, -0.06 * L, 0.95 * L, 0.035 * L); ctx.fillRect(-0.45 * L, 0.025 * L, 0.95 * L, 0.035 * L); ctx.fillStyle = acc2; ctx.fillRect(-0.45 * L, -0.012 * L, 0.95 * L, 0.024 * L); }
@@ -860,6 +863,7 @@ function drawCarShape(ctx, x, y, ang, L, t, me, st = {}) {
     if (pat === 'retro') { ctx.fillStyle = acc; ctx.fillRect(-0.16 * L, -0.2 * L, 0.07 * L, 0.4 * L); ctx.fillStyle = acc2; for (const x of [-0.08, -0.05, -0.2]) ctx.fillRect(x * L, -0.2 * L, 0.018 * L, 0.4 * L); ctx.fillStyle = acc; ctx.fillRect(0.12 * L, -0.03 * L, 0.33 * L, 0.018 * L); ctx.fillRect(0.12 * L, 0.012 * L, 0.33 * L, 0.018 * L); }
     if (pat === 'band') { ctx.fillStyle = acc; ctx.fillRect(-0.22 * L, -0.2 * L, 0.16 * L, 0.4 * L); ctx.fillStyle = acc2; ctx.fillRect(-0.06 * L, -0.2 * L, 0.03 * L, 0.4 * L); ctx.fillRect(0.12 * L, -0.012 * L, 0.33 * L, 0.024 * L); }
     ctx.restore();
+    bodyPath();                                              // back to the bodywork outline for the finish and the edge line
   }
   const fin = lv.finish || 'gloss';
   if (fin !== 'gloss' && L >= 14) {                       // paint finish: matte flattens, chrome and pearl shine
