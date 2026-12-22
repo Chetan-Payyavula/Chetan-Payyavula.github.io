@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261222064052';
+const BUILD = '20261222081859';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -314,8 +314,8 @@ function unpackCars(o) {
   }
   return o;
 }
-const SLOW_STICKY = new Set(['social', 'trophies', 'talks', 'grudges', 'midAwards', 'teams', 'history', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta', 'replays', 'seasonPrize']);
-const STICKY = ['seasonClips', 'pred', 'predPts', 'teams', 'feed', 'history', 'players', 'calendar', 'settings', 'results', 'seasonPrize', 'ready', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta', 'replays', 'social', 'trophies', 'talks', 'grudges', 'midAwards', 'launch', 'celebrate', 'celebNow'];
+const SLOW_STICKY = new Set(['past', 'social', 'trophies', 'talks', 'grudges', 'midAwards', 'teams', 'history', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta', 'replays', 'seasonPrize']);
+const STICKY = ['past', 'seasonClips', 'pred', 'predPts', 'teams', 'feed', 'history', 'players', 'calendar', 'settings', 'results', 'seasonPrize', 'ready', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta', 'replays', 'social', 'trophies', 'talks', 'grudges', 'midAwards', 'launch', 'celebrate', 'celebNow'];
 // hall of fame across every career played on this device (the host's), merged with this game's seasons
 function hofList() {
   const G = App.G;
@@ -330,13 +330,13 @@ function changed() { save(); broadcast(); render(); }
 
 function snapshot() {
   const G = App.G;
-  if (G.phase !== 'race' && G.phase !== 'quali' && G.phase !== 'prerace') { try { Sim.fixTrophies(G); Sim.midAwards(G); } catch (e) { /* never block the game */ } try { Sim.fixTitles(G); } catch (e) { /* never block the game */ } }
+  if (G.phase !== 'race' && G.phase !== 'quali' && G.phase !== 'prerace') { try { Sim.fixTrophies(G); Sim.midAwards(G); } catch (e) { /* never block the game */ } try { Sim.fixTitles(G); } catch (e) { /* never block the game */ } try { Sim.fixPast(G); } catch (e) { /* never block the game */ } }
   return {
     phase: G.phase, code: G.code, online: App.online, round: G.round, calendar: G.calendar, settings: G.settings,
     players: G.players, ready: G.ready, feed: G.feed.slice(G.phase === 'race' || G.phase === 'quali' ? -16 : -40), results: G.results, history: G.history,
     season: G.season, seasonPrize: G.seasonPrize, market: G.market, staffMarket: G.staffMarket, news: G.news || [],
     social: (G.social || []).slice(0, 40), trophies: G.trophies || [], talks: G.talks || [], grudges: G.grudges || [], midAwards: G.midAwards || null, launch: G.launch || null, celebrate: G.celebrate || null, celebNow: G.celebNow || null,
-    replays: G.replays || [], seasonClips: G.phase === 'final' ? G.seasonClips || [] : [], pred: G.pred || {}, predPts: G.predPts || {},
+    replays: G.replays || [], seasonClips: G.phase === 'final' ? G.seasonClips || [] : [], pred: G.pred || {}, predPts: G.predPts || {}, past: G.past || [],
     press: G.press || null, dotd: G.dotd ? { ...G.dotd, shares: Sim.dotdShares(G) } : null, deals: G.deals || [], awards: G.awards || null, hall: G.hall || [], hof: hofList(),
     meta: { caps: G.teams.map((t) => Sim.capCar(G, t)), teamCaps: G.teamCaps || null, rules: G.rules || {}, ruleChanges: G.ruleChanges || [], retired: G.retired || [], retiredNow: G.retiredNow || [], alloc: Sim.compAlloc(G), perRace: +Sim.compPerRace(G).toFixed(1), capCar: Sim.capCar({ ...G, teamCaps: null }), capDrv: Sim.capDrv(G) },
     teams: G.teams.map((t) => ({ ...t, drivers: t.drivers.map((d) => ({ ...d })) })),
@@ -683,8 +683,8 @@ function pointAt(P, f) {
   let lo = 0, hi = P.cum.length - 1;
   while (hi - lo > 1) { const m = (lo + hi) >> 1; if (P.cum[m] < target) lo = m; else hi = m; }
   const a = P.pts[lo], b = P.pts[hi], u = (target - P.cum[lo]) / Math.max(1e-9, P.cum[hi] - P.cum[lo]);
-  const n = P.n, p0 = P.pts[(lo - 3 + n) % n], p1 = P.pts[(lo + 4) % n];   // heading over a few points, so cars don't twitch
-  return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, tx: p1.x - p0.x, ty: p1.y - p0.y, i: lo };
+  const n = P.n, p0 = P.pts[(lo - 3 + n) % n], p1 = P.pts[(lo + 4) % n], q0 = P.pts[(lo - 2 + n) % n], q1 = P.pts[(lo + 5) % n];   // heading over a few points, turning smoothly from one to the next
+  return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, tx: (p1.x - p0.x) * (1 - u) + (q1.x - q0.x) * u, ty: (p1.y - p0.y) * (1 - u) + (q1.y - q0.y) * u, i: lo };
 }
 
 function liveView() { const s = App.S; return s && (s.race || s.quali); }
@@ -1161,13 +1161,17 @@ function drawMap(cv, ti, cars, opts = {}) {
     Cam.label = tgt ? `${opts.quali ? '' : `P${tgt.c.pos} `}${tgt.c.name || tgt.c.code}${!opts.quali && tgt.c.int ? `  ${tgt.c.int}` : ''}${opts.quali && tgt.c.leg ? ` · ${{ out: 'out lap', fly: 'flying lap', in: 'in lap' }[tgt.c.leg]}` : ''}` : '';
     Cam.view = { ox, oy, sc, W, H, z, cx, cy, aspect: P.aspect };
   }
-  if (opts.replay && opts.rcam) {                        // replays: a TV camera on the cars involved
+  if (opts.replay && opts.rcam) {                        // replays: a TV camera that frames the cars involved, closer as they come together
     const f = items.filter((i) => (opts.follow || []).includes(i.c.id));
     const pts = f.length ? f : items.slice(0, 1);
     if (pts.length) {
-      const mx = pts.reduce((a, i) => a + i.x, 0) / pts.length, my = pts.reduce((a, i) => a + i.y, 0) / pts.length, RC = opts.rcam;
-      if (RC.cx == null || opts.snap) { RC.cx = mx; RC.cy = my; } else { RC.cx += (mx - RC.cx) * 0.18; RC.cy += (my - RC.cy) * 0.18; }
-      z = opts.zoom || 3; cx = RC.cx; cy = RC.cy;
+      const RC = opts.rcam, rnow = performance.now(), rdt = Math.min(0.1, (rnow - (RC.at || rnow)) / 1000); RC.at = rnow;
+      const xs = pts.map((i) => i.x), ys = pts.map((i) => i.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+      const mx = (x0 + x1) / 2, my = (y0 + y1) / 2, top = Sim.clamp((opts.close || 34) / (TW * 0.62), 4, 26);
+      const want = Sim.clamp(1 / Math.max((x1 - x0) / (W * 0.55), (y1 - y0) / (H * 0.45), 1e-6), top * 0.3, top);
+      if (RC.cx == null || opts.snap) { RC.cx = mx; RC.cy = my; RC.z = want * 0.8; }
+      else { const k = 1 - Math.exp(-rdt * 14); RC.cx += (mx - RC.cx) * k; RC.cy += (my - RC.cy) * k; RC.z += (want - RC.z) * (1 - Math.exp(-rdt * 1.8)); }
+      z = RC.z; cx = RC.cx; cy = RC.cy;
     }
   }
   const SX = (x) => (x - cx) * z + W / 2, SY = (y) => (y - cy) * z + H / 2;
@@ -2093,12 +2097,30 @@ function dealsPanel(t) {
 }
 
 /* ---------- team stats ---------- */
+// which season to look at: this one, or any finished one
+function seasonPick(s) {
+  const past = s.past || []; if (!past.length) return '';
+  const on = past.some((p) => p.s === App.statS) ? App.statS : s.season;
+  return `<div class="modes seasonpick">${past.map((p) => p.s).concat([s.season]).map((n) => `<button class="chip ${n === on ? 'on' : ''}" data-statseason="${n}">SEASON ${n}${n === s.season ? ' · NOW' : ''}</button>`).join('')}</div>`;
+}
+// a season finished before race histories were kept: the totals are all there is
+function oldStats(t, rec) {
+  const x = rec.teams[t.i], tile = (l, v) => (v == null ? '' : `<div class="stile"><small>${l}</small><b>${v}</b></div>`), NAME = { win: '🥇 WIN', p2: '🥈 P2', p3: '🥉 P3', pole: '⏱ POLE' }, by = {};
+  for (const y of (x && x.list) || []) (by[y.gp] = by[y.gp] || []).push(y);
+  return `<section class="panel"><h4>TEAM STATS · ${esc(t.name)} <small>SEASON ${rec.s}</small></h4>${seasonPick(S())}
+    ${x ? `<div class="stiles">${tile('CHAMPIONSHIP', x.pos ? `P${x.pos}` : null)}${tile('POINTS', x.pts)}${tile('WINS', x.wins)}${tile('PODIUMS', x.pods)}${tile('POLES', x.poles)}</div>` : ''}
+    <p class="hint">${x ? 'Season totals only: race-by-race numbers were not being kept back then. Every season from now on is saved in full.' : 'This team was not on the grid that season.'}</p></section>
+  ${Object.keys(by).length ? `<section class="panel"><h4>PODIUMS &amp; POLES</h4>${Object.entries(by).map(([gp, L]) => `<div class="kv"><span>${esc(gp)}</span><b>${L.map((y) => `${NAME[y.k]} ${esc(y.code)}`).join(' · ')}</b></div>`).join('')}</section>` : ''}`;
+}
 function hqStats(t) {
-  const s = S(), H = (s.history || []).filter((h) => h.rows && h.rows[0] && typeof h.rows[0] === 'object');
+  const s = S(), rec = (s.past || []).find((p) => p.s === App.statS && p.s !== s.season) || null, old = rec && rec.teams[t.i];
+  if (rec && (rec.part || !old)) return oldStats(t, rec);
+  const H = (rec ? Sim.pastHistory(rec) : s.history || []).filter((h) => h.rows && h.rows[0] && typeof h.rows[0] === 'object');
   const rows = H.flatMap((h) => h.rows.filter((r) => r.ti === t.i).map((r) => ({ ...r, gp: TRACKS[h.ti].gp })));
   const fin = rows.filter((r) => !r.st), pits = rows.flatMap((r) => r.pit || []);
   const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
-  const st = t.stats || {}, pos = s.teams.slice().sort((a, b) => b.points - a.points).findIndex((x) => x.i === t.i) + 1;
+  const st = t.stats || {}, pos = old ? old.pos : s.teams.slice().sort((a, b) => b.points - a.points).findIndex((x) => x.i === t.i) + 1;
+  const D = old ? old.d.map((d) => d.c) : t.drivers.map((d) => d.code);
   const tile = (l, v, c = '') => `<div class="stile"><small>${l}</small><b class="${c}">${v}</b></div>`;
   const codes = [...new Set(rows.map((r) => r.code))];
   const per = codes.map((c) => { const rs = rows.filter((r) => r.code === c), f = rs.filter((r) => !r.st); return { c, n: rs.length, pts: rs.reduce((a, r) => a + r.pts, 0), w: f.filter((r) => r.pos === 1).length, pod: f.filter((r) => r.pos <= 3).length, best: f.length ? Math.min(...f.map((r) => r.pos)) : null, ag: avg(rs.map((r) => r.q || r.g)), af: avg(f.map((r) => r.pos)), dnf: rs.filter((r) => r.st).length, pa: rs.reduce((a, r) => a + (r.pa || 0), 0), led: rs.reduce((a, r) => a + (r.led || 0), 0), poles: rs.filter((r) => r.q === 1).length }; });
@@ -2108,22 +2130,22 @@ function hqStats(t) {
   const ledger = t.ledger || [], earned = ledger.reduce((a, l) => a + (l.prize || 0) + (l.sponsors || 0) + (l.bonus || 0) + (l.obj || 0), 0), spent = ledger.reduce((a, l) => a + (l.spent || 0), 0);
   const maxPts = Math.max(1, ...H.map((h) => h.rows.filter((r) => r.ti === t.i).reduce((a, r) => a + r.pts, 0)));
   const car = t.career || {};
-  return `<section class="panel"><h4>TEAM STATS · ${esc(t.name)} <small>SEASON ${s.season} · ${H.length} GRAND PRIX${H.length === 1 ? '' : 'S'}</small></h4>
-    <div class="stiles">${tile('CHAMPIONSHIP', `P${pos}`)}${tile('POINTS', t.points)}${tile('WINS', fin.filter((r) => r.pos === 1).length)}${tile('PODIUMS', fin.filter((r) => r.pos <= 3).length)}${tile('POLES', rows.filter((r) => r.q === 1).length)}
+  return `<section class="panel"><h4>TEAM STATS · ${esc(t.name)} <small>SEASON ${rec ? rec.s : s.season} · ${H.length} ${H.length === 1 ? 'GRAND PRIX' : 'GRANDS PRIX'}</small></h4>${seasonPick(s)}
+    <div class="stiles">${tile('CHAMPIONSHIP', (old || {}).dsq ? `P${pos} · DSQ` : `P${pos}`)}${tile('POINTS', old ? old.pts : t.points)}${tile('WINS', fin.filter((r) => r.pos === 1).length)}${tile('PODIUMS', fin.filter((r) => r.pos <= 3).length)}${tile('POLES', rows.filter((r) => r.q === 1).length)}
       ${tile('POINTS FINISHES', fin.filter((r) => r.pos <= 10).length)}${tile('DNFS', rows.filter((r) => r.st).length, rows.filter((r) => r.st).length > 2 ? 'bad' : '')}${tile('PART FAILURES', rows.filter((r) => r.comp).length)}${tile('FASTEST LAPS', rows.filter((r) => r.fl).length)}${tile('OVERTAKES', rows.reduce((a, r) => a + (r.pa || 0), 0))}
       ${tile('AVG GRID', avg(rows.map((r) => r.q || r.g))?.toFixed(1) ?? '-')}${tile('AVG FINISH', avg(fin.map((r) => r.pos))?.toFixed(1) ?? '-')}${tile('PLACES GAINED', fin.reduce((a, r) => a + ((r.g || 0) - r.pos), 0))}${tile('PIT STOPS', pits.length)}${tile('AVG STOP', avg(pits)?.toFixed(2) ?? '-')}
-      ${tile('FASTEST STOP', pits.length ? Math.min(...pits).toFixed(2) : '-')}${tile('SLOW STOPS', pits.filter((x) => x > 4.5).length)}${tile('TIME PENALTIES', `${rows.reduce((a, r) => a + (r.pen || 0), 0)} s`)}${tile('GRID PENALTIES', st.gridPens || 0)}${tile('DRIVER OF THE DAY', st.dotd || 0)}${tile('LAPS LED', rows.reduce((a, r) => a + (r.led || 0), 0))}${tile('GRAND SLAMS', t.drivers.reduce((a, d) => a + (d.slamsS || 0), 0))}${tile('HAT-TRICKS', t.drivers.reduce((a, d) => a + (d.hatS || 0), 0))}${tile('REPUTATION', `${Math.round(Sim.repOf(t))}/100`)}</div></section>
+      ${tile('FASTEST STOP', pits.length ? Math.min(...pits).toFixed(2) : '-')}${tile('SLOW STOPS', pits.filter((x) => x > 4.5).length)}${tile('TIME PENALTIES', `${rows.reduce((a, r) => a + (r.pen || 0), 0)} s`)}${tile('GRID PENALTIES', old ? old.grid : st.gridPens || 0)}${tile('DRIVER OF THE DAY', old ? old.dotd : st.dotd || 0)}${tile('LAPS LED', rows.reduce((a, r) => a + (r.led || 0), 0))}${tile('GRAND SLAMS', old ? old.slam : t.drivers.reduce((a, d) => a + (d.slamsS || 0), 0))}${tile('HAT-TRICKS', old ? old.hat : t.drivers.reduce((a, d) => a + (d.hatS || 0), 0))}${tile('REPUTATION', `${old ? old.rep : Math.round(Sim.repOf(t))}/100`)}</div></section>
   <div class="grid2">
     <section class="panel"><h4>DRIVERS</h4><div class="tscroll"><table class="stt"><thead><tr><th>DRIVER</th><th>RACES</th><th>PTS</th><th>WINS</th><th>PODS</th><th>POLES</th><th>BEST</th><th>AVG QUALI</th><th>AVG FINISH</th><th>DNF</th><th>PASSES</th><th>LAPS LED</th></tr></thead><tbody>
       ${per.map((x) => `<tr><td><b>${esc(x.c)}</b></td><td>${x.n}</td><td>${x.pts}</td><td>${x.w}</td><td>${x.pod}</td><td>${x.poles}</td><td>${x.best ? 'P' + x.best : '-'}</td><td>${x.ag?.toFixed(1) ?? '-'}</td><td>${x.af?.toFixed(1) ?? '-'}</td><td>${x.dnf}</td><td>${x.pa}</td><td>${x.led}</td></tr>`).join('') || '<tr><td colspan="12">No races yet.</td></tr>'}</tbody></table></div>
-      <div class="kv"><span>TEAMMATE HEAD-TO-HEAD · QUALIFYING</span><b>${esc(t.drivers[0].code)} ${h2hQ[0]} – ${h2hQ[1]} ${esc(t.drivers[1].code)}</b></div>
-      <div class="kv"><span>TEAMMATE HEAD-TO-HEAD · RACE</span><b>${esc(t.drivers[0].code)} ${h2hR[0]} – ${h2hR[1]} ${esc(t.drivers[1].code)}</b></div></section>
+      <div class="kv"><span>TEAMMATE HEAD-TO-HEAD · QUALIFYING</span><b>${esc(D[0])} ${h2hQ[0]} – ${h2hQ[1]} ${esc(D[1])}</b></div>
+      <div class="kv"><span>TEAMMATE HEAD-TO-HEAD · RACE</span><b>${esc(D[0])} ${h2hR[0]} – ${h2hR[1]} ${esc(D[1])}</b></div></section>
     <section class="panel"><h4>CAR &amp; MONEY</h4>
-      <div class="kv"><span>AERO / POWER / RELIABILITY</span><b>${t.aero} / ${t.power} / ${t.rel}</b></div>
-      <div class="kv"><span>PARTS USED (CAR 1 | CAR 2, ALLOCATION ${(s.meta || {}).alloc || '-'})</span><b>${comps || '-'}</b></div>
-      <div class="kv"><span>MONEY IN THIS SEASON</span><b class="good">+${money(earned)}</b></div>
-      <div class="kv"><span>SPENT ON THE TEAM</span><b>${money(spent)}</b></div>
-      <div class="kv"><span>BUDGET CAP USED</span><b>${money(t.capCar || 0)} CAR · ${money(t.capDrv || 0)} DRIVERS</b></div>
+      <div class="kv"><span>AERO / POWER / RELIABILITY${old ? ' AT THE END' : ''}</span><b>${(old || t).aero} / ${(old || t).power} / ${(old || t).rel}</b></div>
+      ${old ? '' : `<div class="kv"><span>PARTS USED (CAR 1 | CAR 2, ALLOCATION ${(s.meta || {}).alloc || '-'})</span><b>${comps || '-'}</b></div>`}
+      <div class="kv"><span>MONEY IN ${old ? 'THAT' : 'THIS'} SEASON</span><b class="good">+${money(old ? old.inn : earned)}</b></div>
+      <div class="kv"><span>SPENT ON THE TEAM</span><b>${money(old ? old.out : spent)}</b></div>
+      <div class="kv"><span>BUDGET CAP USED</span><b>${money((old || t).capCar || 0)} CAR · ${money((old || t).capDrv || 0)} DRIVERS</b></div>
       <h4 style="margin-top:12px">CAREER</h4>
       <div class="kv"><span>SEASONS</span><b>${car.seasons || 0} COMPLETED</b></div>
       <div class="kv"><span>TITLES</span><b class="gold">${car.titles || 0} DRIVERS' · ${car.ctitles || 0} CONSTRUCTORS'</b></div>
@@ -2156,8 +2178,43 @@ function hqHall() {
 }
 
 /* ---------- replays ---------- */
-const RP = { sess: 0, clip: 0, t: null, playing: true, rate: 0.5, all: true, raf: null, cam: {}, last: 0 };
+const RP = { sess: 0, clip: 0, t: null, playing: true, rate: 0.5, all: true, raf: null, cam: {}, last: 0, reel: false, done: false, again: false, todo: null, wipeAt: -1e9, card: null, seen: '' };
+const RP_KIND = { start: '🚦', finish: '🏁', lead: '👑', pass: '↗', divebomb: '💥', duel: '⚔', restart: '🟢', contact: '💢', crash: '💥', spin: '🌀', fail: '🔥', puncture: '🛞' };
+const RP_AGAIN = ['lead', 'divebomb', 'contact', 'crash', 'finish'];                     // shown a second time, close up and slower
+const RP_WIPE = 620;                                                                    // ms: the sweep between two clips
+// what the commentator says: before the moment, then after it
+const RP_SAY = {
+  start: [['The grid is set. Lights out any second!', 'Twenty-two cars, one first corner.'], ['GO GO GO! Everyone dives for turn one!', 'They launch! Elbows out into the first corner!']],
+  finish: [['{a} can see the flag!', 'Last few corners for {a}. Just bring it home!'], ['{a} WINS IT! What a drive!', 'There it is! {a} takes the chequered flag!']],
+  lead: [['{a} is hunting {b} down for the lead!', '{b} is defending the lead with everything!'], ['{a} TAKES THE LEAD!', 'New leader! {a} is through!']],
+  pass: [['{a} is all over the back of {b}!', '{a} gets a tow from {b}. Here it comes!'], ['{a} makes it stick!', 'Lovely move! {a} is through!']],
+  divebomb: [['{a} looks miles back... surely not?', '{b} thinks he is safe here.'], ['WHERE DID THAT COME FROM?! {a} sends it!', 'Straight down the inside! {a}, that is outrageous!']],
+  duel: [['{a} and {b}, nose to tail!', 'Neither of these two wants to back off.'], ['Side by side! {b} hangs on!', 'Wheel to wheel, and nobody lifts!']],
+  restart: [['Safety car in. {a} controls the pace.', 'Tyres are cold. This is where it gets messy.'], ['{a} floors it! We are racing again!', 'And they are away again!']],
+  contact: [['{a} is getting very close to {b}...', 'There is not much room here.'], ['CONTACT! They touch!', 'Oh, that is contact! Bits of car everywhere!']],
+  crash: [['Keep your eyes on {a} here.', '{a} is right on the limit.'], ['{a} IS IN THE WALL!', 'Huge moment! {a} is out of the race!']],
+  spin: [['{a} is pushing hard on those tyres.', 'Watch the rear of {a}...'], ['{a} LOSES IT! Round he goes!', 'He has spun it! {a} throws away seconds!']],
+  fail: [['Something does not sound right for {a}.', '{a} has been told to manage the car.'], ['Heartbreak for {a}!', 'No power! It is all over for {a}!']],
+  puncture: [['{a} is complaining about a vibration.', 'Look at that tyre on {a}...'], ['PUNCTURE! {a} has to limp back!', 'The tyre has let go on {a}!']],
+};
+function rpName(c, id) {
+  const x = c.cars.find((y) => y.id === id); if (!x) return 'the other car';
+  const t = S().teams[x.ti], d = t && t.drivers.find((y) => y.code === x.code);
+  return d ? d.name.split(' ').slice(1).join(' ') || d.name : x.code;
+}
+function rpSay(c, after) {
+  const L = (RP_SAY[c.k] || RP_SAY.pass)[after ? 1 : 0];
+  return L[Math.floor(c.t0) % L.length].split('{a}').join(rpName(c, c.focus[0])).split('{b}').join(rpName(c, c.focus[1]));
+}
 function rpSessions() { return (S().replays || []).slice().sort((a, b) => (a.kind === 'gp') - (b.kind === 'gp')); }
+const rpAfter = (c) => RP.t != null && RP.t >= c.t0 - 0.2;
+const rpCardOn = () => !!(RP.card && performance.now() < RP.card.until);
+function rpTitle(c, n) { return `${RP_KIND[c.k] || ''} ${RP.reel ? `${RP.clip + 1}/${n} · ` : ''}LAP ${c.lap} · ${esc(c.title)}`; }
+// the lower third: who is fighting whom, and the commentary
+function rpLower(c) {
+  const who = c.focus.slice(0, 2).map((id) => { const x = c.cars.find((y) => y.id === id), t = x && S().teams[x.ti]; return x ? `<span class="rpwho" style="border-left:4px solid ${t ? t.color : '#888888'}">${esc(rpName(c, id)).toUpperCase()}</span>` : ''; }).join(c.focus.length > 1 ? '<em>VS</em>' : '');
+  return `${RP.again ? '<div class="rpagain">🔁 SLOW-MOTION REPLAY</div>' : ''}<div class="rpnames">${who}</div><p>🎙 ${esc(rpSay(c, rpAfter(c)))}</p>`;
+}
 function hqReplays() {
   const ss = rpSessions();
   if (!ss.length) { stopReplay(); return '<section class="panel"><h4>▶ REPLAYS</h4><p class="hint">Race highlights show up here after each race: the start, overtakes, lead changes, contact, spins, failures and the finish.</p></section>'; }
@@ -2166,11 +2223,11 @@ function hqReplays() {
   RP.clip = Math.min(RP.clip, Math.max(0, clips.length - 1));
   const c = clips[RP.clip];
   setTimeout(startReplay, 0);
-  const KIND = RP_KIND;
+  RP.seen = '';
   return `<div class="grid21 rpwrap"><section class="panel"><h4>▶ ${esc(sess.gp)}${sess.kind === 'sprint' ? ' SPRINT' : ''} <small>${clips.length} HIGHLIGHTS</small></h4>
       <button class="btn ${RP.reel ? 'dark' : 'green'} full reelbtn" data-rpreel="1">${RP.reel ? '■ STOP FULL HIGHLIGHTS' : '🎬 WATCH FULL RACE HIGHLIGHTS'}</button>
       ${ss.length > 1 ? `<div class="modes" style="margin-bottom:8px">${ss.map((x, i) => `<button class="chip ${i === RP.sess ? 'on' : ''}" data-rpsess="${i}">${x.kind === 'sprint' ? 'SPRINT' : 'GRAND PRIX'}</button>`).join('')}</div>` : ''}
-      <div class="rpstage"><canvas id="rpcv"></canvas><div class="rpcard" id="rpcard"></div><div class="rptitle" id="rptitle">${c ? `${KIND[c.k] || ''} LAP ${c.lap} · ${esc(c.title)}` : ''}</div><div class="rpbar"><i id="rpprog"></i></div></div>
+      <div class="rpstage"><canvas id="rpcv"></canvas><div class="rptitle" id="rptitle">${c ? rpTitle(c, clips.length) : ''}</div><div class="rplow" id="rplow">${c ? rpLower(c) : ''}</div><div class="rpgap" id="rpgap"></div><div class="rpwipe" id="rpwipe"></div><div class="rpcard ${rpCardOn() ? 'on' : ''}" id="rpcard">${rpCardOn() ? RP.card.html : ''}</div><div class="rpbar"><i id="rpprog"></i></div></div>
       <div class="rpctl">
         <button class="btn dark sm" data-rpnav="-1">⏮</button>
         <button class="btn ${RP.playing ? 'dark' : 'green'} sm" data-rpplay="1">${RP.playing ? '❚❚ PAUSE' : '▶ PLAY'}</button>
@@ -2179,9 +2236,8 @@ function hqReplays() {
         <span class="modes">${[[0.25, 'SLOW-MO'], [0.5, '½×'], [1, '1×']].map(([r, l]) => `<button class="chip ${RP.rate === r ? 'on' : ''}" data-rprate="${r}">${l}</button>`).join('')}</span>
         <label class="eng"><input type="checkbox" data-rpall="1" ${RP.all ? 'checked' : ''}> PLAY ALL</label>
       </div></section>
-    <section class="panel"><h4>HIGHLIGHTS</h4><div class="rplist">${clips.map((x, i) => `<button class="rpitem ${i === RP.clip ? 'on' : ''}" data-rpclip="${i}"><span>${KIND[x.k] || '▶'}</span><b>${esc(x.title)}</b><small>LAP ${x.lap}</small></button>`).join('')}</div></section></div>`;
+    <section class="panel"><h4>HIGHLIGHTS</h4><div class="rplist">${clips.map((x, i) => `<button class="rpitem ${i === RP.clip ? 'on' : ''}" data-rpclip="${i}"><span>${RP_KIND[x.k] || '▶'}</span><b>${esc(x.title)}</b><small>LAP ${x.lap}</small></button>`).join('')}</div></section></div>`;
 }
-const RP_KIND = { start: '🚦', finish: '🏁', lead: '👑', pass: '↗', divebomb: '💥', duel: '⚔', restart: '🟢', contact: '💢', crash: '💥', spin: '🌀', fail: '🔥', puncture: '🛞' };
 // the full race highlights: one programme of every clip in race order, with a title card, lap captions and the podium
 function rpCard(html, ms) { RP.card = { until: performance.now() + ms, html }; const el = document.getElementById('rpcard'); if (el) { el.innerHTML = html; el.classList.add('on'); } }
 function reelIntro(sess) {
@@ -2192,44 +2248,94 @@ function reelOutro(sess) {
   return `<div class="ri"><small>${esc(sess.gp).toUpperCase()} · CLASSIFICATION</small>${pod.map((d, i) => `<div class="rpod"><span>${['🥇', '🥈', '🥉'][i]}</span><i style="background:${d.color}"></i><b>${esc(d.name)}</b><em>${esc(d.team)}</em></div>`).join('')}
     ${sess.fl ? `<p class="rfl">⏱ Fastest lap: <b>${esc(sess.fl.code)}</b> ${esc(sess.fl.t)}</p>` : ''}</div>`;
 }
+// a car's place between two samples: a curve through them that never overshoots, so its speed changes gradually
+function rpPos(T, P, i, t) {
+  const n = T.length, h = Math.max(0.01, T[i + 1] - T[i]), u = Sim.clamp((t - T[i]) / h, 0, 1), d = (P[i + 1] - P[i]) / h;
+  const slope = (j) => (j < 0 || j > n - 2 ? d : (P[j + 1] - P[j]) / Math.max(0.01, T[j + 1] - T[j]));
+  const mix = (a, b) => (a * b <= 0 ? 0 : (2 * a * b) / (a + b)), m0 = mix(slope(i - 1), d), m1 = mix(d, slope(i + 1)), u2 = u * u, u3 = u2 * u;
+  return P[i] * (2 * u3 - 3 * u2 + 1) + m0 * h * (u3 - 2 * u2 + u) + P[i + 1] * (3 * u2 - 2 * u3) + m1 * h * (u3 - u2);
+}
 function rpCarsAt(c, t) {
   const T = c.frames.t, n = T.length;
   let i = 0; while (i < n - 2 && T[i + 1] < t) i++;
-  const u = Sim.clamp((t - T[i]) / Math.max(0.01, T[i + 1] - T[i]), 0, 1);
-  const cars = c.cars.map((x) => { const P = c.frames.p[x.id]; const pr = P[i] + (P[i + 1] - P[i]) * u, out = x.out != null && t >= x.out; return { ...x, name: x.code, st: out ? 'dnf' : 'run', outFor: out ? t - x.out : 0, rpr: pr, damage: 0, drs: false }; });
+  const cars = c.cars.map((x) => { const pr = rpPos(T, c.frames.p[x.id], i, t), out = x.out != null && t >= x.out; return { ...x, name: x.code, st: out ? 'dnf' : 'run', outFor: out ? t - x.out : 0, rpr: pr, damage: 0, drs: false }; });
   cars.slice().sort((a, b) => b.rpr - a.rpr).forEach((x, k) => { x.pos = k + 1; });
   return cars;
+}
+// slow motion eases in towards the big moment and back out again
+function rpRate(c, t) {
+  if (c.k === 'start') return 1;
+  const u = Sim.clamp((Math.abs(t - c.t0) - 1.2) / 3.5, 0, 1), lo = c.k === 'finish' ? 0.5 : 0.38;
+  return lo + (1 - lo) * u * u * (3 - 2 * u);
+}
+const rpFollow = (c) => (c.k === 'start' ? c.focus.concat(c.cars.slice(2, 4).map((x) => x.id)) : c.focus.slice(0, 2));
+const rpClose = (c, again) => (again ? 52 : ['start', 'restart'].includes(c.k) ? 30 : c.focus.length > 1 ? 40 : 34);
+// the gap between the two cars involved, in seconds
+function rpGap(c, t, cars) {
+  if (c.focus.length < 2 || c.k === 'start') return '';
+  const a = cars.find((x) => x.id === c.focus[0]), b = cars.find((x) => x.id === c.focus[1]);
+  if (!a || !b || a.st !== 'run' || b.st !== 'run') return '';
+  const T = c.frames.t, P = c.frames.p[b.id], v = (P[P.length - 1] - P[0]) / Math.max(1, T[T.length - 1] - T[0]), g = v > 0 ? (a.rpr - b.rpr) / v : 0;
+  return Math.abs(g) < 0.06 ? 'SIDE BY SIDE' : `${esc(a.code)} ${g > 0 ? '+' : '−'}${Math.abs(g).toFixed(1)}s`;
+}
+// moves the replay on to this moment; says what to draw (null = nothing to show)
+function rpStep(now) {
+  const sess = rpSessions()[RP.sess], c = sess && sess.clips[RP.clip];
+  if (!c) return null;
+  const T = c.frames.t, t0 = T[0], t1 = T[T.length - 1], dt = Sim.clamp((now - RP.last) / 1000, 0, 0.1);
+  RP.last = now;
+  let snap = false;
+  if (RP.t == null || RP.t < t0 || RP.t > t1 + 2) { RP.t = t0; RP.again = false; RP.todo = null; snap = true; }
+  if (RP.todo && now - RP.wipeAt >= RP_WIPE / 2) {                    // the screen is covered: change the picture
+    const k = RP.todo; RP.todo = null; snap = true;
+    if (k === 'next') { RP.clip++; RP.t = null; return rpStep(now); }
+    RP.again = k === 'again'; RP.t = RP.again ? Math.max(t0, c.t0 - 3.2) : t0;
+  }
+  const cardOn = rpCardOn(), v = Sim.SIM_RATE * RP.rate * (RP.again ? 0.36 : rpRate(c, RP.t));
+  if (RP.playing && !cardOn && !RP.done) RP.t += dt * v;
+  const end = RP.again ? Math.min(t1, c.t0 + 2.6) : t1;
+  if (RP.playing && !RP.todo && !RP.done && RP.t >= end - (v * RP_WIPE) / 2000) {     // nearly over: start the sweep while the cars are still moving
+    if (!RP.again && RP.reel && RP_AGAIN.includes(c.k)) RP.todo = 'again';
+    else if ((RP.all || RP.reel) && RP.clip < sess.clips.length - 1) RP.todo = 'next';
+    else if (RP.reel) { RP.done = true; rpCard(reelOutro(sess), 1e9); }
+    else RP.todo = 'loop';
+    if (RP.todo) RP.wipeAt = now;
+  }
+  const tt = Math.min(RP.t, t1), cars = rpCarsAt(c, tt), w = (now - RP.wipeAt) / RP_WIPE, e = (x) => x * x * (3 - 2 * x);
+  return { c, sess, t: tt, cars, cardOn: cardOn || RP.done, prog: Sim.clamp((tt - t0) / Math.max(1, t1 - t0), 0, 1), gap: rpGap(c, tt, cars),
+    wipe: w >= 0 && w < 1 ? (w < 0.5 ? e(w * 2) - 1 : e(w * 2 - 1)) : null, key: `${c.id}|${RP.again}|${rpAfter(c)}`,
+    opts: { replay: true, t: tt, fx: c.fx, speed: 1, follow: rpFollow(c), close: rpClose(c, RP.again), rcam: RP.cam, snap, phase: 'race' } };
+}
+function rpSound(c, r) {
+  const after = rpAfter(c), id = `${c.id}|${RP.again}`;
+  if (after && RP.heard !== id && RP.playing && r.t - c.t0 < 1) { RP.heard = id; if (Snd.on) { const k = { pass: 'pass', lead: 'pass', divebomb: 'pass', duel: 'pass', contact: 'crash', crash: 'crash', start: 'go', finish: 'cheer' }[c.k]; if (k && SFX[k]) SFX[k](); } }
 }
 function startReplay() {
   if (RP.raf || App.tab !== 'replays') return;
   RP.last = performance.now();
   const loop = (now) => {
-    const cv = document.getElementById('rpcv');
+    const $id = (x) => document.getElementById(x), cv = $id('rpcv');
     if (!cv || App.tab !== 'replays' || !S() || S().phase === 'race' || S().phase === 'quali') { RP.raf = null; return; }
-    const ss = rpSessions(), sess = ss[RP.sess], c = sess && sess.clips[RP.clip];
-    if (!c) { RP.raf = null; return; }
-    const T = c.frames.t, t0 = T[0], t1 = T[T.length - 1], dt = Math.min(0.1, (now - RP.last) / 1000);
-    RP.last = now;
-    let snap = false;
-    if (RP.t == null || RP.t < t0 || RP.t > t1 + 1.5) { RP.t = t0; snap = true; RP.cam = {}; }
-    const cardOn = RP.card && now < RP.card.until, cel = document.getElementById('rpcard');
-    if (cel) { if (cardOn) { if (!cel.classList.contains('on')) { cel.innerHTML = RP.card.html; cel.classList.add('on'); } } else if (cel.classList.contains('on') && !RP.done) cel.classList.remove('on'); }
-    // the big moment of each clip plays in slow motion
-    const key = !['start', 'finish'].includes(c.k) && Math.abs(RP.t - c.t0) < 3, rate = RP.rate * (key ? 0.45 : 1);
-    if (RP.playing && !cardOn && !RP.done) RP.t += dt * Sim.SIM_RATE * rate;
-    if (RP.t > t1 + 1.2) {                                         // clip over: next one, or loop
-      if ((RP.all || RP.reel) && RP.clip < sess.clips.length - 1) { RP.clip++; RP.t = null; App.built = null; render(); RP.raf = null; return; }
-      if (RP.reel && !RP.done) { RP.done = true; rpCard(reelOutro(sess), 1e9); }
-      else if (!RP.reel) { RP.t = t0; snap = true; RP.cam = {}; }
+    const r = rpStep(performance.now());
+    if (!r) { RP.raf = null; return; }
+    drawMap(cv, r.sess.ti, r.cars, r.opts);
+    rpSound(r.c, r);
+    if (RP.seen !== r.key) {                                       // new clip, new caption: only the words change, the page stays as it is
+      RP.seen = r.key;
+      const a = $id('rptitle'), b = $id('rplow'); if (a) a.innerHTML = rpTitle(r.c, r.sess.clips.length); if (b) b.innerHTML = rpLower(r.c);
+      document.querySelectorAll('.rpitem').forEach((x) => { const on = +x.dataset.rpclip === RP.clip; if (on && !x.classList.contains('on')) { const p = x.parentElement; p.scrollTo({ top: x.offsetTop - p.offsetTop - p.clientHeight / 2 + 20, behavior: 'smooth' }); } x.classList.toggle('on', on); });
     }
-    const tt = Math.min(RP.t, t1);
-    drawMap(cv, sess.ti, rpCarsAt(c, tt), { replay: true, t: tt, fx: c.fx, speed: 1, follow: c.k === 'start' ? c.focus.concat(c.cars.slice(2, 4).map((x) => x.id)) : c.focus, zoom: c.k === 'start' ? 5 : 8, rcam: RP.cam, snap, phase: 'race' });
-    const pb = document.getElementById('rpprog'); if (pb) pb.style.width = `${Sim.clamp((tt - t0) / Math.max(1, t1 - t0), 0, 1) * 100}%`;
+    const cel = $id('rpcard'); if (cel && cel.classList.contains('on') !== r.cardOn) { if (r.cardOn) cel.innerHTML = RP.card.html; cel.classList.toggle('on', r.cardOn); }
+    const g = $id('rpgap'); if (g && g.textContent !== r.gap && now - (RP.gapAt || 0) > 180) { RP.gapAt = now; g.textContent = r.gap; g.style.visibility = r.gap ? 'visible' : 'hidden'; }
+    const wp = $id('rpwipe'); if (wp) wp.style.transform = `translateX(${r.wipe == null ? -130 : r.wipe * 130}%) skewX(-12deg)`;
+    const pb = $id('rpprog'); if (pb) pb.style.width = `${r.prog * 100}%`;
     RP.raf = requestAnimationFrame(loop);
   };
   RP.raf = requestAnimationFrame(loop);
 }
 function stopReplay() { if (RP.raf) cancelAnimationFrame(RP.raf); RP.raf = null; }
+// how long a clip runs in the season review, in seconds
+function clipTime(c, rate) { const T = c.frames.t; let s = 0; for (let t = T[0]; t < T[T.length - 1]; t += 0.25) s += 0.25 / (Sim.SIM_RATE * rate * rpRate(c, t)); return s; }
 
 const LIVERY_PRESETS = [
   { name: 'Midnight Neon', pattern: 'stripes', body: '#0d0d1a', accent: '#00f0ff', accent2: '#ff2bd6' },
@@ -3117,6 +3223,7 @@ function ceremonyHTML(tr, pod, key) {
 }
 /* ---------- season review: the year in a few minutes ---------- */
 const REV = { i: 0, raf: null, slides: [], playing: true, at: 0 };
+function clipSlide(c) { return { clip: c, d: clipTime(c, 0.55) + 0.4, html: `<div class="rclip"><canvas id="revcv"></canvas><div class="rcap"><small>ROUND ${c.round + 1} · ${esc(c.gp).toUpperCase()}</small><b>${esc(c.title || '')}</b></div></div>` }; }
 function reviewSlides() {
   const s = S(), H = (s.history || []).filter((h) => h.rows && h.rows[0] && !Array.isArray(h.rows[0])).map((h) => ({ ...h, gp: (TRACKS[h.ti] || {}).gp || '' }));
   const drivers = s.teams.flatMap((t) => t.drivers.map((d, di) => ({ d, t, di }))).sort((a, b) => b.d.points - a.d.points || (b.d.wins || 0) - (a.d.wins || 0));
@@ -3137,13 +3244,13 @@ function reviewSlides() {
     const all = s.teams.flatMap((t) => t.drivers.map((d) => ({ d, t }))), rank = (t) => s.teams.slice().sort((a, b) => b.aero + b.power - a.aero - a.power).indexOf(t);
     const sc = (x) => x.d.points + rank(x.t) * 6 + (x.d.wins || 0) * 8, dos = all.slice().sort((a, b) => sc(b) - sc(a))[0];
     if (dos) {
-      const mc = clips.filter((c) => JSON.stringify(c).includes(dos.d.name) || JSON.stringify(c).includes(dos.d.code)).slice(0, 2);
+      const mc = clips.filter((c) => c.focus.some((id) => c.cars.some((x) => x.id === id && x.code === dos.d.code))).slice(0, 2);
       slides.push({ d: 7, html: `<div class="rchamp" style="--c:${dos.t.color}"><small>🎬 DRIVER OF THE SEASON</small><div class="rbig">${helmetSVG(helmetOf(dos.t, dos.d), 150)}</div><h1>${esc(dos.d.name)}</h1><p>${esc(dos.t.name)} · ${dos.d.points} pts · ${dos.d.wins || 0} wins · ${dos.d.podiums || 0} podiums${dos.d.dotdS ? ` · ${dos.d.dotdS}× Driver of the Day` : ''}</p><p class="rsub">Got more out of his car than anyone else.</p></div>` });
-      for (const c of mc) slides.push({ clip: c, d: Math.min(14, (c.frames.t[c.frames.t.length - 1] - c.frames.t[0]) / Sim.SIM_RATE / 1.5 + 2) });
+      for (const c of mc) slides.push(clipSlide(c));
     }
   } catch (e) { /* review must always play */ }
   if (clips.length) slides.push({ d: 3, html: `<div class="rintro"><small>THE MOMENTS</small><h1>BEST OF THE SEASON</h1></div>` });
-  for (const c of clips) slides.push({ clip: c, d: Math.min(16, (c.frames.t[c.frames.t.length - 1] - c.frames.t[0]) / Sim.SIM_RATE / 1.6 + 1.5), html: `<div class="rclip"><canvas id="revcv"></canvas><div class="rcap"><small>ROUND ${c.round + 1} · ${esc(c.gp).toUpperCase()}</small><b>${esc(c.title || '')}</b></div></div>` });
+  for (const c of clips) slides.push(clipSlide(c));
   slides.push({ d: 8, html: `<div class="rstats"><h2>THE NUMBERS</h2><div class="rsgrid">${stat('MOST WINS', per((r) => (r.pos === 1 && !r.st ? 1 : 0)), 'wins')}${stat('MOST POLES', per((r) => (r.q === 1 ? 1 : 0)), 'poles')}${stat('MOST LAPS LED', per((r) => r.led || 0), 'laps')}${stat('MOST OVERTAKES', per((r) => r.pa || 0), 'passes')}${stat('FASTEST LAPS', per((r) => r.fl || 0), 'fastest laps')}
       ${comeback && comeback.gain > 0 ? `<div class="rstat"><small>DRIVE OF THE YEAR</small><div class="rhel">${helmetSVG(helmetOf(byCode[comeback.code]?.t, byCode[comeback.code]?.d), 64)}</div><b>${esc(byCode[comeback.code]?.d.name || comeback.code)}</b><em>P${comeback.pos + comeback.gain} → P${comeback.pos} at the ${esc(comeback.gp)}</em></div>` : ''}</div></div>` });
   const mine = s.teams.filter((t) => t.owner);
@@ -3178,11 +3285,18 @@ function showSlide(i) {
   const dots = document.getElementById('rdots'); if (dots) dots.innerHTML = REV.slides.map((_, k) => `<i class="${k === REV.i ? 'on' : ''}"></i>`).join('');
   if (sl.sfx && SFX[sl.sfx]) SFX[sl.sfx]();
 }
+// the season review's clip at this moment
+function revStep(c) {
+  const T = c.frames.t, now = performance.now();
+  if (REV.snap || REV.ct == null) REV.ct = T[0];
+  else if (REV.playing) REV.ct = Math.min(T[T.length - 1], REV.ct + Math.min(0.1, (now - REV.cat) / 1000) * Sim.SIM_RATE * 0.55 * rpRate(c, REV.ct));
+  REV.cat = now;
+  const snap = REV.snap; REV.snap = false;
+  return { cars: rpCarsAt(c, REV.ct), opts: { replay: true, t: REV.ct, fx: c.fx, speed: 1, follow: rpFollow(c), close: rpClose(c, false), rcam: REV.cam, snap, phase: 'race' } };
+}
 function drawReviewClip(c) {
   const cv = document.getElementById('revcv'); if (!cv) return;
-  const T = c.frames.t, t0 = T[0], t1 = T[T.length - 1], tt = Math.min(t1, t0 + REV.at * Sim.SIM_RATE * 1.6 * (Math.abs(t0 + REV.at * Sim.SIM_RATE * 1.6 - c.t0) < 3 ? 0.7 : 1));
-  drawMap(cv, c.ti, rpCarsAt(c, tt), { replay: true, t: tt, fx: c.fx, speed: 1, follow: c.focus, zoom: 7, rcam: REV.cam, snap: REV.snap, phase: 'race' });
-  REV.snap = false;
+  const r = revStep(c); drawMap(cv, c.ti, r.cars, r.opts);
 }
 function closeReview() { const el = document.getElementById('review'); if (el) el.remove(); if (REV.raf) cancelAnimationFrame(REV.raf); REV.raf = null; }
 
@@ -3425,6 +3539,7 @@ const FAST = '[data-ers],[data-otarm],[data-cmpref],[data-cmpmine],[data-cmpclea
 const PRESS = { b: null, x: 0, y: 0, done: 0 };
 document.addEventListener('pointerdown', () => { if (Snd.on && (!Snd.ctx || Snd.ctx.state !== 'running')) sctx(); }, { capture: true });
 function pressNow(b, e) {
+  PRESS.x = e.clientX; PRESS.y = e.clientY;
   PRESS.done = performance.now();                                    // the click that may follow is this same press
   if (doublePress(b)) return;
   optimistic(b.dataset);
@@ -3452,7 +3567,7 @@ function watchBoxes() {
     const k = (b.dataset.car || '') + '|' + b.className.split(' ')[0], r = b.getBoundingClientRect(), o = BOXPOS.get(k);
     seen.add(k);
     const m = b.closest('.side'), y = r.top + (m ? m.scrollTop : 0) + window.scrollY;                  // scrolling isn't moving
-    if (!o || Math.abs(o.y - y) > 14 || Math.abs(o.x - r.left) > 14) BOXPOS.set(k, { x: r.left, y, at: now });
+    if (!o || Math.abs(o.y - y) > 14 || Math.abs(o.x - r.left) > 14) BOXPOS.set(k, { x: r.left, y, at: now, was: o ? { x: o.x, y: o.y, w: r.width, h: r.height, dy: r.top - y } : null });
   });
   for (const k of BOXPOS.keys()) if (!seen.has(k)) BOXPOS.delete(k);
   // phones: the HQ tab bar scrolls sideways. When the screen is redrawn, put it back where it was and keep the open tab in view.
@@ -3469,7 +3584,10 @@ function watchBoxes() {
 requestAnimationFrame(watchBoxes);
 function boxJustMoved(b) {
   const o = BOXPOS.get((b.dataset.car || '') + '|' + b.className.split(' ')[0]);
-  return !o || performance.now() - o.at < 250;
+  if (!o) return true;
+  if (performance.now() - o.at >= 250) return false;
+  const w = o.was, px = PRESS.x, py = PRESS.y;                        // it moved, but the pointer was on it before too: a real press
+  return !(w && px >= w.x && px <= w.x + w.w && py >= w.y + w.dy && py <= w.y + w.dy + w.h);
 }
 // a quick second press must not undo the first: BOX BOX turns into CANCEL (and back) right under the pointer
 function doublePress(b) {
@@ -3518,6 +3636,7 @@ function handlePress(b, e) {
     return;
   }
   if (d.rpre) { RP.t = null; RP.playing = true; App.built = null; render(); return; }
+  if (d.statseason) { App.statS = +d.statseason; App.built = null; render(); return; }
   if (d.rprate) { RP.rate = +d.rprate; App.built = null; render(); return; }
   if (d.rpall != null && b.type === 'checkbox') { RP.all = b.checked; return; }
   if (d.dsub) { App.dsub = d.dsub === 'comp' ? 'comp' : 'drivers'; App.built = null; render(); return; }

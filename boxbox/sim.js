@@ -995,7 +995,46 @@ function newGame(code) {
   };
 }
 
+/* ---------------- past seasons: every race of a finished season, packed small ---------------- */
+const PAST_KEYS = ['ti', 'di', 'code', 'pos', 'pts', 'st', 'g', 'q', 'pa', 'inc', 'pit', 'pen', 'fl', 'comp', 'led'];
+function archiveSeason(G) {
+  const s = G.season || 1, order = G.teams.slice().sort((a, b) => b.points - a.points);
+  const sum = (t, ks) => +(t.ledger || []).reduce((a, l) => a + ks.reduce((x, k) => x + (l[k] || 0), 0), 0).toFixed(1);
+  const rec = {
+    s,
+    races: (G.history || []).filter((h) => h.rows && h.rows[0] && !Array.isArray(h.rows[0])).map((h) => ({ ti: h.ti, r: h.rows.map((r) => PAST_KEYS.map((k) => r[k] ?? 0)) })),
+    teams: G.teams.map((t) => ({ n: t.name, c: t.color, pts: t.points, pos: order.indexOf(t) + 1, dsq: !!t.dsqSeason, grid: (t.stats || {}).gridPens || 0, dotd: (t.stats || {}).dotd || 0, rep: Math.round(repOf(t)),
+      slam: t.drivers.reduce((a, d) => a + (d.slamsS || 0), 0), hat: t.drivers.reduce((a, d) => a + (d.hatS || 0), 0), aero: t.aero, power: t.power, rel: t.rel,
+      inn: sum(t, ['prize', 'sponsors', 'bonus', 'obj']), out: sum(t, ['spent']), capCar: +(t.capCar || 0).toFixed(1), capDrv: +(t.capDrv || 0).toFixed(1), d: t.drivers.map((d) => ({ c: d.code, n: d.name, pts: d.points })) })),
+  };
+  G.past = [...(G.past || []).filter((x) => x.s !== s), rec].sort((a, b) => a.s - b.s).slice(-15);
+  // saves have to stay small: seasons more than three years back keep the players' teams only
+  for (const x of G.past.slice(0, -3)) if (!x.slim && x.races.length) { x.slim = true; x.races = x.races.map((h) => ({ ti: h.ti, r: h.r.filter((v) => { const t = G.teams[v[0]]; return t && t.owner !== null; }) })); }
+}
+// a packed season back in the shape of the race history
+function pastHistory(rec) {
+  return (rec.races || []).map((h) => ({ ti: h.ti, rows: h.r.map((v) => { const o = {}; PAST_KEYS.forEach((k, i) => { o[k] = v[i]; }); o.pit = o.pit || []; return o; }) }));
+}
+// seasons finished before this was kept: only the totals are left (the career record, the trophies)
+function fixPast(G) {
+  const now = G.season || 1;
+  if (now < 2 || !G.teams || G.pastFix === now) return false;
+  G.pastFix = now;
+  const have = (G.past || []).map((x) => x.s), add = [];
+  for (let s = 1; s < now; s++) {
+    if (have.includes(s)) continue;
+    add.push({ s, part: true, races: [], teams: G.teams.map((t) => {
+      const T = (G.trophies || []).filter((x) => x.ti === t.i && x.s === s), n = (k) => T.filter((x) => x.k === k && !x.sprint).length, c = t.career || {}, only = c.seasons === 1 && now === 2;
+      const kept = T.filter((x) => ['win', 'p2', 'p3', 'pole'].includes(x.k) && !x.sprint).map((x) => ({ k: x.k, code: x.code || '', gp: x.gp || '' }));
+      return { n: t.name, c: t.color, pts: only ? c.points : null, pos: only ? c.best : null, wins: only ? c.wins : kept.length ? n('win') : null, pods: only ? c.podiums : kept.length ? n('win') + n('p2') + n('p3') : null, poles: kept.length ? n('pole') : null, list: kept, d: [] };
+    }) });
+  }
+  if (add.length) G.past = [...(G.past || []), ...add].sort((a, b) => a.s - b.s);
+  return add.length > 0;
+}
+
 function startSeason(G, carry) {
+  if (carry) { fixPast(G); archiveSeason(G); } else { G.past = []; G.pastFix = null; }
   // a spread of real rounds, in calendar order (the full season when races = 23)
   const n = Math.min(G.settings.races, TRACKS.filter((t) => !t.retired).length);
   const pool = TRACKS.map((t, i) => (t.retired ? -1 : i)).filter((i) => i >= 0);
@@ -2353,21 +2392,21 @@ function carProg(R, c, t) {
 }
 function recordReplay(G) {
   const R = G.race;
-  if (!R.trail) { R.trail = { t: [], p: [] }; R.trailT = -TRAIL_DT; R.hlq = [{ k: 'start', t: 2, pre: 3, post: 18 }]; R.highlights = []; R.fxSeen = 0; }
+  if (!R.trail) { R.trail = { t: [], p: [] }; R.trailT = -TRAIL_DT; R.hlq = [{ k: 'start', t: 2, pre: 3, post: 25 }]; R.highlights = []; R.fxSeen = 0; }
   while (R.trailT + TRAIL_DT <= R.t) {                              // positions of every car
     R.trailT += TRAIL_DT;
     R.trail.t.push(+R.trailT.toFixed(2));
-    R.trail.p.push(R.cars.map((c) => +carProg(R, c, R.trailT).toFixed(4)));
+    R.trail.p.push(R.cars.map((c) => +carProg(R, c, R.trailT).toFixed(5)));
   }
   while (R.trail.t.length && R.trail.t[0] < R.t - TRAIL_KEEP) { R.trail.t.shift(); R.trail.p.shift(); }
   const fx = R.fx || [];
   for (; R.fxSeen < fx.length; R.fxSeen++) {                       // new things that happened on track
     const f = fx[R.fxSeen];
-    if (HL_PRI[f.k] || f.k === 'divebomb') R.hlq.push({ k: f.k, id: f.id, vs: f.vs, t: f.t, pre: 9, post: 6 });
+    if (HL_PRI[f.k] || f.k === 'divebomb') R.hlq.push({ k: f.k, id: f.id, vs: f.vs, t: f.t, pre: 12, post: 9 });
   }
   if (!R.hlFinish) {
     const fin = R.cars.filter((c) => c.status === 'fin');
-    if (fin.length) { const w = fin.sort((a, b) => a.cross[R.laps] - b.cross[R.laps])[0]; R.hlFinish = true; R.hlq.push({ k: 'finish', id: w.id, t: w.cross[R.laps], pre: 10, post: 4 }); }
+    if (fin.length) { const w = fin.sort((a, b) => a.cross[R.laps] - b.cross[R.laps])[0]; R.hlFinish = true; R.hlq.push({ k: 'finish', id: w.id, t: w.cross[R.laps], pre: 16, post: 7 }); }
   }
   R.hlq = R.hlq.filter((h) => {
     if (R.t < h.t + h.post && !(R.over && R.t >= h.t)) return true;   // wait until the clip has happened
@@ -2439,6 +2478,15 @@ function cutClip(G, h) {
       const q = frames.p[id];
       if (q[at2] > lo && q[at2] < hi) { const d = q[at2] < (lo + hi) / 2 ? lo - carLen * 2 - q[at2] : hi + carLen * 2 - q[at2]; for (let i = 0; i < n2; i++) q[i] = +(q[i] + d * ease(1 - Math.abs(ft[i] - h.t) / 6)).toFixed(5); }
     }
+  }
+  // speed changes are spread over a second or two (a car's sampled speed jumps at every timing line), so nothing jerks
+  for (const id of ids) {
+    const q = frames.p[id], c = R.cars[id], end = c.dnf ? frames.t.filter((x) => x < c.dnf.t).length : q.length;
+    for (let k = 0; k < 4; k++) {
+      let last = q[0];
+      for (let i = 1; i < end - 1; i++) { const now = q[i]; q[i] = (last + 2 * now + q[i + 1]) / 4; last = now; }
+    }
+    for (let i = 0; i < q.length; i++) q[i] = +q[i].toFixed(5);
   }
   // cars only ever drive forwards, and a car that's out stays exactly where it stopped
   for (const id of ids) {
@@ -3981,7 +4029,7 @@ function driverStandings(G) {
 function teamStandings(G) { return G.teams.slice().sort((a, b) => b.points - a.points); }
 
 const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd, pick, gauss, wetLoss, wearLoss, wetClass, wetness,
-  fixTrophies, fixTitles, midAwards, makeWeather, newGame, startSeason, newRace, startRace, advance, process, requestBox, cancelBox, raceView, trackPos, progress, finishRace,
+  fixTrophies, fixTitles, midAwards, makeWeather, newGame, startSeason, newRace, startRace, advance, process, requestBox, cancelBox, raceView, trackPos, pastHistory, fixPast, progress, finishRace,
   buy, nextRound, driverStandings, teamStandings, fmtLap, feed, upgradeCost, getDriver, getTeam, engineerCall, wearRate,
   COMP_MODES, PARTS, PART_KEYS, PART_LIFE, compPower, okComps, compAlloc, compPerRace, initComps, fitComp, newComp, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
   answerPress, resolvePress, voteDotd, dotdShares, resolveDotd, ageAndRetire, proposeDeal, answerDeal, makeAwards, AGES, ownerOf,

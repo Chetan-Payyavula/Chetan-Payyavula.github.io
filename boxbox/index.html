@@ -502,11 +502,18 @@ button.pitbox:hover { background: #151518; } button.pitbox:disabled { opacity: .
 .rpstage canvas { width: 100%; height: 100%; display: block; }
 .rptitle { position: absolute; left: 12px; top: 12px; background: rgba(10,10,12,.85); border-left: 4px solid var(--red); padding: 8px 12px; font-weight: 900; font-size: .9rem; max-width: 85%; }
 .rpbar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255,255,255,.1); } .rpbar i { display: block; height: 100%; background: var(--red); width: 0; }
+.rpstage { overflow: hidden; }
+.rplow { position: absolute; left: 12px; bottom: 16px; max-width: 78%; background: rgba(10,10,12,.85); padding: 9px 13px; border-radius: 3px; } .rplow p { margin: 5px 0 0; font-size: .82rem; font-weight: 700; color: #ffd400; }
+.rpnames { display: flex; align-items: center; gap: 10px; font-weight: 900; font-size: 1rem; } .rpnames em { font-style: normal; font-size: .7rem; color: var(--muted); } .rpwho { padding-left: 8px; }
+.rpagain { color: #ff5a4f; font-weight: 900; font-size: .72rem; margin-bottom: 5px; }
+.rpgap { position: absolute; right: 12px; bottom: 16px; background: #e10600; color: #fff; font-weight: 900; font-size: .9rem; padding: 7px 11px; border-radius: 3px; visibility: hidden; }
+.rpwipe { position: absolute; top: 0; bottom: 0; left: -10%; width: 120%; z-index: 2; background: linear-gradient(90deg, #7d0300, #e10600); transform: translateX(-130%); pointer-events: none; }
+.seasonpick { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
 .rpctl { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; } .rpctl .eng { margin-left: auto; }
 .rplist { display: grid; gap: 5px; max-height: min(62vh, 560px); overflow-y: auto; }
 .rpitem { display: grid; grid-template-columns: 26px 1fr auto; gap: 8px; align-items: center; text-align: left; background: #131316; border: 1px solid #23242a; padding: 9px 10px; color: #fff; font-size: .8rem; }
 .rpitem small { color: var(--muted); font-weight: 800; font-size: .64rem; } .rpitem.on { border-color: var(--red); background: #231215; } .rpitem span { font-size: 1rem; text-align: center; }
-@media (max-width: 700px) { .rpstage { height: 52vh; } .rpctl .eng { margin-left: 0; } }
+@media (max-width: 700px) { .rpstage { height: 52vh; } .rplow p { font-size: .72rem; } .rpnames { font-size: .8rem; } .rpgap { font-size: .74rem; bottom: auto; top: 58px; } .rpctl .eng { margin-left: 0; } }
 .ib.wide { width: auto; padding: 0 12px; font-size: .7rem; font-weight: 900; letter-spacing: .03em; white-space: nowrap; }
 .press .by { margin: 0 0 2px; text-transform: uppercase; font-weight: 900; font-size: .64rem; letter-spacing: .05em; }
 .slam { background: #2a2410; border-left: 4px solid var(--gold); padding: 10px 12px; margin-bottom: 10px; font-weight: 800; font-size: .84rem; } .slam.gs { background: linear-gradient(90deg, #4a3b08, #2a2410); }
@@ -715,8 +722,8 @@ button.pitbox:hover { background: #151518; } button.pitbox:disabled { opacity: .
 <div id="busy" hidden></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script>if (typeof Peer === 'undefined') document.write('<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"><\/script>');</script>
-<script src="tracks.js?v=20261222064052"></script>
-<script src="sim.js?v=20261222064052"></script>
-<script src="app.js?v=20261222064052"></script>
+<script src="tracks.js?v=20261222081859"></script>
+<script src="sim.js?v=20261222081859"></script>
+<script src="app.js?v=20261222081859"></script>
 </body>
 </html>
