@@ -320,7 +320,7 @@ function shuffle(a) { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { co
 // every part gets dearer each level, and every purchase makes the next one a little dearer (a good technical director cuts it)
 function upgradeCost(k, lv, t) {
   const bought = t ? t.bought || 0 : 0, td = t && t.staff ? t.staff.td || 0 : 0;
-  return +(UPGRADES[k].base * Math.pow(1.22, lv) * (1 + 0.03 * bought) * (1 - 0.05 * td) * (t && t.aduo && UPGRADES[k].fx.power ? 0.6 : 1)).toFixed(1);   // ADUO: power parts 40% cheaper
+  return +(UPGRADES[k].base * Math.pow(1.22, lv) * (1 + 0.03 * bought) * (1 - 0.05 * td) * (1 - Math.max((t && t.cheap) || 0, t && t.aduo && UPGRADES[k].fx.power ? 0.4 : 0))).toFixed(1);   // ADUO: every part 25-30% cheaper while it is open, power parts 40% for the slowest
 }
 const nextCarCost = (t) => +(6 * Math.pow(1.35, t.nextCar || 0) * (1 - 0.05 * ((t.staff && t.staff.td) || 0))).toFixed(1);
 
@@ -1047,7 +1047,7 @@ function startSeason(G, carry) {
   G.capNext = carry ? G.capBoost || {} : {}; G.capBoost = {};                 // last season's ADUO raises this season's caps
   if (carry) talksSeasonEnd(G);
   G.launch = carry ? G.season : null; G.grudges = (G.grudges || []).filter(() => false); G.gcount = {}; G.feuds = []; G.midAwards = null; G.aduo = null;
-  for (const t of G.teams) { t.board = Math.round(rnd(90, 100)); t.boardWarned = false; t.aduo = false; t.frozen = false; t.rookieRaces = 0; t.dsqSeason = false; t.rookieRun = null; t.swaps = []; t.failed = []; t.drivers.forEach((d) => { d.sl = Math.floor((d.sl || 0) / 2); }); }
+  for (const t of G.teams) { t.board = Math.round(rnd(90, 100)); t.boardWarned = false; t.aduo = false; t.cheap = 0; t.frozen = false; t.rookieRaces = 0; t.dsqSeason = false; t.rookieRun = null; t.swaps = []; t.failed = []; t.drivers.forEach((d) => { d.sl = Math.floor((d.sl || 0) / 2); }); }
   for (const t of G.teams) {
     const base = TEAMS[t.i] || t.base, eq = G.settings.equal && t.owner && !t.custom, keepDrv = G.teams.some((x) => x.custom);   // a new team keeps its 86 car and its signings
     const b0 = eq ? { aero: 90, power: 90, rel: 88 } : base;
@@ -1562,15 +1562,18 @@ function aduoGaps(G) {                                                   // what
   const top = Math.max(...G.teams.map(carPts));
   return G.teams.map((t) => { const gap = +(top - carPts(t)).toFixed(1); return { i: t.i, gap, b: gap < ADUO_MIN ? 0 : Math.min(ADUO_MAX, gap) }; });
 }
+const aduoPrices = (G) => G.aduo.g.forEach((x) => { G.teams[x.i].cheap = x.b >= 3 ? 0.3 : x.b > 0 ? 0.25 : 0; });   // upgrades 25% cheaper for cars behind, 30% from 3 points back
 function aduoCheck(G) {
   const cur = aduoWindows(G).find((x) => G.round >= x.from && G.round <= x.to);
   if (!cur) {
+    G.teams.forEach((t) => { t.cheap = 0; });
     if (G.aduo) { G.aduo = null; if (G.round < G.calendar.length) feed(G, '📐 The ADUO window is closed: the extra engine power is gone.', 'sc'); }
     return;
   }
-  if (G.aduo && G.aduo.s === G.season && G.aduo.w === cur.w) return;
+  if (G.aduo && G.aduo.s === G.season && G.aduo.w === cur.w) { aduoPrices(G); return; }
   const g = aduoGaps(G), by = g.slice().sort((a, b) => a.gap - b.gap), fast = G.teams[by[0].i], races = cur.to - G.round + 1;
   G.aduo = { s: G.season, w: cur.w, from: cur.from, to: cur.to, fast: fast.i, g };
+  aduoPrices(G);
   const list = by.filter((x) => x.b > 0).map((x) => `${G.teams[x.i].name} +${x.b.toFixed(1)}`).join(', ');
   let extra = '';
   if (cur.w === 2 && G.aduoSeason !== G.season) {
@@ -1583,7 +1586,7 @@ function aduoCheck(G) {
     extra = ` ${help.map((t) => t.name).join(', ')} also get power parts 40% cheaper and 25% stronger, and a bigger budget cap next season. ${fast.name} can't add aero or power parts until the season ends.`;
   }
   G.news = [{ r: G.round + 1, gp: TRACKS[G.calendar[G.round]].gp, tag: 'ADUO', title: `ADUO opens for ${races} races: extra engine power for every car slower than the ${fast.name}`,
-    body: `Each car gets 1 point of power for every point it is behind the fastest car (up to ${ADUO_MAX}), about half the gap on an average track. Aero and power parts bought in these races also gain more: +0.3 to +0.8 extra (up to +1.2 on a floor or power unit), the most for the slowest cars. ${list || 'Nobody is far enough behind to need it'}.${extra}`, at: Date.now() }, ...(G.news || [])].slice(0, 80);
+    body: `Each car gets 1 point of power for every point it is behind the fastest car (up to ${ADUO_MAX}), about half the gap on an average track. Those teams get every upgrade 25% cheaper (30% from 3 points behind), and aero and power parts bought in these races also gain more: +0.3 to +0.8 extra (up to +1.2 on a floor or power unit), the most for the slowest cars. ${list || 'Nobody is far enough behind to need it'}.${extra}`, at: Date.now() }, ...(G.news || [])].slice(0, 80);
   feed(G, `📐 ADUO is open for ${races} races: ${by.filter((x) => x.b > 0).map((x) => `${G.teams[x.i].short} +${x.b.toFixed(1)}`).join(' · ') || 'nobody needs it'}.`, 'sc');
 }
 // the extra power a team really has on this track: never enough to be quicker there than the quickest car without help
