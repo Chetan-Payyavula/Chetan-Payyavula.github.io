@@ -995,6 +995,27 @@ function newGame(code) {
   };
 }
 
+/* ---------------- sprint results: kept for every season of the career ---------------- */
+// one entry a sprint: { s: season, r: round, ti: track, rows: [code, name, team, grid, pos, pts, gap] }
+const putSprint = (G, e) => { G.sprints = [...(G.sprints || []).filter((x) => x.s !== e.s || x.r !== e.r), e].sort((a, b) => a.s - b.s || a.r - b.r).slice(-60); };
+function saveSprint(G, R, rows) {
+  putSprint(G, { s: G.season || 1, r: G.round, ti: R.ti, rows: rows.map((r) => [r.code, r.name, r.ti, r.grid, r.pos, r.pts, r.dnf ? 'DNF' : r.gap]) });
+}
+// sprints from before results were kept: a race row holds the whole weekend's points, so what is left after the grand prix is the
+// sprint, and 8-7-6-5-4-3-2-1 gives the top eight. Anything that doesn't add up exactly is left out.
+function fixSprints(G) {
+  if (!G || !G.history) return;
+  const s = G.season || 1;
+  for (const h of G.history) {
+    const gp = (TRACKS[h.ti] || {}).gp;
+    if (!SPRINT_GPS.includes(gp) || !h.rows || !h.rows[0] || Array.isArray(h.rows[0]) || (G.sprints || []).some((x) => x.s === s && x.r === h.round)) continue;
+    const got = h.rows.map((r) => ({ r, p: r.pts - (r.st ? 0 : (r.pos <= 10 ? PTS[r.pos - 1] : 0) + (r.fl ? 1 : 0)) })).filter((x) => x.p).sort((a, b) => b.p - a.p);
+    if (got.map((x) => x.p).join() !== SPRINT_PTS.join()) continue;
+    const name = (r) => { const d = [...G.teams.flatMap((t) => [...t.drivers, ...(t.academy || [])]), ...(G.market || [])].find((x) => x.code === r.code); return d ? d.name : r.code; };
+    putSprint(G, { s, r: h.round, ti: h.ti, rows: got.map((x, i) => [x.r.code, name(x.r), x.r.ti, 0, i + 1, x.p, '']) });
+  }
+}
+
 /* ---------------- past seasons: every race of a finished season, packed small ---------------- */
 const PAST_KEYS = ['ti', 'di', 'code', 'pos', 'pts', 'st', 'g', 'q', 'pa', 'inc', 'pit', 'pen', 'fl', 'comp', 'led'];
 function archiveSeason(G) {
@@ -3100,6 +3121,7 @@ function finishRace(G) {
     G.results = { round: G.round, ti: R.ti, rows, money: {}, sprint: true, fastest: null };
     try { titleCheck(G, R); } catch (e) { /* ignore */ }
     G.lastSprint = { round: G.round, pts: Object.fromEntries(rows.map((r) => [r.code, r.pts])) };
+    saveSprint(G, R, rows);
     G.news = [...makeNews(G, R, rows), ...(G.news || [])].slice(0, 80);
     G.phase = 'results'; G.ready = {};
     return;
@@ -4092,7 +4114,7 @@ const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd
   buy, nextRound, driverStandings, teamStandings, fmtLap, feed, upgradeCost, getDriver, getTeam, engineerCall, wearRate,
   aduoCheck, aduoWindows, aduoGaps, aduoAt, aduoPart, COMP_MODES, PARTS, PART_KEYS, PART_LIFE, compPower, okComps, compAlloc, compPerRace, initComps, fitComp, newComp, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
   answerPress, resolvePress, voteDotd, dotdShares, resolveDotd, ageAndRetire, proposeDeal, answerDeal, makeAwards, AGES, ownerOf,
-  rateDrivers, TEAM_CAP, teamCap, HELMET_PATTERNS, defaultHelmet, setHelmet, fixStarts, is26, ERS, PU_OF, PU26, harvestMJ, OT_MIN, ES_CAP, energyProfile26, lapEnergy, ersSwitch, aiErs, setPrediction, joinAcademy, releaseJunior, promoteJunior, academyFee, ACADEMY_MAX, academyWage, repOf, repStars, REP0, carProg, deploySC, deployVSC, scLap, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, LIVERY_FINISH, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
+  fixSprints, rateDrivers, TEAM_CAP, teamCap, HELMET_PATTERNS, defaultHelmet, setHelmet, fixStarts, is26, ERS, PU_OF, PU26, harvestMJ, OT_MIN, ES_CAP, energyProfile26, lapEnergy, ersSwitch, aiErs, setPrediction, joinAcademy, releaseJunior, promoteJunior, academyFee, ACADEMY_MAX, academyWage, repOf, repStars, REP0, carProg, deploySC, deployVSC, scLap, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, LIVERY_FINISH, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
   refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, devGain, declineChance, rebaseDev, planDry, NIGHT, trackTemp, TRACK_TEMP, ENGINES, createMyTeam, allDriverPool, expectOf, tierOf, PEOPLE, TRAITS, traitOf, resignTalk, resignCost, pressFeud, personFee, personOf, hiredBy, hirePerson, setRookieRun, rookieNeed, appealPenalty, serveDT, radar, wetLabel, failChance,  salaryOf, withSkills };
 if (typeof module !== 'undefined') module.exports = Sim;
 if (typeof window !== 'undefined') window.Sim = Sim;

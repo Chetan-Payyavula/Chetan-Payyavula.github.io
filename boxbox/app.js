@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261223071928';
+const BUILD = '20261223213423';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -314,8 +314,8 @@ function unpackCars(o) {
   }
   return o;
 }
-const SLOW_STICKY = new Set(['past', 'social', 'trophies', 'talks', 'grudges', 'midAwards', 'teams', 'history', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta', 'replays', 'seasonPrize']);
-const STICKY = ['past', 'seasonClips', 'pred', 'predPts', 'teams', 'feed', 'history', 'players', 'calendar', 'settings', 'results', 'seasonPrize', 'ready', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta', 'replays', 'social', 'trophies', 'talks', 'grudges', 'midAwards', 'launch', 'celebrate', 'celebNow'];
+const SLOW_STICKY = new Set(['past', 'social', 'trophies', 'sprints', 'talks', 'grudges', 'midAwards', 'teams', 'history', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta', 'replays', 'seasonPrize']);
+const STICKY = ['past', 'seasonClips', 'pred', 'predPts', 'teams', 'feed', 'history', 'players', 'calendar', 'settings', 'results', 'seasonPrize', 'ready', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta', 'replays', 'social', 'trophies', 'sprints', 'talks', 'grudges', 'midAwards', 'launch', 'celebrate', 'celebNow'];
 // hall of fame across every career played on this device (the host's), merged with this game's seasons
 function hofList() {
   const G = App.G;
@@ -330,12 +330,12 @@ function changed() { save(); broadcast(); render(); }
 
 function snapshot() {
   const G = App.G;
-  if (G.phase !== 'race' && G.phase !== 'quali' && G.phase !== 'prerace') { try { Sim.fixTrophies(G); Sim.midAwards(G); if (G.phase === 'hq') Sim.aduoCheck(G); } catch (e) { /* never block the game */ } try { Sim.fixTitles(G); } catch (e) { /* never block the game */ } try { Sim.fixPast(G); } catch (e) { /* never block the game */ } }
+  if (G.phase !== 'race' && G.phase !== 'quali' && G.phase !== 'prerace') { try { Sim.fixSprints(G); Sim.fixTrophies(G); Sim.midAwards(G); if (G.phase === 'hq') Sim.aduoCheck(G); } catch (e) { /* never block the game */ } try { Sim.fixTitles(G); } catch (e) { /* never block the game */ } try { Sim.fixPast(G); } catch (e) { /* never block the game */ } }
   return {
     phase: G.phase, code: G.code, online: App.online, round: G.round, calendar: G.calendar, settings: G.settings,
     players: G.players, ready: G.ready, feed: G.feed.slice(G.phase === 'race' || G.phase === 'quali' ? -16 : -40), results: G.results, history: G.history,
     season: G.season, seasonPrize: G.seasonPrize, market: G.market, staffMarket: G.staffMarket, news: G.news || [],
-    social: (G.social || []).slice(0, 40), trophies: G.trophies || [], talks: G.talks || [], grudges: G.grudges || [], midAwards: G.midAwards || null, aduo: G.aduo || null, launch: G.launch || null, celebrate: G.celebrate || null, celebNow: G.celebNow || null,
+    social: (G.social || []).slice(0, 40), trophies: G.trophies || [], sprints: G.sprints || [], talks: G.talks || [], grudges: G.grudges || [], midAwards: G.midAwards || null, aduo: G.aduo || null, launch: G.launch || null, celebrate: G.celebrate || null, celebNow: G.celebNow || null,
     replays: G.replays || [], seasonClips: G.phase === 'final' ? G.seasonClips || [] : [], pred: G.pred || {}, predPts: G.predPts || {}, past: G.past || [],
     press: G.press || null, dotd: G.dotd ? { ...G.dotd, shares: Sim.dotdShares(G) } : null, deals: G.deals || [], awards: G.awards || null, hall: G.hall || [], hof: hofList(),
     meta: { caps: G.teams.map((t) => Sim.capCar(G, t)), teamCaps: G.teamCaps || null, rules: G.rules || {}, ruleChanges: G.ruleChanges || [], retired: G.retired || [], retiredNow: G.retiredNow || [], alloc: Sim.compAlloc(G), perRace: +Sim.compPerRace(G).toFixed(1), capCar: Sim.capCar({ ...G, teamCaps: null }), capDrv: Sim.capDrv(G) },
@@ -3179,6 +3179,19 @@ function recordsHTML() {
   return `<div class="recs">${box('MOST LAPS LED', 'led', 'laps')}${box('GRAND SLAMS', 'slams')}${box('HAT-TRICKS', 'hats')}${box('POLE POSITIONS', 'poles')}${box('WINS', 'wins')}${box('FASTEST LAPS', 'fl')}${box('DRIVER OF THE DAY', 'dotd')}</div>
     <p class="hint">${totLaps} grand prix laps raced this season. Grand slam = pole, win, fastest lap and every lap led. Hat-trick = pole, win and fastest lap.</p>`;
 }
+// every sprint of the career, season by season: the points places, then the sprint points table
+function sprintsHTML() {
+  const s = S(), all = s.sprints || [], now = s.season || 1, short = (ti) => TRACKS[ti].gp.replace(/ GP$/, '');
+  if (!all.length) return '<p class="hint">No sprints yet. Results show up here after each sprint race.</p>';
+  const col = (ti) => (s.teams[ti] || {}).color || '#888', mine = (ti) => (s.teams[ti] || {}).owner;
+  return [...new Set(all.map((x) => x.s))].sort((a, b) => b - a).map((n) => {
+    const L = all.filter((x) => x.s === n), tot = {};
+    for (const x of L) for (const r of x.rows) if (r[5]) { const t = (tot[r[0]] = tot[r[0]] || { name: r[1], ti: r[2], pts: 0, w: 0 }); t.pts += r[5]; t.w += r[4] === 1 ? 1 : 0; t.ti = r[2]; }
+    return `<h4>SEASON ${n}${n === now ? ' <small>THIS SEASON</small>' : ''}</h4>
+      <table class="stt"><thead><tr><th></th>${L.map((x) => `<th>${esc(short(x.ti))}</th>`).join('')}</tr></thead><tbody>${[0, 1, 2, 3, 4, 5, 6, 7].map((i) => `<tr><td>${i + 1}</td>${L.map((x) => { const r = x.rows[i]; return r ? `<td title="${esc(r[6] || '')}"><i class="sw" style="background:${col(r[2])}"></i>${mine(r[2]) ? `<b>${esc(r[1])}</b>` : esc(r[1])}</td>` : '<td></td>'; }).join('')}</tr>`).join('')}</tbody></table>
+      <table class="stt"><thead><tr><th></th><th>SPRINT POINTS</th><th>WINS</th><th>PTS</th></tr></thead><tbody>${Object.values(tot).sort((a, b) => b.pts - a.pts || b.w - a.w).slice(0, 10).map((t, i) => `<tr class="${mine(t.ti) ? 'human' : ''}"><td>${i + 1}</td><td><i class="sw" style="background:${col(t.ti)}"></i>${esc(t.name)}</td><td>${t.w}</td><td><b>${t.pts}</b></td></tr>`).join('')}</tbody></table>`;
+  }).join('') + (now > 1 && !all.some((x) => x.s === 1) ? '<p class="hint">Season 1 sprints were raced before the game kept their results.</p>' : '');
+}
 /* ---------- standings popup + results + final ---------- */
 function renderModal() {
   let el = $('#modal');
@@ -3195,6 +3208,7 @@ function renderModal() {
     const list = s.teams.slice().sort((a, b) => b.points - a.points);
     body = `<table class="stt"><thead><tr><th></th><th>TEAM</th>${rounds.map((r) => `<th>${abbr(r.ti)}</th>`).join('')}<th>PTS</th></tr></thead><tbody>${list.map((t, i) => `<tr class="${t.owner ? 'human' : ''}"><td>${i + 1}</td><td><i class="sw" style="background:${t.color}"></i>${esc(t.name)} <small>${t.owner ? esc(ownerName(t)) : ''}</small></td>${rounds.map((r) => `<td class="rc">${(r.rows || []).filter((q) => (Array.isArray(q) ? Math.floor(q[0] / 2) : q.ti) === t.i).reduce((a, q) => a + (Array.isArray(q) ? q[2] : q.pts), 0) || ''}</td>`).join('')}<td><b>${t.points}</b></td></tr>`).join('')}</tbody></table>`;
   } else if (tab === 'records') body = recordsHTML();
+  else if (tab === 'sprints') body = sprintsHTML();
   else if (tab === 'rep') {
     const list = s.teams.slice().sort((a, b) => Sim.repOf(b) - Sim.repOf(a));
     body = `<table class="stt"><thead><tr><th></th><th>TEAM</th><th>REPUTATION</th><th></th><th>ACADEMY</th></tr></thead><tbody>${list.map((t, i) => `<tr class="${t.owner ? 'human' : ''}"><td>${i + 1}</td><td><i class="sw" style="background:${t.color}"></i>${esc(t.name)}</td><td class="rep">${Sim.repStars(Sim.repOf(t))}</td><td><b>${Math.round(Sim.repOf(t))}</b></td><td>${(t.academy || []).map((d) => esc(d.code)).join(', ') || '-'}</td></tr>`).join('')}</tbody></table>
@@ -3205,7 +3219,7 @@ function renderModal() {
   } else body = playersTable();
   el.innerHTML = `<div class="mback" data-act="closemodal"></div><div class="mbox panel">
     <div class="mhead"><h3>STANDINGS <small>AFTER ${rounds.length} OF ${s.calendar.length} RACES</small></h3><button class="btn dark sm" data-act="closemodal">CLOSE</button></div>
-    <div class="tabs">${[['drivers', 'DRIVERS'], ['teams', 'TEAMS'], ['records', 'RECORDS'], ['rep', 'REPUTATION'], ['preds', '🔮 PREDICTIONS'], ['players', s.settings.mode === 'coop' ? 'PLAYERS VS AI' : 'PLAYERS']].map(([k, l]) => `<button class="chip ${tab === k ? 'on' : ''}" data-stab="${k}">${l}</button>`).join('')}</div>
+    <div class="tabs">${[['drivers', 'DRIVERS'], ['teams', 'TEAMS'], ['sprints', 'SPRINTS'], ['records', 'RECORDS'], ['rep', 'REPUTATION'], ['preds', '🔮 PREDICTIONS'], ['players', s.settings.mode === 'coop' ? 'PLAYERS VS AI' : 'PLAYERS']].map(([k, l]) => `<button class="chip ${tab === k ? 'on' : ''}" data-stab="${k}">${l}</button>`).join('')}</div>
     <div class="mscroll">${body}</div></div>`;
 }
 function playersTable(compact) {
