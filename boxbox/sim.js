@@ -1372,7 +1372,8 @@ function qEngineer(G, lapCar) {
 function qName(G, c) { const d = getDriver(G, c), t = getTeam(G, c); return `${d.code} (${t.short})`; }
 function advanceQuali(G, dt) {
   const R = G.race, Q = R.Q;
-  if (!Q || Q.done) return;
+  if (!Q) return;
+  if (Q.done) { if (G.phase === 'quali') { G.phase = 'prerace'; G.ready = {}; } return; }                    // never stay stuck behind the flag
   if (Q.brk > 0) { Q.brk -= dt; return; }
   if (R.paused) return;
   Q.t += dt * SIM_RATE * speedOf(R.speed);
@@ -1977,14 +1978,24 @@ function planDry(G, car, left, spread = 0, only = 0) {
   const pit = R.track.pitLoss, used = new Set(car.used.filter((c) => TYRES[c].slick));
   const needNew = car.minStops !== 0 && !car.wetUsed && used.size < 2, minStints = 1 + Math.max(0, (car.minStops ?? 1) - car.stops - (car.used.length ? 1 : 0));
   const ok = (cs) => !needNew || cs.some((c) => !used.has(c)) && new Set([...used, ...cs]).size >= 2;
-  const plans = [];
-  const add = (cs, lens) => { if (only && cs.length !== only) return; if (cs.length < minStints || !ok(cs) || lens.some((n) => n < 3)) return; plans.push({ cs, lens, t: cs.reduce((a, c, i) => a + cost[c][lens[i]], 0) + (cs.length - 1) * pit }); };
-  for (const a of C) add([a], [left]);
-  for (const a of C) for (const b of C) for (let p = 3; p <= left - 3; p++) add([a, b], [p, left - p]);
-  if (left >= 9) for (const a of C) for (const b of C) for (const c of C) for (let p = 3; p <= left - 6; p++) for (let q = 3; q <= left - p - 3; q++) add([a, b, c], [p, q, left - p - q]);
-  if (!plans.length) return null;
-  const best = Math.min(...plans.map((o) => o.t)), near = plans.filter((o) => o.t <= best + spread);
-  return pick(near);
+  // every plan is looked at twice and none is kept: first the best time, then one at random from those close enough to it.
+  // (A full-distance race has 30,000 of them: too many to hold in one list on Roblox.)
+  const sets = [], fit = (cs) => (!only || cs.length === only) && cs.length >= minStints && ok(cs);
+  for (const a of C) { if (fit([a])) sets.push([a]); for (const b of C) { if (fit([a, b])) sets.push([a, b]); for (const c of C) if (left >= 9 && fit([a, b, c])) sets.push([a, b, c]); } }
+  let best = Infinity, n = 0, got = null;
+  for (let pass = 0; pass < 2; pass++) {
+    const lim = best + spread;
+    const see = (t, cs, p, q) => { if (pass === 0) { if (t < best) best = t; } else if (t <= lim) { n++; if (Math.random() * n < 1) got = { cs, p, q, t }; } };
+    for (const cs of sets) {
+      const A = cost[cs[0]], B = cs.length > 1 ? cost[cs[1]] : null, D = cs.length > 2 ? cost[cs[2]] : null;
+      if (!B) { if (left >= 3) see(A[left], cs, left, 0); }
+      else if (!D) { for (let p = 3; p <= left - 3; p++) { const t = A[p] + B[left - p] + pit; if (pass === 0 ? t < best : t <= lim) see(t, cs, p, 0); } }
+      else for (let p = 3; p <= left - 6; p++) { const x = A[p] + 2 * pit, m = left - p; for (let q = 3; q <= m - 3; q++) { const t = x + B[q] + D[m - q]; if (pass === 0 ? t < best : t <= lim) see(t, cs, p, q); } }
+    }
+  }
+  if (!got) return null;
+  const k = got.cs.length;
+  return { cs: got.cs, lens: k === 1 ? [left] : k === 2 ? [got.p, left - got.p] : [got.p, got.q, left - got.p - got.q], t: got.t };
 }
 function dryChoice(G, car, left) {
   const plan = planDry(G, car, left);

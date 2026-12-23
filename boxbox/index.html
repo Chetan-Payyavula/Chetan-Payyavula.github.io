@@ -401,6 +401,7 @@ button.pitbox:hover { background: #151518; } button.pitbox:disabled { opacity: .
 #busy { position: fixed; inset: 0; display: grid; place-items: center; background: #000c; z-index: 39; font-weight: 900; font-size: 1.2rem; }
 #toast[hidden], #busy[hidden] { display: none; }
 
+@media (max-width: 1500px) { .ticker { right: 10px; bottom: 54px; } }   /* the commentary sits above the camera buttons, not between them and the map */
 @media (max-width: 1200px) {
   .live { grid-template-columns: 250px minmax(0, 1fr) 310px; }
   .tr { grid-template-columns: 26px 5px 40px 1fr 54px 12px; font-size: .8rem; }
@@ -723,8 +724,8 @@ button.pitbox:hover { background: #151518; } button.pitbox:disabled { opacity: .
 <div id="busy" hidden></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script>if (typeof Peer === 'undefined') document.write('<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"><\/script>');</script>
-<script src="tracks.js?v=20261222201938"></script>
-<script src="sim.js?v=20261222201938"></script>
-<script src="app.js?v=20261222201938"></script>
+<script src="tracks.js?v=20261223071928"></script>
+<script src="sim.js?v=20261223071928"></script>
+<script src="app.js?v=20261223071928"></script>
 </body>
 </html>
