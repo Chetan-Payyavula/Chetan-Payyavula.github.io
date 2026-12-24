@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261224220935';
+const BUILD = '20261224223134';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -2018,7 +2018,7 @@ function hqComponents(t) {
     const risk = PK().reduce((a, k) => a + partHz(k, fitP(c, k).w + per * mw * PT()[k].wear), 0) * (c.mode === 'push' ? 1.15 : 1);
     const power = PK().reduce((a, k) => a + (fitP(c, k).up ? PT()[k].up.power : 0), 0);
     const overNow = PK().filter((k) => c.parts[k].length >= alloc).length;
-    const penAfter = (n) => { const o = c.over + n; return o >= 3 ? 'PIT LANE START' : o ? `${o * 5}-PLACE GRID PENALTY` : 'NO PENALTY'; };
+    const penAfter = (n) => { const o = c.over + n; return Sim.penText(o).toUpperCase(); };
     const row = (k) => {
       const P = PT()[k], arr = c.parts[k], over = arr.length >= alloc, ck = `${di}.${k}`, conf = App.confirmComp === ck;
       const life = arr.filter((x) => !x.dead).reduce((a, x) => a + Math.max(0, 100 - x.w), 0) + Math.max(0, alloc - arr.length) * 100;
@@ -2030,7 +2030,7 @@ function hqComponents(t) {
     };
     const pk = `${di}.pu`, pconf = App.confirmComp === pk, puCost = up ? PK().reduce((a, k) => a + PT()[k].up.cost, 0) : 0;
     return `<section class="panel"><h4>${esc(d.name)} <small>${esc(d.code)}${driverOwner(t.i, di) ? ` · ${esc(driverOwner(t.i, di))}` : ''}</small></h4>
-      ${c.pen || c.pitlane ? `<div class="alert bad">PENALTY AT THE NEXT GRAND PRIX: ${c.pitlane ? 'PIT LANE START' : `${c.pen} GRID PLACES`} (${esc(c.notes.join(', '))})</div>` : ''}
+      ${c.pen || c.pitlane ? `<div class="alert bad">PENALTY AT THE NEXT GRAND PRIX: ${c.pitlane ? 'PIT LANE START' : `${c.pen} GRID PLACES`} (${esc(c.notes.join(', '))})${c.over > 5 ? ` · THEN ${Sim.penText(c.over - 5).toUpperCase()} AT THE RACES AFTER` : ''}</div>` : ''}
       <div class="kv"><span>ENGINE MODE</span><span class="modes">${Object.entries(Sim.COMP_MODES).map(([k, x]) => `<button class="chip ${c.mode === k ? 'on' : ''}" data-comp="mode" data-cm="${k}" data-di="${di}" data-seat="${t.seat}" ${mine ? '' : 'disabled'}>${x.name.toUpperCase()}</button>`).join('')}</span></div>
       <div class="kv"><span>FAILURE RISK NEXT RACE</span><b class="${risk > 0.15 ? 'bad' : risk > 0.04 ? 'gold' : 'good'}">${risk < 0.01 ? 'VERY LOW' : `${Math.round(Math.min(0.95, risk) * 100)}%`}</b></div>
       ${power ? `<div class="kv"><span>UPGRADED PARTS FITTED</span><b class="good">⚡ +${power.toFixed(1)} POWER</b></div>` : ''}
@@ -2041,7 +2041,7 @@ function hqComponents(t) {
   return `<section class="panel"><h4>COMPONENT MANAGEMENT <small>${alloc} OF EACH PART PER CAR THIS SEASON · EACH LASTS ABOUT ${Sim.PART_LIFE} RACES</small></h4>
       <label class="kv chk"><span>LET THE ENGINEERS MANAGE PARTS (SWAPS, UPGRADES AND ENGINE MODE BEFORE EACH WEEKEND)</span><input type="checkbox" data-compauto="1" data-seat="${t.seat}" ${t.compAuto ? 'checked' : ''}></label>
       <div class="kv"><span>BUILD NEW PARTS TO</span><span class="modes"><button class="chip ${up ? 'on' : ''}" data-compup="1">⚡ UPGRADED SPEC (+POWER, COSTS MONEY)</button><button class="chip ${!up ? 'on' : ''}" data-compup="0">STANDARD (FREE)</button></span></div>
-      <p class="hint">Five parts: ICE, turbocharger (TC), MGU-K, energy store (ES) and gearbox (GB). Each wears about ${per.toFixed(0)}% a race weekend (a third more on sprint weekends). Past 65% a part costs lap time; past 100% (about 7.5 races) it can fail. Swap between your own parts for free; new parts within the allocation are free. Beyond it: 1 new part = 5 grid places, 2 = 10, 3 or more in one weekend = pit lane start. Upgraded-spec parts add power while they're fitted (ICE +2, TC +1, MGU-K +1, ES +0.8, GB +0.5), so a penalty can pay off. They count against the car budget cap.</p></section>
+      <p class="hint">Five parts: ICE, turbocharger (TC), MGU-K, energy store (ES) and gearbox (GB). Each wears about ${per.toFixed(0)}% a race weekend (a third more on sprint weekends). Past 65% a part costs lap time; past 100% (about 7.5 races) it can fail. Swap between your own parts for free; new parts within the allocation are free. Beyond it: 1 new part = 5 grid places, 2 = 10, 3 or more = pit lane start. Every extra full power unit is its own pit lane start, served one race at a time. Upgraded-spec parts add power while they're fitted (ICE +2, TC +1, MGU-K +1, ES +0.8, GB +0.5), so a penalty can pay off. They count against the car budget cap.</p></section>
     <div class="grid2">${seat(0)}${seat(1)}</div>`;
 }
 

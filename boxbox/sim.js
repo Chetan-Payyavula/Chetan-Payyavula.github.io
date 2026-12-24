@@ -218,6 +218,8 @@ function fitComp(G, ti, di, kind, idx) {
   c.fit[kind] = idx;
   return true;
 }
+// what `n` parts over the limit cost: every full power unit is its own pit lane start, one race after another
+function penText(n) { const k = Math.floor(n / 5) + (n % 5 >= 3 ? 1 : 0), g = n % 5 && n % 5 < 3 ? n % 5 * 5 : 0; return [k ? `${k} pit lane start${k > 1 ? 's' : ''}` : '', g ? `a ${g}-place grid penalty` : ''].filter(Boolean).join(' and ') || 'no penalty'; }
 function setPen(c) { c.pitlane = c.over >= 3; c.pen = c.pitlane ? 0 : c.over * 5; }
 // a new part, optionally built to the upgraded spec (+power, costs money and car budget); 'pu' = all five
 function newComp(G, ti, di, kind, up) {
@@ -237,7 +239,7 @@ function newComp(G, ti, di, kind, up) {
   }
   if (over) {
     const before = c.over; c.over += over; setPen(c);
-    feed(G, `${d.name} (${t.short}) takes ${over === 1 ? `a new ${PARTS[kinds.find((k) => c.notes.includes(`new ${PARTS[k].name}`)) || kinds[0]].name}` : `${over} new power unit parts`} beyond the allocation: ${c.pitlane ? 'PIT LANE START' : `${c.pen}-PLACE GRID PENALTY`}${before ? ' in total' : ''}.`, 'dnf');
+    feed(G, `${d.name} (${t.short}) takes ${over === 1 ? `a new ${PARTS[kinds.find((k) => c.notes.includes(`new ${PARTS[k].name}`)) || kinds[0]].name}` : `${over} new power unit parts`} beyond the allocation: ${penText(c.over).toUpperCase()}${before ? ' in total' : ''}.`, 'dnf');
   }
   return { over, pen: c.pitlane ? 'pitlane' : c.pen, cost };
 }
@@ -303,7 +305,9 @@ function applyGridPenalties(G) {
       feed(G, `GRID PENALTY: ${d.name} (${t.short}) ${sc.pitlane ? 'starts from the PIT LANE' : `drops ${sc.pen} places`} for ${sc.notes.join(', ') || 'new parts'}.`, 'dnf');
       R.events.push({ k: 'gridpen', who: d.name, team: t.name, pen: sc.pitlane ? 'pit lane' : sc.pen });
       (t.stats = t.stats || {}).gridPens = (t.stats.gridPens || 0) + 1;
-      sc.over = 0; sc.pen = 0; sc.pitlane = false; sc.notes = [];
+      // one race pays for one power unit (five parts) at most: anything more is served at the races after it
+      sc.over = Math.max(0, sc.over - 5); sc.notes = sc.over ? ['engine penalties still to serve'] : []; setPen(sc);
+      if (sc.over) feed(G, `${d.name} still has ${penText(sc.over)} to serve from his new engines.`, 'dnf');
     }
   }
   ord.sort((a, b) => key.get(a.id) - key.get(b.id)).forEach((c, i) => { c.grid = i + 1; });
@@ -4249,7 +4253,7 @@ const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd
   buy, nextRound, driverStandings, teamStandings, fmtLap, feed, upgradeCost, getDriver, getTeam, engineerCall, wearRate,
   aduoCheck, aduoWindows, aduoGaps, aduoAt, aduoPart, COMP_MODES, PARTS, PART_KEYS, PART_LIFE, compPower, okComps, compAlloc, compPerRace, initComps, fitComp, newComp, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
   answerPress, resolvePress, voteDotd, dotdShares, resolveDotd, ageAndRetire, proposeDeal, answerDeal, makeAwards, AGES, ownerOf,
-  ghostOn, ghostHQ, UP_MAX, upsLeft, FUEL, fuelMin, coastLoss, fixSprints, rateDrivers, TEAM_CAP, teamCap, HELMET_PATTERNS, defaultHelmet, setHelmet, fixStarts, is26, ERS, PU_OF, PU26, harvestMJ, OT_MIN, ES_CAP, energyProfile26, lapEnergy, ersSwitch, aiErs, setPrediction, joinAcademy, releaseJunior, promoteJunior, academyFee, ACADEMY_MAX, academyWage, repOf, repStars, REP0, carProg, deploySC, deployVSC, scLap, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, LIVERY_FINISH, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
+  penText, ghostOn, ghostHQ, UP_MAX, upsLeft, FUEL, fuelMin, coastLoss, fixSprints, rateDrivers, TEAM_CAP, teamCap, HELMET_PATTERNS, defaultHelmet, setHelmet, fixStarts, is26, ERS, PU_OF, PU26, harvestMJ, OT_MIN, ES_CAP, energyProfile26, lapEnergy, ersSwitch, aiErs, setPrediction, joinAcademy, releaseJunior, promoteJunior, academyFee, ACADEMY_MAX, academyWage, repOf, repStars, REP0, carProg, deploySC, deployVSC, scLap, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, LIVERY_FINISH, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
   refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, devGain, declineChance, rebaseDev, planDry, NIGHT, trackTemp, TRACK_TEMP, ENGINES, createMyTeam, allDriverPool, expectOf, tierOf, PEOPLE, TRAITS, traitOf, resignTalk, resignCost, pressFeud, personFee, personOf, hiredBy, hirePerson, setRookieRun, rookieNeed, appealPenalty, serveDT, radar, wetLabel, failChance,  salaryOf, withSkills };
 if (typeof module !== 'undefined') module.exports = Sim;
 if (typeof window !== 'undefined') window.Sim = Sim;
