@@ -355,6 +355,10 @@ const tempWear = (R, lap) => clamp(1 + (trackTemp(R, lap) - 35) * 0.012, 0.75, 1
 const nightWear = (R, lap) => ({ cold: 0.82, night: 0.92, hot: 1, dusk: 1 - 0.16 * Math.min(1, Math.max(0, lap / (R.laps || 1))) })[R.night] || 1;                // how hard a worn tyre hurts in a race: makes a second stop pay off on high-deg tracks
 const WARMUP = { S: 0.2, M: 0.45, H: 0.8 }, PEAK = { S: 0.25, M: 0.2, H: 0.1 };   // hards are slow to warm up, softs bite straight away
 const MODES = { push: { pace: 0, wear: 1.15 }, normal: { pace: 0.15, wear: 1 }, save: { pace: 0.35, wear: 0.85 } };
+// fuel in kg a lap: pushing burns the most, conserving the least, and a slow lap behind the safety car hardly any
+const FUEL = { push: 1.5, normal: 1.43, save: 1.3, sc: 0.5, vsc: 0.85, coast: 1 };
+const fuelMin = (laps) => +Math.max(laps * 1.5 * 0.8, laps * FUEL.coast + 0.5).toFixed(1);   // the lightest a car may start: it can still get home by coasting
+const coastLoss = (laps) => Math.max(0.45, 0.023 * laps);                                   // s a lap: always a bit worse than what the light start won
 const degFrac = (track) => clamp((track.deg - 0.7) / 0.6, 0, 1);
 const tyreRate = (track, c) => TYRES[c].wr[0] + (TYRES[c].wr[1] - TYRES[c].wr[0]) * degFrac(track);
 // downforce setups: each track has a sweet spot; low wings win on straights, high wings in corners and the rain
@@ -1497,7 +1501,7 @@ function endQSeg(G) {
       }
       c.mode = 'normal';
       const need = R.laps * 1.5;
-      c.fuel = getTeam(G, c).owner && c.fuel != null ? c.fuel : +(need + (c.auto ? rnd(-1, 1.5) : 0.5)).toFixed(1);   // kg
+      c.fuel = getTeam(G, c).owner && c.fuel != null ? c.fuel : +(need + (c.auto ? rnd(-1, 1.5) - R.laps * 0.04 : 0.5)).toFixed(1);   // kg
     }
     G.phase = 'prerace';
     G.ready = {};
@@ -2072,6 +2076,7 @@ function aiDecide(G, car, L) {
   const ahead = aheadOf(R, car, L, car.cross[L - 1]);
   const gap = ahead ? car.cross[L - 1] - ahead.cross[L - 1] : 99;
   car.mode = car.wear > 0.45 && left > 4 ? 'save' : (gap < 1.2 && car.wear < 0.55) || left <= 3 ? 'push' : 'normal';
+  if (car.fuelLeft != null && left > 0) { const short = left * FUEL[car.mode] - car.fuelLeft; if (short > 0.3) car.mode = car.mode === 'push' && left * FUEL.normal <= car.fuelLeft + 0.3 ? 'normal' : 'save'; }
   if ((car.damage || 0) >= 90 && !car.dnf) { car.dnf = { t: car.cross[L - 1] + R.track.base * 0.6, f: 0.6, cause: 'retired with heavy damage' }; return; }
   if (getTeam(G, car).owner) return;
   // AI team orders: the same radio calls the players have
@@ -2190,11 +2195,17 @@ function computeLap(G, car, L) {
       (R.fx || (R.fx = [])).push({ k: 'tl', id: car.id, t: at });
     }
   }
-  // fuel: 1.5 kg a lap; short on fuel means lifting and coasting at the end
+  // fuel: the burn depends on the driving mode and on safety cars. The car only lifts and coasts once that is the last way to reach the flag,
+  // so a light start can still be saved by conserving or by a safety car.
   if (car.fuelLeft != null) {
-    const needRest = 1.5 * (R.laps - L + 1);
-    let burn = sc ? 0.7 : vsc ? 1.0 : 1.5;
-    if (!sc && !vsc && car.fuelLeft < needRest - 0.01) { raw += 0.45; burn = 1.0; if (!car.lico) { car.lico = true; if (team.owner) feed(G, `📻 ${d.code}: lift and coast, we're short on fuel.`, 'radio'); } }
+    const after = R.laps - L;                                        // laps still to do after this one
+    let burn = sc ? FUEL.sc : vsc ? FUEL.vsc : FUEL[car.mode] || FUEL.push;
+    if (!sc && !vsc && car.fuelLeft - burn < after * FUEL.coast - 0.01) {
+      raw += coastLoss(R.laps); burn = FUEL.coast;
+      if (!car.lico) { car.lico = true; if (team.owner) feed(G, `📻 ${d.code}: lift and coast, we're short on fuel.`, 'radio', start, team.i); }
+    } else if (!car.fuelWarn && team.owner && L >= Math.ceil(R.laps / 2) && car.fuelLeft - burn < after * (FUEL[car.mode] || FUEL.push) - 0.75) {
+      car.fuelWarn = true; feed(G, `📻 ${d.code}: fuel won't last at this pace. Conserve, or hope for a safety car.`, 'radio', start, team.i);
+    }
     car.fuelLeft = +(car.fuelLeft - burn).toFixed(2);
   }
   let pit = null;
@@ -4114,7 +4125,7 @@ const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd
   buy, nextRound, driverStandings, teamStandings, fmtLap, feed, upgradeCost, getDriver, getTeam, engineerCall, wearRate,
   aduoCheck, aduoWindows, aduoGaps, aduoAt, aduoPart, COMP_MODES, PARTS, PART_KEYS, PART_LIFE, compPower, okComps, compAlloc, compPerRace, initComps, fitComp, newComp, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
   answerPress, resolvePress, voteDotd, dotdShares, resolveDotd, ageAndRetire, proposeDeal, answerDeal, makeAwards, AGES, ownerOf,
-  fixSprints, rateDrivers, TEAM_CAP, teamCap, HELMET_PATTERNS, defaultHelmet, setHelmet, fixStarts, is26, ERS, PU_OF, PU26, harvestMJ, OT_MIN, ES_CAP, energyProfile26, lapEnergy, ersSwitch, aiErs, setPrediction, joinAcademy, releaseJunior, promoteJunior, academyFee, ACADEMY_MAX, academyWage, repOf, repStars, REP0, carProg, deploySC, deployVSC, scLap, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, LIVERY_FINISH, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
+  FUEL, fuelMin, coastLoss, fixSprints, rateDrivers, TEAM_CAP, teamCap, HELMET_PATTERNS, defaultHelmet, setHelmet, fixStarts, is26, ERS, PU_OF, PU26, harvestMJ, OT_MIN, ES_CAP, energyProfile26, lapEnergy, ersSwitch, aiErs, setPrediction, joinAcademy, releaseJunior, promoteJunior, academyFee, ACADEMY_MAX, academyWage, repOf, repStars, REP0, carProg, deploySC, deployVSC, scLap, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, LIVERY_FINISH, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
   refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, devGain, declineChance, rebaseDev, planDry, NIGHT, trackTemp, TRACK_TEMP, ENGINES, createMyTeam, allDriverPool, expectOf, tierOf, PEOPLE, TRAITS, traitOf, resignTalk, resignCost, pressFeud, personFee, personOf, hiredBy, hirePerson, setRookieRun, rookieNeed, appealPenalty, serveDT, radar, wetLabel, failChance,  salaryOf, withSkills };
 if (typeof module !== 'undefined') module.exports = Sim;
 if (typeof window !== 'undefined') window.Sim = Sim;

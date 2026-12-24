@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261223213423';
+const BUILD = '20261224164658';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -574,7 +574,7 @@ function handleCmd(cmd, origin) {
       if (msg) Sim.feed(G, `📻 ${team.name} to ${team.drivers[c.di].code}: ${msg}.`, 'chat');
       break;
     }
-    case 'fuel': { const c = myCar(); if (c && G.phase === 'prerace' && isFinite(cmd.kg)) { const need = R.laps * 1.5; c.fuel = +Sim.clamp(cmd.kg, need - 6, need + 4).toFixed(1); } break; }
+    case 'fuel': { const c = myCar(); if (c && G.phase === 'prerace' && isFinite(cmd.kg)) { const need = R.laps * 1.5; c.fuel = +Sim.clamp(cmd.kg, Sim.fuelMin(R.laps), need + 4).toFixed(1); } break; }
     case 'retire': { const c = myCar(); if (c && G.phase === 'race' && Sim.retireCar(G, c)) Sim.feed(G, `${team.name} retire ${team.drivers[c.di].name}'s car.`, 'dnf'); break; }
     case 'offer': {
       if (!team || G.phase !== 'hq') return;
@@ -2711,8 +2711,8 @@ function renderPrerace() {
       ${mine.length ? mine.sort((a, b) => a.pos - b.pos).map((c) => { const need = v.laps * 1.5, f = c.fuel ?? need + 0.5, diff = f - need; return `<div class="drv" style="--c:${s.teams[c.ti].color}"><b>P${c.pos} ${esc(c.name)} <small>OVR ${c.ovr}${c.home ? ' · 🏠 HOME' : ''}</small></b><div class="tyrebig">${Object.keys(TYRES).map((k) => `<button class="tb-${k} ${c.tyre === k ? 'on' : ''}" data-tyre="${k}" data-car="${c.id}" data-seat="${c.seat}">${k}</button>`).join('')}</div>
         ${c.comp && c.comp.w ? `<div class="kv"><span>POWER UNIT</span><b class="${c.comp.max >= 95 ? 'bad' : c.comp.max >= 75 ? 'gold' : ''}">MOST WORN PART ${c.comp.max}% · ${Sim.COMP_MODES[c.comp.mode].name.toUpperCase()} MODE${c.comp.power ? ` · ⚡ +${c.comp.power} POWER` : ''}${c.comp.risk > 0.02 ? ` · ${Math.round(c.comp.risk * 100)}% FAILURE RISK` : ''}</b></div>` : ''}
         <div class="fuel"><span>FUEL</span><button class="chip" data-fuelcar="${c.id}" data-dkg="-1" data-seat="${c.seat}">−1 kg</button><b>${f.toFixed(1)} kg</b><button class="chip" data-fuelcar="${c.id}" data-dkg="1" data-seat="${c.seat}">+1 kg</button>
-          <small>${(f / 1.5).toFixed(1)} laps of fuel for ${v.laps} laps · ${diff < 0 ? `<span class="gold">${(-diff).toFixed(1)} kg short: lift and coast for ~${Math.ceil(-diff / 0.5)} laps at the end (+0.45 s each), ${(-diff * 0.035).toFixed(2)} s/lap lighter early</span>` : diff > 2 ? `<span class="bad">${diff.toFixed(1)} kg extra: ${(diff * 0.035).toFixed(2)} s/lap slower</span>` : 'about right'}</small></div></div>`; }).join('') : '<p>Spectating.</p>'}
-      <p class="hint"><b>S</b> fastest, wears quickest · <b>M</b> ~0.5 s slower, lasts longer · <b>H</b> ~0.8 s slower, lasts longest. ${v.minStops === 0 ? 'Sprint: no mandatory pit stop, run it flat out.' : `Dry races: every car must pit ${v.minStops === 2 ? '<b>twice</b>' : 'at least once'} and use two dry compounds, or it's disqualified.`} <b>I</b>/<b>W</b> are for rain. Fuel: 1.5 kg a lap; every kg costs 0.035 s a lap.</p>
+          <small>${fuelPlan(f, v.laps)}</small></div></div>`; }).join('') : '<p>Spectating.</p>'}
+      <p class="hint"><b>S</b> fastest, wears quickest · <b>M</b> ~0.5 s slower, lasts longer · <b>H</b> ~0.8 s slower, lasts longest. ${v.minStops === 0 ? 'Sprint: no mandatory pit stop, run it flat out.' : `Dry races: every car must pit ${v.minStops === 2 ? '<b>twice</b>' : 'at least once'} and use two dry compounds, or it's disqualified.`} <b>I</b>/<b>W</b> are for rain. <b>FUEL</b> per lap: PUSH ${Sim.FUEL.push} kg, BALANCED ${Sim.FUEL.normal}, CONSERVE ${Sim.FUEL.save}, safety car ${Sim.FUEL.sc}, VSC ${Sim.FUEL.vsc}. Every kg costs 0.035 s a lap, so start light and gamble on saving it. Come up short and the car lifts and coasts at the end.</p>
       ${readyButtons("I'M READY · LIGHTS OUT", 'READY · WAITING')}${readyList()}
     </section>
     ${v.kind !== 'sprint' ? predictHTML(v) : ''}
@@ -2985,7 +2985,7 @@ function mfdHTML(c, tm, v, t) {
       <div class="kv"><span>PIT LOSS HERE</span><b>${loss.toFixed(1)}s</b></div>
       <div class="kv"><span>BOX NOW → REJOIN</span><b>P${rejoinPos}${aheadAfter ? ` · behind ${esc(code(aheadAfter[0]))} ${((aheadAfter[1] - rejoinPr) * dur).toFixed(1)}s` : ''}${behindAfter ? ` · ahead of ${esc(code(behindAfter[0]))} ${((rejoinPr - behindAfter[1]) * dur).toFixed(1)}s` : ''}</b></div>
       <div class="kv"><span>DAMAGE</span><b class="${c.damage >= 50 ? 'bad' : c.damage >= 20 ? 'gold' : ''}">${c.damage}% · −${Sim.dmgLoss(c.damage).toFixed(2)} s/LAP · ${c.damage === 0 ? 'NONE' : c.damage < 50 ? `REPAIR +${Sim.repairTime(c.damage).toFixed(1)} s IN THE STOP` : 'CAN\'T BE REPAIRED'}</b></div>
-      <div class="kv"><span>FUEL</span><b class="${c.fuelLeft != null && c.fuelLeft < (v.laps - v.lap + 1) * 1.5 ? 'gold' : ''}">${c.fuelLeft != null ? `${c.fuelLeft.toFixed(1)} kg · NEED ${((v.laps - v.lap + 1) * 1.5).toFixed(1)} kg` : '-'}</b></div>
+      ${fuelRow(c, v)}
       <div class="kv"><span>MORALE</span><b class="${(MOR[c.morale || 'med'])[1]}">${MOR[c.morale || 'med'][0]}</b></div>
       <div class="kv"><span>LAPS LED</span><b>${c.led || 0}</b></div>
       <div class="kv"><span>TRACK LIMITS</span><b class="${(c.tl || 0) >= 3 ? 'bad' : (c.tl || 0) === 2 ? 'gold' : ''}">${(c.tl || 0) >= 4 ? `${c.tl} · PENALISED` : `${c.tl || 0} / 3`}</b></div>
@@ -3067,7 +3067,7 @@ function racePanel(c, tm, v, t, g) {
     ${c.limp ? `<div class="rule urgent">💨 SMOKING: −${c.limp}s a lap. CONSERVE lowers the risk of it blowing up. Or RETIRE it in the radio tab.</div>` : ''}
     ${c.dt ? `<button class="pitbox dtb" data-servedt="${c.id}" data-seat="${c.seat}"><small>${c.dt} DRIVE-THROUGH${c.dt > 1 ? 'S' : ''} PENDING · NOT SERVED = +25 s AT THE FLAG</small><b>SERVE DRIVE-THROUGH</b></button>` : ''}
     ${(c.dt || c.pen) && !c.appealed ? `<button class="ord appeal" data-appeal="${c.id}" data-seat="${c.seat}"><b>⚖️ APPEAL THE PENALTY · $0.5M</b><small>30% chance it's thrown out. Lose and you're fined another $0.5M.</small></button>` : ''}
-    <div class="pace">${[['push', 'PUSH', '+0.0s'], ['normal', 'BALANCED', '+0.15s'], ['save', 'CONSERVE', '+0.35s']].map(([m, l, d]) => `<button class="${c.mode === m ? 'on' : ''} m-${m}" data-mode="${m}" data-car="${c.id}" data-seat="${c.seat}">${l}<small>${d}</small></button>`).join('')}</div>
+    <div class="pace">${[['push', 'PUSH', `+0.0s · ${Sim.FUEL.push}kg`], ['normal', 'BALANCED', `+0.15s · ${Sim.FUEL.normal}kg`], ['save', 'CONSERVE', `+0.35s · ${Sim.FUEL.save}kg`]].map(([m, l, d]) => `<button class="${c.mode === m ? 'on' : ''} m-${m}" data-mode="${m}" data-car="${c.id}" data-seat="${c.seat}">${l}<small>${d}</small></button>`).join('')}</div>
     ${v.minStops === 0 ? '<div class="rule done">SPRINT: NO MANDATORY PIT STOP</div>' : needStop ? `<div class="rule ${v.laps - v.lap <= 3 ? 'urgent' : ''}">⚠ MANDATORY PIT STOP${(v.minStops || 1) > 1 ? `S: ${c.stops}/${v.minStops} DONE` : ' NOT DONE'}: box ${(v.minStops || 1) > 1 ? 'twice' : 'once'} and use a 2nd dry compound, or DISQUALIFIED${v.laps - v.lap <= 3 ? ` · ${Math.max(0, v.laps - v.lap)} LAPS LEFT` : ''}</div>` : '<div class="rule done">✓ MANDATORY PIT STOP DONE</div>'}
     ${is26() ? ersHTML(c, t) : ''}
     <label class="eng"><input type="checkbox" data-auto="${c.id}" data-seat="${c.seat}" ${c.auto ? 'checked' : ''}> ENGINEER RUNS THIS CAR</label>
@@ -3178,6 +3178,20 @@ function recordsHTML() {
   const totLaps = H.reduce((a, h) => a + h.rows.reduce((b, r) => b + (r.led || 0), 0), 0);
   return `<div class="recs">${box('MOST LAPS LED', 'led', 'laps')}${box('GRAND SLAMS', 'slams')}${box('HAT-TRICKS', 'hats')}${box('POLE POSITIONS', 'poles')}${box('WINS', 'wins')}${box('FASTEST LAPS', 'fl')}${box('DRIVER OF THE DAY', 'dotd')}</div>
     <p class="hint">${totLaps} grand prix laps raced this season. Grand slam = pole, win, fastest lap and every lap led. Hat-trick = pole, win and fastest lap.</p>`;
+}
+// what a fuel load gets you: which driving mode reaches the flag, and what happens if none of them does
+const FMODE = [['push', 'PUSH'], ['normal', 'BALANCED'], ['save', 'CONSERVE']];
+function fuelPlan(f, laps) {
+  const F = Sim.FUEL, ok = FMODE.find(([m]) => f >= laps * F[m] - 0.01), diff = f - laps * F.push;
+  if (ok && ok[0] === 'push') return diff > 2 ? `<span class="bad">${diff.toFixed(1)} kg more than you need: ${(diff * 0.035).toFixed(2)} s/lap slower</span>` : 'Enough to PUSH all race';
+  const light = `${(-diff * 0.035).toFixed(2)} s/lap lighter`;
+  if (ok) return `<span class="gold">Lasts on ${ok[1]} · ${light} · push all race and you coast the last ~${Math.ceil(-diff / (F.push - F.coast))} laps (+${Sim.coastLoss(laps).toFixed(2)} s each)</span>`;
+  return `<span class="bad">GAMBLE: ${(laps * F.save - f).toFixed(1)} kg short even on CONSERVE · ${light} · needs a safety car (saves ~${(F.push - F.sc).toFixed(1)} kg a lap)</span>`;
+}
+function fuelRow(c, v) {
+  if (c.fuelLeft == null) return '<div class="kv"><span>FUEL</span><b>-</b></div>';
+  const F = Sim.FUEL, left = Math.max(0, v.laps - Math.max(1, c.lap || v.lap)), ok = FMODE.find(([m]) => c.fuelLeft >= left * F[m] - 0.05);
+  return `<div class="kv"><span>FUEL</span><b class="${!ok ? 'bad' : ok[0] === 'push' ? '' : 'gold'}">${c.fuelLeft.toFixed(1)} kg · ${ok ? `LASTS ON ${ok[1]}` : `${(left * F.save - c.fuelLeft).toFixed(1)} kg SHORT ON CONSERVE`}</b></div>`;
 }
 // every sprint of the career, season by season: the points places, then the sprint points table
 function sprintsHTML() {
