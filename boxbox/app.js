@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261224192708';
+const BUILD = '20261224220935';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -1614,7 +1614,7 @@ function renderHome() {
   const slots = SLOTS.map((n) => { const g = readSlot(n); return { n, g: g && Array.isArray(g.teams) && Array.isArray(g.calendar) && Array.isArray(g.players) ? g : null, bad: !!g && !(Array.isArray(g.teams) && Array.isArray(g.calendar)) }; });
   const firstEmpty = (slots.find((x) => !x.g) || slots[0]).n;
   if (!App.newSlot) App.newSlot = firstEmpty;
-  const slotInfo = (g) => `S${g.season || 1} · ROUND ${Math.min(g.round + 1, g.calendar.length)}/${g.calendar.length} · ${g.players.filter((p) => p.team != null).map((p) => `${p.name} (${g.teams[p.team].short})`).join(', ')}`;
+  const slotInfo = (g) => `${g.solo ? 'SOLO COPY · ' : ''}S${g.season || 1} · ROUND ${Math.min(g.round + 1, g.calendar.length)}/${g.calendar.length} · ${g.players.filter((p) => p.team != null).map((p) => `${p.name} (${g.teams[p.team].short})`).join(', ')}`;
   const demo = { body: '#dc0000', accent: '#ffffff', accent2: '#ffd700', color: '#E8002D' };
   $('#app').innerHTML = `
   <div class="home">
