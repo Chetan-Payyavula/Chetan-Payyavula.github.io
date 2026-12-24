@@ -4052,10 +4052,11 @@ function aiFactory(G) {
     t.power = Math.min(99, +(t.power + devGain(t.power, rnd(0.06, 0.18))).toFixed(1));
   }
 }
-// driver decline: from 32 the body starts to go, race by race. Raw speed, one-lap pace, fitness, reactions and late braking fade;
+// driver age decline is switched off: skills no longer fade with age (set DECLINE_ON to true to bring it back). Before: from 32, a race by race chance to lose a point
 // racecraft, tyre management and consistency (experience) hold. The older, the faster it goes.
 const DECLINE_SKILLS = ['pace', 'quali', 'fit', 'starts', 'brake', 'wet'];
-const declineChance = (age) => (age >= 32 ? Math.min(0.7, 0.07 * (age - 31)) : 0);
+const DECLINE_ON = false;
+const declineChance = (age) => (DECLINE_ON && age >= 32 ? Math.min(0.7, 0.07 * (age - 31)) : 0);
 function declineOld(G) {
   const all = [...G.teams.flatMap((t) => t.drivers.map((d) => ({ d, t }))), ...(G.market || []).map((d) => ({ d, t: null }))];
   for (const { d, t } of all) {
