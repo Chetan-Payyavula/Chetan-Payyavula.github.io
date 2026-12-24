@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261224192412';
+const BUILD = '20261224192708';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -382,7 +382,7 @@ function readSlot(n) { try { const j = store.get(slotKey(n)); return j ? JSON.pa
 // session leaves the last save in place, so only that session is run again.
 function save() {
   const G = App.G;
-  if (!G || App.role !== 'host' || !['results', 'hq', 'final', 'prerace'].includes(G.phase) || G.phase === 'hq' && G.round === 0 && !G.history.length) return;
+  if (!G || App.role !== 'host' || !['results', 'hq', 'final', 'prerace'].includes(G.phase) || G.phase === 'hq' && G.round === 0 && !G.history.length && (G.season || 1) < 2) return;   // a brand-new career isn't kept until it has a race; a new season always is
   if (!G.cid) G.cid = Math.random().toString(36).slice(2, 10);
   const race = G.phase === 'prerace' && G.race ? { ...G.race, trail: null, hlq: null, highlights: null } : null;
   const ok = store.set(slotKey(App.slot || 1), JSON.stringify({ ...G, race, savedAt: Date.now() }, INF_OUT));
