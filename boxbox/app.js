@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261224191858';
+const BUILD = '20261224192412';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -1918,7 +1918,7 @@ function hqCar(t) {
     <section class="panel"><h4>CURRENT CAR</h4><p class="hint">AERO ${t.aero} (LEAGUE AVG ${avg('aero').toFixed(1)}) · POWER ${t.power} (LEAGUE AVG ${avg('power').toFixed(1)}) · RELIABILITY ${t.rel}${t.owners.length > 1 ? ` · SHARED BUDGET WITH ${esc(ownerName(t))}` : ''}</p>
       ${Object.entries(UPGRADES).filter(([, u]) => !u.pit).map(([k, u]) => upgradeRow(t, k, u)).join('')}
       <div class="avail">AVAILABLE BALANCE <b>${money(t.money)}</b> · BUDGET CAP USED <b class="${(t.capCar || 0) > capC(t) * 0.85 ? 'bad' : ''}">${money(t.capCar || 0)} / ${money(capC(t))}</b></div>
-      <p class="hint">Every part costs more at each level, and every purchase (${t.bought || 0} so far this season) makes the next one 3% dearer.${t.staff.td ? ` Your Technical Director takes ${t.staff.td * 5}% off.` : ''}</p>
+      <p class="hint"><b class="${Sim.upsLeft(S(), t) ? '' : 'gold'}">UPGRADES BEFORE THIS RACE: ${Sim.UP_MAX - Sim.upsLeft(S(), t)} / ${Sim.UP_MAX}</b> · You can order two car parts per race weekend. Every part costs more at each level, and every purchase (${t.bought || 0} so far this season) makes the next one 3% dearer.${t.staff.td ? ` Your Technical Director takes ${t.staff.td * 5}% off.` : ''}</p>
       <h4 style="margin-top:18px">NEXT SEASON'S CAR</h4>
       <div class="part"><div class="pn"><b>INVEST IN ${(S().season || 1) + 1}</b><small>No help this year: each step is +1 aero AND +1 power when next season starts, up to 5 steps. A new season wipes out 70% of this year's upgrades (you keep 30%); the fund comes on top of that. Outside the budget cap.</small></div>
         <div class="pb">${bar(t.nextCar || 0, 0, 5)}<small>STEP ${t.nextCar || 0} / 5 · +${(t.nextCar || 0)} AERO/POWER BANKED</small></div>
@@ -1930,9 +1930,9 @@ function hqCar(t) {
 const bt = (t, u) => Math.max(1, (u.races || 1) - ((t.staff.eng || 0) >= 3 ? 1 : 0));
 function upgradeRow(t, k, u) {
         const lv = t.lv[k] || 0, max = u.max ?? 6, maxed = u.max != null && lv >= u.max, cost = Sim.upgradeCost(k, lv, t);
-        const pend = (t.pending || []).filter((x) => x.k === k);
+        const pend = (t.pending || []).filter((x) => x.k === k), full = !u.pit && !Sim.upsLeft(S(), t);
         return `<div class="part"><div class="pn"><b>${u.name.toUpperCase()}</b><small>${u.desc}${u.fx.aero || u.fx.power ? ` <b class="eff">→ +${Sim.devGain(u.fx.aero ? t.aero : t.power, u.fx.aero || u.fx.power).toFixed(1)}${Sim.aduoPart(S(), t, k) ? ` <span class="gold">+${Sim.aduoPart(S(), t, k).toFixed(1)} ADUO</span>` : ''} on your car now</b>` : ''} · BUILD TIME ${bt(t, u)} RACE${bt(t, u) > 1 ? 'S' : ''}</small></div><div class="pb">${bar(lv, 0, max)}<small>LEVEL ${lv}${u.max != null ? ` / ${u.max}` : ''}${pend.length ? ` · <span class="gold">${pend.map((x) => `${x.left} RACE${x.left > 1 ? 'S' : ''} PENDING`).join(', ')}</span>` : ''}</small></div>
-          <button class="btn red" data-buy="${k}" data-seat="${t.seat}" ${maxed || t.money < cost || (t.capCar || 0) + cost > capC(t) ? 'disabled' : ''}>${maxed ? 'MAXED' : (t.capCar || 0) + cost > capC(t) ? 'OVER CAP' : `${(t.cheap || 0) > 0 ? `<s style="opacity:.6;font-weight:600">${money(Sim.upgradeCost(k, lv, { ...t, cheap: 0, aduo: false }))}</s> ` : ''}${money(cost)}`}</button></div>`;
+          <button class="btn red" data-buy="${k}" data-seat="${t.seat}" ${maxed || full || t.money < cost || (t.capCar || 0) + cost > capC(t) ? 'disabled' : ''}>${maxed ? 'MAXED' : (t.capCar || 0) + cost > capC(t) ? 'OVER CAP' : full ? `${Sim.UP_MAX} / ${Sim.UP_MAX} THIS RACE` : `${(t.cheap || 0) > 0 ? `<s style="opacity:.6;font-weight:600">${money(Sim.upgradeCost(k, lv, { ...t, cheap: 0, aduo: false }))}</s> ` : ''}${money(cost)}`}</button></div>`;
       }
 function hqSocial() {
   const s = S(), posts = s.social || [], K = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'K' : n);
