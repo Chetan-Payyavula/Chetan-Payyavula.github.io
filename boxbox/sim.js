@@ -1555,7 +1555,7 @@ function sackPlayer(G, t) {
 // the fastest car (aduoAt). The help is set when the window opens, so buying parts during it never costs you any of it.
 // In the last window the 3 slowest cars (and own-engine teams well down on power) also get cheaper, stronger power parts and a
 // bigger budget cap next season, and the fastest car's development is frozen.
-const ADUO_MAX = 6, ADUO_MIN = 0.5, ADUO_CAUGHT = 0.3;
+const ADUO_MAX = 6, ADUO_MIN = 0.5;
 function aduoWindows(G) {
   const n = (G.calendar || []).length, w = [];
   if (n < 8) return w;
@@ -1571,9 +1571,7 @@ function aduoGaps(G) {                                                   // what
   const top = Math.max(...G.teams.map(carPts));
   return G.teams.map((t) => { const gap = +(top - carPts(t)).toFixed(1); return { i: t.i, gap, b: gap < ADUO_MIN ? 0 : Math.min(ADUO_MAX, gap) }; });
 }
-// a car that has caught up (less than ADUO_CAUGHT off the best car today) loses the cheap parts and the extra gain, until it drops back again
-const aduoCaught = (G, t) => +(Math.max(...G.teams.map(carPts)) - carPts(t)).toFixed(1) < ADUO_CAUGHT;
-const aduoPrices = (G) => G.aduo.g.forEach((x) => { G.teams[x.i].cheap = aduoCaught(G, G.teams[x.i]) ? 0 : x.b >= 3 ? 0.3 : x.b > 0 ? 0.25 : 0; });   // upgrades 25% cheaper for cars behind, 30% from 3 points back
+const aduoPrices = (G) => G.aduo.g.forEach((x) => { G.teams[x.i].cheap = x.b >= 3 ? 0.3 : x.b > 0 ? 0.25 : 0; });   // upgrades 25% cheaper for cars behind, 30% from 3 points back
 function aduoCheck(G) {
   const cur = aduoWindows(G).find((x) => G.round >= x.from && G.round <= x.to);
   if (!cur) {
@@ -1609,11 +1607,14 @@ function aduoAt(G, track) {
 
 // aero and power parts bought while a window is open are worth more: +0.2 and another +0.1 for every point the car was behind when
 // it opened (so +0.3 to +0.8), half as much again on the big parts (floor, power unit). Never enough to go past the fastest car.
+// The bonus shrinks as a car closes in on the best one: all of it from half a point behind, 40% of it once level (it never goes away completely).
+const ADUO_LEVEL = 0.4;
+const aduoScale = (G, t) => ADUO_LEVEL + (1 - ADUO_LEVEL) * clamp((Math.max(...G.teams.map(carPts)) - carPts(t)) / 0.5, 0, 1);
+function aduoBase(G, t, k) { const fx = UPGRADES[k].fx, b = G.aduo && G.aduo.g[t.i] ? G.aduo.g[t.i].b : 0; return (fx.aero || fx.power) && b > 0 ? (0.2 + 0.1 * b) * ((fx.aero || fx.power) > 2 ? 1.5 : 1) : 0; }
 function aduoPart(G, t, k) {
   const fx = UPGRADES[k].fx, a = G.aduo;
   if (!(fx.aero || fx.power) || !a || a.s !== G.season || G.round < a.from || G.round > a.to) return 0;
-  const b = aduoCaught(G, t) ? 0 : a.g[t.i].b;
-  return b > 0 ? +((0.2 + 0.1 * b) * ((fx.aero || fx.power) > 2 ? 1.5 : 1)).toFixed(1) : 0;
+  return +(aduoBase(G, t, k) * aduoScale(G, t)).toFixed(1);
 }
 const aduoRoom = (G, t) => Math.max(0, 2 * (Math.max(...G.teams.map(carPts)) - carPts(t)));
 
@@ -3448,7 +3449,7 @@ function deliverUpgrades(G) {
         if (t.owner) { feed(G, `❌ UPGRADE FAILURE: ${t.name}'s new ${UPGRADES[p.k].name} doesn't work on track${loss ? ` (−${loss} ${k})` : ''}.`, 'dnf'); (t.failed = t.failed || []).push({ r: G.round, k: p.k, loss }); }
         return;
       }
-      applyUpgrade(t, p.k, Math.min(p.ad || 0, aduoRoom(G, t))); arrived.push(UPGRADES[p.k].name);
+      applyUpgrade(t, p.k, Math.min(p.ad || 0, Math.max(aduoRoom(G, t), +(aduoBase(G, t, p.k) * ADUO_LEVEL).toFixed(1)))); arrived.push(UPGRADES[p.k].name);
     });
     t.pending = t.pending.filter((p) => p.left > 0);
     if (arrived.length) t.lastArrived = { r: G.round, names: arrived };
