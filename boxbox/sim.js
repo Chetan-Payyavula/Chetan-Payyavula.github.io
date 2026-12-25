@@ -1086,8 +1086,8 @@ function startSeason(G, carry) {
     });
   }
   if (carry && G.capOrder) {                                       // after this season's rule changes and ADUO help: the caps teams actually get
-    const rc = rule(G, 'capCar', CAP_CAR) - CAP_CAR, list = G.capOrder.map((x) => `${G.teams[x.i].name} (car ${x.car}${x.gap ? `, ${x.gap.toFixed(1)} behind` : ', the benchmark'}) $${capCar(G, G.teams[x.i])}M`).join(' · ');
-    G.news = [{ r: 0, gp: `Season ${G.season}`, tag: 'BUDGET CAP', title: `Season ${G.season} car budget caps set by the new cars`, body: `70% of last season's upgrades washed out (plus each team's next-year fund). The fastest new car's team gets $${CAP_NEXT.base}M. Everyone else gets $${CAP_NEXT.base}M plus $${CAP_NEXT.point}M for every OVR point they start behind it${rc ? `, then this season's rules ${rc > 0 ? 'add' : 'take off'} $${Math.abs(rc)}M each` : ''}${Object.keys(G.capNext || {}).length ? ', plus ADUO help for the strugglers' : ''}: ${list}.`, at: Date.now() }, ...(G.news || [])];
+    const rc = rule(G, 'capCar', CAP_CAR) - CAP_CAR;                 // each team's cap is its own business: the news gives the rule, never the numbers
+    G.news = [{ r: 0, gp: `Season ${G.season}`, tag: 'BUDGET CAP', title: `Season ${G.season} car budget caps are set`, body: `70% of last season's upgrades washed out (plus each team's next-year fund). The further behind the fastest car you start, the more you may spend catching up${rc ? `, and this season's rules ${rc > 0 ? 'add to' : 'cut'} every team's cap` : ''}. Your own cap is on your CAR page: nobody else can see it there.`, at: Date.now() }, ...(G.news || [])];
   }
   initComps(G);
   for (const t of G.teams) { t.stats = {}; t.drivers.forEach((d) => { d.dotdS = 0; d.ledS = 0; d.slamsS = 0; d.hatS = 0; d.ovr0 = ovrOf(d); d.gainS = 0; d.lossS = 0; d.rform = 0; d.rateLog = []; }); }
