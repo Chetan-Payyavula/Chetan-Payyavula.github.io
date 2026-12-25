@@ -1555,7 +1555,7 @@ function sackPlayer(G, t) {
 // the fastest car (aduoAt). The help is set when the window opens, so buying parts during it never costs you any of it.
 // In the last window the 3 slowest cars (and own-engine teams well down on power) also get cheaper, stronger power parts and a
 // bigger budget cap next season, and the fastest car's development is frozen.
-const ADUO_MAX = 6, ADUO_MIN = 0.5;
+const ADUO_MAX = 6, ADUO_MIN = 0.5, ADUO_CAUGHT = 0.3;
 function aduoWindows(G) {
   const n = (G.calendar || []).length, w = [];
   if (n < 8) return w;
@@ -1571,7 +1571,9 @@ function aduoGaps(G) {                                                   // what
   const top = Math.max(...G.teams.map(carPts));
   return G.teams.map((t) => { const gap = +(top - carPts(t)).toFixed(1); return { i: t.i, gap, b: gap < ADUO_MIN ? 0 : Math.min(ADUO_MAX, gap) }; });
 }
-const aduoPrices = (G) => G.aduo.g.forEach((x) => { G.teams[x.i].cheap = x.b >= 3 ? 0.3 : x.b > 0 ? 0.25 : 0; });   // upgrades 25% cheaper for cars behind, 30% from 3 points back
+// a car that has caught up (less than ADUO_CAUGHT off the best car today) loses the cheap parts and the extra gain, until it drops back again
+const aduoCaught = (G, t) => +(Math.max(...G.teams.map(carPts)) - carPts(t)).toFixed(1) < ADUO_CAUGHT;
+const aduoPrices = (G) => G.aduo.g.forEach((x) => { G.teams[x.i].cheap = aduoCaught(G, G.teams[x.i]) ? 0 : x.b >= 3 ? 0.3 : x.b > 0 ? 0.25 : 0; });   // upgrades 25% cheaper for cars behind, 30% from 3 points back
 function aduoCheck(G) {
   const cur = aduoWindows(G).find((x) => G.round >= x.from && G.round <= x.to);
   if (!cur) {
@@ -1610,7 +1612,7 @@ function aduoAt(G, track) {
 function aduoPart(G, t, k) {
   const fx = UPGRADES[k].fx, a = G.aduo;
   if (!(fx.aero || fx.power) || !a || a.s !== G.season || G.round < a.from || G.round > a.to) return 0;
-  const b = a.g[t.i].b;
+  const b = aduoCaught(G, t) ? 0 : a.g[t.i].b;
   return b > 0 ? +((0.2 + 0.1 * b) * ((fx.aero || fx.power) > 2 ? 1.5 : 1)).toFixed(1) : 0;
 }
 const aduoRoom = (G, t) => Math.max(0, 2 * (Math.max(...G.teams.map(carPts)) - carPts(t)));
