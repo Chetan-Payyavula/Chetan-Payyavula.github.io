@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261225044833';
+const BUILD = '20261225060650';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -252,16 +252,31 @@ function broadcast() {
 /* ---------- pit wall site (/boxbox-pitwall/): watches a room by its code, never joins it ---------- */
 // It only ever gets what everyone on the pit lane could see. Team orders, box calls, fuel, engine modes, parts wear and
 // team-only radio are never sent, so a rival can't use it to read your strategy.
-const WALL_CAR = ['id', 'ti', 'di', 'code', 'name', 'pos', 'grid', 'lap', 'st', 's', 'e', 'p', 'pit', 'po', 'pst', 'bk', 'dnfT', 'dnfF', 'dnfCause', 'drs', 'ot', 'otAvail', 'pen', 'tyre', 'wear', 'w0', 'age', 'stops', 'sec', 'lsec', 'bsec', 'last', 'best', 'used', 'wetUsed', 'pitlane', 'gap', 'int', 'active', 'elim', 'leg', 'runs', 'drop', 'del', 'qgap', 'q'];
-const WALL_VIEW = ['ti', 'laps', 'lap', 't', 'speed', 'paused', 'countdown', 'over', 'lights', 'temp', 'sc', 'scCar', 'vsc', 'kind', 'minStops', 'w', 'forecast', 'fastest', 'bsec', 'night', 'flag', 'brk', 'seg', 'segName', 'keep', 'segStart', 'len', 'qbsec', 'wprof'];
+const WALL_CAR = ['id', 'ti', 'di', 'code', 'name', 'pos', 'grid', 'lap', 'st', 's', 'e', 'p', 'pit', 'po', 'pst', 'bk', 'dnfT', 'dnfF', 'dnfCause', 'drs', 'ot', 'otAvail', 'pen', 'tyre', 'wear', 'w0', 'age', 'stops', 'sec', 'lsec', 'bsec', 'last', 'best', 'used', 'wetUsed', 'pitlane', 'gap', 'int', 'active', 'elim', 'leg', 'runs', 'drop', 'del', 'qgap', 'q', 'gridPen', 'damage', 'limp', 'dt', 'x'];
+const WALL_VIEW = ['ti', 'laps', 'lap', 't', 'speed', 'paused', 'countdown', 'over', 'lights', 'temp', 'sc', 'scCar', 'scFrom', 'vsc', 'kind', 'minStops', 'w', 'forecast', 'fastest', 'bsec', 'night', 'flag', 'brk', 'seg', 'segName', 'keep', 'segStart', 'len', 'qbsec', 'wprof'];
 const pickKeys = (o, keys) => { const out = {}; for (const k of keys) if (o[k] !== undefined) out[k] = o[k]; return out; };
-const wallView = (v) => (v ? { ...pickKeys(v, WALL_VIEW), cars: (v.cars || []).map((c) => pickKeys(c, WALL_CAR)) } : null);
+// how fast each car really is here, as a pit wall would know it from practice: seconds a lap against the reference, tyre wear
+// per lap on mediums, racecraft, consistency, starts, wet skill, fitness, how quick its pit stops are, reliability. Rounded, and
+// not broken down: nothing says why a car is quick (wing level, engine parts, staff and so on stay secret).
+function wallPerf(G) {
+  const R = G.race; if (!R || !R.cars) return {};
+  const key = `${G.season}.${G.round}.${R.kind}.${G.phase === 'race' ? 1 : 0}`; if (App.perfKey === key && App.perfR === R) return App.perf;
+  const out = {};
+  for (const c of R.cars) {
+    const d = getDriver(G, c), t = getTeam(G, c), clean = { ...c, order: null, lap: 0, tyre: 'M' };
+    const p = carPerf(G, c) + driverPace(G, c) + (90 - d.brake) * R.track.pw * 0.02 - reBonus(G, c) + compLoss(G, c) + dfLoss(R.track, c.df) + ((MORALE_FX[d.morale || 'med'] || {}).pace || 0);
+    const W = R.W; let wr; try { R.W = { w0: 0, rain: null, forecast: {} }; wr = wearRate(G, clean, 'M', 'normal'); } finally { R.W = W; }
+    out[c.id] = [+p.toFixed(2), +(wr * 100).toFixed(2), d.craft, d.cons, d.starts, d.wet, d.fit, +(((t.on || {}).crew || 0) * 0.25 + ((t.staff || {}).pitchief || 0) * 0.1).toFixed(1), Math.round(t.rel / 5) * 5];
+  }
+  App.perfKey = key; App.perfR = R; App.perf = out; return out;
+}
+const wallView = (v, perf, R) => (v ? { ...pickKeys(v, WALL_VIEW), ...(R ? { full: Math.round(26 / R.wearScale), neutral: R.neutral || 0 } : {}), cars: (v.cars || []).map((c) => { const o = pickKeys(c, WALL_CAR); if (perf && perf[c.id]) o.x = perf[c.id]; return o; }), ...(v.forecast ? { forecast: pickKeys(v.forecast, ['pct', 'around', 'heavy', 'wetStart']) } : {}) } : null);
 function wallPart(s) {
   const who = (t) => (t.owners || []).map((id) => (s.players.find((p) => p.id === id) || {}).name).filter(Boolean).join(' + ');
-  return { phase: s.phase, round: s.round, season: s.season, code: s.code, ps: s.ps, is26: (s.settings || {}).regs === '2026', gp: (TRACKS[s.calendar[s.round]] || {}).gp || '', rounds: s.calendar.length,
+  return { phase: s.phase, round: s.round, season: s.season, code: s.code, ps: s.ps, is26: (s.settings || {}).regs === '2026', gp: (TRACKS[s.calendar[s.round]] || {}).gp || '', rounds: s.calendar.length, rules: (s.meta || {}).rules || {},
     teams: s.teams.map((t) => ({ i: t.i, short: t.short, name: t.name, color: t.color, who: who(t), aero: t.aero, power: t.power, dr: t.drivers.map((d) => d.code) })),
     feed: (s.feed || []).filter((f) => f.to == null).slice(-24).map((f) => ({ id: f.id, txt: f.txt, k: f.k, lap: f.lap })),
-    race: wallView(s.race), quali: wallView(s.quali),
+    race: wallView(s.race, s.race ? wallPerf(s.G || App.G) : null, (s.G || App.G || {}).race), quali: wallView(s.quali),
     results: s.phase === 'results' && s.results ? { rows: (s.results.rows || []).slice(0, 22).map((x) => ({ code: x.code, pos: x.pos, dnf: !!x.dnf, pts: x.pts })) } : null };
 }
 function addWall(conn) {

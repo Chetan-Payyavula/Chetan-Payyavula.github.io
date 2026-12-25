@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Box Box Pit Wall</title>
-<meta name="description" content="Live pit wall for Box Box races: type a room code to see timing, track position, strategy odds and rivals.">
+<meta name="description" content="Live pit wall for Box Box races: type a room code to get each driver's strategy, the expected result and live timing.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b0f14'/%3E%3Ccircle cx='16' cy='16' r='10' fill='none' stroke='%23ffb13b' stroke-width='3'/%3E%3Ccircle cx='23' cy='9' r='4' fill='%23fff'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
@@ -20,8 +20,8 @@ header{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:9px 1
 .chip{border:1px solid #36414d;border-radius:4px;padding:2px 9px;font-weight:700;letter-spacing:.03em}.chip.go{background:#0f3d26;border-color:#1f7a4b;color:#a9f5cb}.chip.sc{background:var(--ye);border-color:var(--ye);color:#191400}.chip.fl{background:#fff;color:#000}
 select,.sm-b{background:#19212a;border:1px solid #36414d;border-radius:4px;padding:5px 8px;font-weight:600;max-width:230px}nav{display:flex;gap:2px;padding:0 10px;border-bottom:1px solid var(--ln);overflow-x:auto}nav button{background:none;border:0;border-bottom:3px solid transparent;padding:11px 14px;font-weight:700;letter-spacing:.05em;color:var(--mu);white-space:nowrap}nav button[aria-pressed=true]{color:var(--tx);border-color:var(--am)}
 main{padding:12px;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}section{background:var(--pn);border:1px solid var(--ln);border-radius:6px;padding:12px;min-width:0;display:none}section>.hd{display:flex;gap:10px;align-items:center;margin-bottom:9px;flex-wrap:wrap}section>.hd select{margin-left:auto}
-.racing[data-tab=wall] .t-wall,.racing[data-tab=timing] .t-timing,.racing[data-tab=track] .t-track,.racing[data-tab=strat] .t-strat,.racing[data-tab=rivals] .t-rivals,.quali .p-time{display:block}#idle{padding:26px 12px}#idle:empty{display:none}
-.scroll{overflow-x:auto}canvas{display:block;width:100%}#ring{height:min(480px,96vw)}@media(min-width:1180px){[data-tab=wall] #ring{height:390px}}#map{height:min(520px,90vw)}#trace{height:340px}
+.racing[data-tab=car] .t-car,.grid[data-tab=car] .t-car.g,.racing[data-tab=all] .t-all,.grid[data-tab=all] .t-all,.racing[data-tab=timing] .t-timing,.racing[data-tab=track] .t-track,.racing[data-tab=rivals] .t-rivals,.quali .p-time{display:block}#idle{padding:26px 12px}#idle:empty{display:none}
+.scroll{overflow-x:auto}canvas{display:block;width:100%}#ring{height:min(480px,96vw)}#map{height:min(520px,90vw)}#trace{height:340px}
 .tt{border-collapse:collapse;width:100%;font:500 12.5px var(--m);white-space:nowrap}.tt th{font:700 11.5px var(--h);letter-spacing:.07em;color:var(--mu);text-align:right;padding:3px 7px;position:sticky;top:0;background:var(--pn)}.tt td{text-align:right;padding:3.5px 7px;border-top:1px solid #19212a}.tt .l{text-align:left}.tt .p{font-weight:700;color:var(--mu)}.tt .drv{text-align:left;font:800 15px var(--h);border-left:4px solid var(--c)}.tt.dr th:nth-child(2){text-align:left}.tt .tg{padding:0 2px;min-width:34px}
 .tt tr[data-car]{cursor:pointer}.tt tr[data-car]:hover td{background:#182029}.tt tr.mine td{background:#17202b}.tt tr.foc td{background:#2a2414}.tt tr.off{opacity:.45}.old{opacity:.55}.tt.sm th:first-child{text-align:left}.tt.sm td small{font-family:var(--h);font-size:12.5px}
 .mini{display:inline-flex;gap:2px;vertical-align:middle}.mini i{width:6px;height:13px;border-radius:1px;background:#222a33}.mini i.e{margin-right:4px}.mini .ye{background:#8d7c33}.mini .gr{background:var(--gr)}.mini .pu{background:var(--pu)}.mini .pt{background:var(--bl)}.mini .nt{background:#4a5561}
@@ -29,11 +29,19 @@ main{padding:12px;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}sect
 .big{font-size:27px;font-weight:800;line-height:1.05;margin:2px 0 10px}.bar{height:16px;background:#1b232c;border-radius:3px;position:relative;margin:6px 0 26px}.bar i{position:absolute;top:0;bottom:0;border-radius:3px}.bar .done{background:#3a4653;left:0}.bar .win{background:var(--am)}.bar b{position:absolute;top:19px;transform:translateX(-50%);font-size:13px}.kvs{display:flex;flex-wrap:wrap;gap:6px 20px;color:var(--mu)}.kvs b{color:var(--tx);font-family:var(--m);font-size:14px}
 .sim .best td{background:#13301f}.dist{display:inline-flex;align-items:flex-end;gap:1px;height:26px;width:150px}.dist i{flex:1;background:#3a4653;border-radius:1px 1px 0 0}.dist .w{background:var(--am)}.dist .p{background:var(--gr)}.dist .t{background:var(--bl)}
 svg{width:100%;height:auto;display:block}svg text{font:600 11px var(--h);fill:var(--mu)}#radio{max-height:420px;overflow:auto}.rl{padding:7px 2px;border-top:1px solid #19212a;font-size:15.5px;line-height:1.3}.rl small{display:inline-block;width:38px;font-family:var(--m)}.rl.dnf{color:#ffb3b3}.rl.sc{color:#ffe27a}
-@media(min-width:1180px){.racing[data-tab=wall] main{grid-template-columns:minmax(0,2.15fr) minmax(360px,1fr);align-items:start}.racing[data-tab=wall] .p-time{grid-column:1;grid-row:1/3}.racing[data-tab=wall] .p-sims{grid-column:1;grid-row:3/5}.racing[data-tab=wall] main>section:not(.p-time):not(.p-sims){grid-column:2}.racing[data-tab=wall] .tt.dr td,.racing[data-tab=wall] .tt.dr th{padding-left:5px;padding-right:5px}.racing[data-tab=track] main,.racing[data-tab=strat] main,.racing[data-tab=rivals] main{grid-template-columns:1fr 1fr;align-items:start}.wide{grid-column:1/-1}.racing[data-tab=wall] .wide{grid-column:auto}}
-@media(max-width:800px){#top{flex-basis:100%}header select{flex:1;max-width:none}}@media(min-width:0){.quali:not(.racing) nav,body:not(.racing) nav{display:none}}@media(max-width:600px){header{position:static}.big{font-size:23px}main{padding:8px}}
+#ask:empty,section:empty,section:has(>div:empty:last-child){display:none!important}#ask{padding:12px 14px 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:17px}.tb{background:var(--pn);border:1px solid #36414d;border-left:5px solid var(--c);border-radius:4px;padding:8px 14px;font-weight:700}
+nav .dt{font-size:19px;font-weight:800}nav .dt[aria-pressed=true]{border-color:var(--c);background:linear-gradient(0deg,color-mix(in srgb,var(--c) 26%,transparent),transparent)}
+#call{padding:18px 18px 16px}.call{display:grid;gap:14px 34px;align-items:start}.call h1{margin:0;font-size:clamp(34px,6vw,62px);line-height:.95;font-weight:800;text-wrap:balance}.call.box h1{color:var(--am)}.call h2{margin:6px 0 0;font-size:clamp(20px,2.6vw,27px);font-weight:600}.call p{margin:8px 0 0;font-size:17px;color:#aeb8c2;max-width:62ch}.call .warn{color:var(--am);font-weight:700}
+.exp{display:grid;grid-template-columns:repeat(4,auto);gap:4px 26px;justify-content:start}.exp small{display:block;font-weight:700;letter-spacing:.05em;font-size:12px}.exp b{font-size:32px;line-height:1.1;font-weight:800;font-variant-numeric:tabular-nums}
+.stints{position:relative;display:flex;gap:2px;height:26px}.stints i{position:relative;background:color-mix(in srgb,var(--t) 24%,#11171e);border-top:3px solid var(--t);font-style:normal;min-width:16px;display:flex;align-items:center;justify-content:space-between;padding:0 6px;overflow:hidden}.stints i b{color:var(--t);font:800 14px var(--h)}.stints em{font:600 12px var(--h);color:#c4ccd4}.stints u{position:absolute;top:-4px;bottom:-4px;width:3px;margin-left:-1px;background:#fff;border-radius:2px}.call .stints{height:38px;grid-column:1/-1}.call .stints i b{font-size:18px}.call .stints em{font-size:14px}
+.all .bars{min-width:230px;width:34%}.all .stints{height:20px}.tt .best td{background:#13301f}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px 18px}.facts div>span{display:block;color:var(--mu);font-size:12.5px;font-weight:700;letter-spacing:.05em}.facts b{font-size:20px;font-weight:700}.facts em{font-style:normal}
+@media(min-width:1000px){.call{grid-template-columns:minmax(0,1fr) auto}}@media(min-width:1180px){.racing[data-tab=car] main,.racing[data-tab=track] main,.racing[data-tab=rivals] main{grid-template-columns:1fr 1fr;align-items:start}.grid[data-tab=car] main{grid-template-columns:1fr 1fr;align-items:start}.wide{grid-column:1/-1}.tall{grid-row:span 2}}
+@media(max-width:600px){.exp{grid-template-columns:repeat(2,auto)}.exp b{font-size:27px}}
+@media(max-width:800px){#top{flex-basis:100%}header select{flex:1;max-width:none}}@media(min-width:0){.quali:not(.racing) nav,body:not(.racing):not(.grid) nav{display:none}}@media(max-width:600px){header{position:static}.big{font-size:23px}main{padding:8px}}
 </style>
 </head>
-<body data-tab="wall">
+<body data-tab="car">
 <div id="gate">
   <h1>Box Box Pit&nbsp;Wall</h1>
   <p>Type the room code from your Box Box game and this opens that race's live pit wall.</p>
@@ -43,18 +51,21 @@ svg{width:100%;height:auto;display:block}svg text{font:600 11px var(--h);fill:va
 </div>
 <div id="app">
   <header><div id="top"></div><select id="team" aria-label="My team"></select><span id="stat" class="chip"></span><button id="leave" class="sm-b">LEAVE</button></header>
-  <nav id="nav"></nav>
+  <nav id="nav" aria-label="Sections"></nav>
+  <div id="ask"></div>
   <div id="idle"></div>
   <main>
-    <section class="t-wall t-timing p-time wide"><div class="hd"><h3>TIMING</h3><small>Tap a driver to follow him</small></div><div class="scroll" id="timing"></div></section>
-    <section class="t-wall t-track"><div class="hd"><h3>TRACK AS A CIRCLE</h3><select class="fsel" aria-label="Car to follow"></select></div><canvas id="ring"></canvas><small class="hint">Distance round the ring is time. Dashed circle: where he comes out if he boxes now.</small></section>
+    <section class="t-car g wide" id="call" aria-live="polite"></section>
+    <section class="t-car g"><div class="hd"><h3>PLANS COMPARED</h3></div><div class="scroll" id="opts"></div></section>
+    <section class="t-car g"><div class="hd"><h3 id="nowh">RIGHT NOW</h3></div><div id="now"></div></section>
+    <section class="t-car tall"><div class="hd"><h3>TYRE LIFE</h3></div><div id="wear"></div></section>
+    <section class="t-car"><div class="hd"><h3>IF A SAFETY CAR COMES OUT</h3></div><div id="scplan"></div></section>
+    <section class="t-car"><div class="hd"><h3>UNDERCUT AND OVERCUT</h3></div><div class="scroll" id="threat"></div></section>
+    <section class="t-all g wide"><div class="hd"><h3>WHERE EVERYONE ENDS UP</h3><small>Tap a driver to see his strategy</small></div><div class="scroll" id="every"></div></section>
+    <section class="t-timing p-time wide"><div class="hd"><h3>TIMING</h3></div><div class="scroll" id="timing"></div></section>
+    <section class="t-track"><div class="hd"><h3>TRACK AS A CIRCLE</h3><select class="fsel" aria-label="Car to follow"></select></div><canvas id="ring"></canvas><small class="hint">Distance round the ring is time. Dashed circle: where he comes out if he boxes now.</small></section>
     <section class="t-track"><div class="hd"><h3>LIVE MAP</h3></div><canvas id="map"></canvas></section>
     <section class="t-track wide"><div class="hd"><h3>TRAFFIC AFTER A STOP</h3></div><div class="scroll" id="traffic"></div></section>
-    <section class="t-wall t-strat"><div class="hd"><h3>PIT WINDOW</h3><select class="fsel" aria-label="Car to follow"></select></div><div id="window"></div></section>
-    <section class="t-wall t-strat"><div class="hd"><h3>IF A SAFETY CAR COMES OUT NOW</h3></div><div id="scplan"></div></section>
-    <section class="t-wall t-strat wide p-sims"><div class="hd"><h3>LIVE ODDS FOR EACH OPTION</h3></div><div class="scroll" id="sims"></div></section>
-    <section class="t-strat"><div class="hd"><h3>UNDERCUT AND OVERCUT</h3></div><div class="scroll" id="threat"></div></section>
-    <section class="t-strat"><div class="hd"><h3>TYRE WEAR</h3></div><div id="wear"></div></section>
     <section class="t-rivals wide"><div class="hd"><h3>SPEED TRACE</h3><select class="fsel" aria-label="First car"></select><select id="vs" style="margin-left:0" aria-label="Second car"></select></div><canvas id="trace"></canvas><small class="hint">Speeds are worked out from the circuit, the car's aero and power, and its tyres. The game itself only times laps.</small></section>
     <section class="t-rivals"><div class="hd"><h3>WHAT THEY'RE RUNNING</h3></div><div class="scroll" id="est"></div></section>
     <section class="t-rivals"><div class="hd"><h3>EVERY TEAM'S RADIO</h3><button id="rall" class="sm-b" style="margin-left:auto">RADIO ONLY</button></div><div id="radio"></div></section>
@@ -66,8 +77,8 @@ svg{width:100%;height:auto;display:block}svg text{font:600 11px var(--h);fill:va
 // always runs on the same circuits and tyre rules as the live game
 (async () => {
   let v = Date.now(); try { v = (await (await fetch('../boxbox/version.json', { cache: 'no-store' })).json()).v; } catch (e) { /* fall back to a fresh copy */ }
-  window.BOXBOX_V = v;
-  for (const f of [`../boxbox/tracks.js?v=${v}`, `../boxbox/sim.js?v=${v}`, 'wall.js?v=20261225044626']) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = f; s.onload = ok; s.onerror = no; document.body.append(s); });
+  window.BOXBOX_V = v; window.WALL_V = '20261225060646';
+  for (const f of [`../boxbox/tracks.js?v=${v}`, `../boxbox/sim.js?v=${v}`, 'wall.js?v=20261225060646']) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = f; s.onload = ok; s.onerror = no; document.body.append(s); });
 })().catch(() => { document.getElementById('gmsg').textContent = 'Could not load. Check your connection and refresh.'; });
 </script>
 </body>
