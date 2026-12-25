@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261225060650';
+const BUILD = '20261225061338';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -270,7 +270,7 @@ function wallPerf(G) {
   }
   App.perfKey = key; App.perfR = R; App.perf = out; return out;
 }
-const wallView = (v, perf, R) => (v ? { ...pickKeys(v, WALL_VIEW), ...(R ? { full: Math.round(26 / R.wearScale), neutral: R.neutral || 0 } : {}), cars: (v.cars || []).map((c) => { const o = pickKeys(c, WALL_CAR); if (perf && perf[c.id]) o.x = perf[c.id]; return o; }), ...(v.forecast ? { forecast: pickKeys(v.forecast, ['pct', 'around', 'heavy', 'wetStart']) } : {}) } : null);
+const wallView = (v, perf, R) => (v ? { ...pickKeys(v, WALL_VIEW), ...(R ? { full: Math.round(26 / R.wearScale), neutral: R.neutral || 0, radar: v.lap ? radar(R, Math.max(1, v.lap)).map((x) => +x.w.toFixed(2)) : null } : {}), cars: (v.cars || []).map((c) => { const o = pickKeys(c, WALL_CAR); if (perf && perf[c.id]) o.x = perf[c.id]; return o; }), ...(v.forecast ? { forecast: pickKeys(v.forecast, ['pct', 'around', 'heavy', 'wetStart']) } : {}) } : null);
 function wallPart(s) {
   const who = (t) => (t.owners || []).map((id) => (s.players.find((p) => p.id === id) || {}).name).filter(Boolean).join(' + ');
   return { phase: s.phase, round: s.round, season: s.season, code: s.code, ps: s.ps, is26: (s.settings || {}).regs === '2026', gp: (TRACKS[s.calendar[s.round]] || {}).gp || '', rounds: s.calendar.length, rules: (s.meta || {}).rules || {},

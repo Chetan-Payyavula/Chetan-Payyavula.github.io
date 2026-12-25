@@ -113,7 +113,7 @@ function wallPerf(G) {
   }
   App.perfKey = key; App.perfR = R; App.perf = out; return out;
 }
-const wallView = (v, perf, R) => (v ? { ...pickKeys(v, WALL_VIEW), ...(R ? { full: Math.round(26 / R.wearScale), neutral: R.neutral || 0 } : {}), cars: (v.cars || []).map((c) => { const o = pickKeys(c, WALL_CAR); if (perf && perf[c.id]) o.x = perf[c.id]; return o; }), ...(v.forecast ? { forecast: pickKeys(v.forecast, ['pct', 'around', 'heavy', 'wetStart']) } : {}) } : null);
+const wallView = (v, perf, R) => (v ? { ...pickKeys(v, WALL_VIEW), ...(R ? { full: Math.round(26 / R.wearScale), neutral: R.neutral || 0, radar: v.lap ? radar(R, Math.max(1, v.lap)).map((x) => +x.w.toFixed(2)) : null } : {}), cars: (v.cars || []).map((c) => { const o = pickKeys(c, WALL_CAR); if (perf && perf[c.id]) o.x = perf[c.id]; return o; }), ...(v.forecast ? { forecast: pickKeys(v.forecast, ['pct', 'around', 'heavy', 'wetStart']) } : {}) } : null);
 function wallPart(s) {
   const who = (t) => (t.owners || []).map((id) => (s.players.find((p) => p.id === id) || {}).name).filter(Boolean).join(' + ');
   return { phase: s.phase, round: s.round, season: s.season, code: s.code, ps: s.ps, is26: (s.settings || {}).regs === '2026', gp: (TRACKS[s.calendar[s.round]] || {}).gp || '', rounds: s.calendar.length, rules: (s.meta || {}).rules || {},
@@ -419,7 +419,7 @@ const keyOf = (p) => `${p.start || ''}${p.stops.map((s) => `>${s.lap}${s.ty}`).j
 const ownIds = () => { const v = A.S && (A.S.race || A.S.quali); return v ? v.cars.filter(mineCar).sort((a, b) => a.di - b.di).map((c) => c.id) : []; };
 // the race as this pit wall can see it, right now
 function snapshot(F) {
-  const S = A.S, v0 = S.race, v = { ti: v0.ti, laps: v0.laps, lap: v0.lap, t: F ? F.t : 0, kind: v0.kind, minStops: v0.minStops, w: v0.w, forecast: v0.forecast, sc: v0.sc, scFrom: v0.scFrom, vsc: v0.vsc, temp: v0.temp, night: v0.night, full: v0.full, neutral: v0.neutral };
+  const S = A.S, v0 = S.race, v = { ti: v0.ti, laps: v0.laps, lap: v0.lap, t: F ? F.t : 0, kind: v0.kind, minStops: v0.minStops, w: v0.w, forecast: v0.forecast, sc: v0.sc, scFrom: v0.scFrom, vsc: v0.vsc, temp: v0.temp, night: v0.night, full: v0.full, radar: v0.radar, neutral: v0.neutral };
   if (F) { const wh = A.wetHist || (A.wetHist = []), L = v0.lap; if (A.wetKey !== A.key) { A.wetKey = A.key; wh.length = 0; } wh[L] = v0.w; const l = []; for (let i = 1; i <= L; i++) if (wh[i] != null) l.push(wh[i]); v.__wet = l; v.__wetMax = Math.max(0, ...l); let f = L; while (f > 1 && (wh[f - 1] || 0) > 0.02) f--; v.__wetFrom = f; }
   v.cars = v0.cars.map((c) => { const r = F && F.by.get(c.id), o = { ...c }; for (const k of ['name', 'gap', 'int', 'lsec', 'bsec', 'best']) delete o[k]; if (r) { o.__in = !!(c.pit && (r.inPit || c.lap >= v0.laps)); o.__late = r.running && r.fr > 0.9; } return o; });
   return { v, teams: S.teams, is26: S.is26, rules: S.rules, season: S.season, own: ownIds() };
@@ -430,7 +430,7 @@ const val = (r) => r.acc.sc / r.acc.N, vari = (r) => Math.max(0.2, r.acc.sq / r.
 async function contest(q, list, rounds, live, onStep) {
   let res = list.map((p) => ({ p, acc: null }));
   for (const [n, keep, more] of rounds) {
-    if (more && res[0] && res[0].p.stops[0]) {                             // fine-tune: the same plan a lap or two either way
+    if (more && res[0] && res[0].p.stops[0] && !res[0].p.wet) {                             // fine-tune: the same plan a lap or two either way
       const b = res[0].p, L0 = q.minLap; for (const d of [-2, -1, 1, 2]) { const s = b.stops.map((x, i) => (i ? x : { ...x, lap: x.lap + d })), p = { ...b, stops: s }; if (s[0].lap >= L0 && s[0].lap < q.v.laps && (!s[1] || s[1].lap > s[0].lap + 2) && !res.some((r) => keyOf(r.p) === keyOf(p))) res.splice(keep, 0, { p, acc: null }); }
     }
     res = res.slice(0, Math.max(keep, 0) + (more ? 4 : 0)).concat(res.slice(keep + (more ? 4 : 0)).filter((r) => r.must));
@@ -467,10 +467,10 @@ async function think(F, id) {
   pl.busy = true; const key = pl.key, live = () => A.S && A.S.race && A.plans[id] === pl && pl.key === key && A.key + (A.S.race.lap ? 'r' : 'g') === key;
   try {
     const q = snapshot(F), late = v0.lap && (r.fr > 0.9 || c.pit), L = v0.lap ? c.lap + 1 + (late ? 1 : 0) : 1; q.me = id; q.late = !!late; q.key = `${key}|${stamp}|${id}`; q.minLap = v0.lap ? L : 3; q.plans = {};
-    for (const o of q.own) { const pp = o !== id && A.plans[o] && A.plans[o].out, oc = v0.cars.find((x) => x.id === o); if (pp && oc && valid(pp.best.r.p, oc, v0)) q.plans[o] = { start: pp.best.r.p.start, stops: pp.best.r.p.stops }; }
+    for (const o of q.own) { const pp = o !== id && A.plans[o] && A.plans[o].out, oc = v0.cars.find((x) => x.id === o); if (pp && oc && !pp.best.r.p.wet && valid(pp.best.r.p, oc, v0)) q.plans[o] = { start: pp.best.r.p.start, stops: pp.best.r.p.stops }; }
     if (v0.lap && c.pit && c.box) q.inTy = c.box;
     const cd = await ask({ ...q, do: 'cands' }); if (cd.err) { A.simErr = cd.err; return; }
-    const g0 = !pl.out && v0.lap && pl.grid && pl.grid.best.r.p.start === c.tyre && !c.stops ? { stops: pl.grid.best.r.p.stops } : null, p0 = pl.out ? pl.out.best.r.p : g0, prev = p0 && { p: p0, key: keyOf(p0) }, list = cd.cands; if (prev && valid(prev.p, c, v0) && prev.p.stops.every((s) => s.lap >= L) && !list.some((p) => keyOf(p) === prev.key) && prev.p.stops.length + c.stops >= (v0.minStops || 0)) list.unshift(prev.p);
+    const g0 = !pl.out && v0.lap && pl.grid && pl.grid.best.r.p.start === c.tyre && !c.stops ? { stops: pl.grid.best.r.p.stops } : null, p0 = pl.out ? pl.out.best.r.p : g0, prev = p0 && { p: p0, key: keyOf(p0) }, list = cd.cands; if (prev && valid(prev.p, c, v0) && prev.p.stops.every((s) => s.lap >= L) && !list[0].wet && !prev.p.wet && !list.some((p) => keyOf(p) === prev.key) && prev.p.stops.length + c.stops >= (v0.minStops || 0)) list.unshift(prev.p);
     const fast = Sim.speedOf(v0.speed) > 2.5, grid = !v0.lap, R = list.length === 1 ? [[grid ? 192 : 216, 1]] : grid ? [[36, 12], [60, 5, 1], [144, 4]] : fast ? [[48, 12], [96, 4]] : [[48, 14], [72, 5, 1], [192, 4]];
     const show = (res, done) => { pl.out = { res, best: decide(res, L, prev), L, done, at: performance.now(), n: res.reduce((a, x) => a + x.acc.N, 0), sc: v0.sc, vsc: v0.vsc, wet: !!(v0.w > 0.12 || !'SMH'.includes(c.tyre)) }; };
     const res = await contest(q, list, R, live, (x) => { if (!pl.out || pl.out.stale) show(x, false); }); if (!live()) return; if (!res) return;
@@ -586,7 +586,7 @@ function trafficHTML(F, r) {
 
 /* ---------- 3. strategy ---------- */
 function threatHTML(F, r) {
-  if (!r || !r.running || F.v.minStops === 0 || F.v.sc || F.v.vsc || F.v.laps - r.c.lap < 3) return '';
+  if (!r || !r.running || F.v.minStops === 0 || F.v.w > 0.15 || !'SMH'.includes(r.c.tyre) || F.v.sc || F.v.vsc || F.v.laps - r.c.lap < 3) return '';
   const v = F.v, i = F.live.findIndex((c) => c.id === r.c.id), a = i > 0 ? F.by.get(F.live[i - 1].id) : null, b = i >= 0 && F.live[i + 1] ? F.by.get(F.live[i + 1].id) : null, rows = [];
   const word = (p) => (p > 0.65 ? ['HIGH', 'gr'] : p > 0.35 ? ['MAYBE', 'ye'] : ['LOW', 'dim']), wordT = (p) => (p > 0.65 ? ['HIGH', 'rd'] : p > 0.35 ? ['WATCH', 'ye'] : ['LOW', 'dim']);
   if (a && r.int && r.int.laps < 1) { const u = cut(r, a, r.int.sec, v), o = cut(a, r, 0.01, v), w1 = word(u.p), po = clamp(1 - o.p - 0.15 - r.int.sec * 0.1, 0.02, 0.9), w2 = word(po); rows.push(`<tr><td class="l">UNDERCUT ${esc(a.c.code)} <small>${tyre(a.c.tyre, a.c.age)}</small></td><td>${r.int.sec.toFixed(1)}s ahead</td><td>gain ${secs(u.gain)}s</td><td class="${w1[1]}"><b>${w1[0]} ${pct(u.p)}</b></td></tr><tr><td class="l">OVERCUT ${esc(a.c.code)} <small>stay out when he boxes</small></td><td></td><td></td><td class="${w2[1]}"><b>${w2[0]} ${pct(po)}</b></td></tr>`); }
@@ -636,8 +636,8 @@ function callHTML(F, c) {
   if (!o) return `<div class="call"><h1 class="dim">${A.simErr ? 'STRATEGY COULD NOT START' : 'WORKING IT OUT…'}</h1><p>${A.simErr ? esc(A.simErr) : 'Racing every plan from here with the game\'s own engine.'}</p></div>`;
   const b = o.best, p = b.r.p, a = b.r.acc, now = v.lap && boxesAt(p, c.lap + 1), nx = p.stops[0]; let h, sub = '';
   if (!v.lap) { h = `START ON ${TN[p.start].toUpperCase()}`; sub = p.stops.length ? `Box ${planTxt(p, c, v)}` : v.kind === 'sprint' ? 'No stop. Flat out to the flag' : p.wet ? 'Then follow the weather' : 'No stop'; }
-  else if (c.pit) { h = 'BOXING THIS LAP'; sub = p.stops.length ? `Next stop ${planTxt(p, c, v)}` : 'Then to the flag'; }
-  else if (now) { h = `BOX THIS LAP FOR ${TN[nx.ty].toUpperCase()}`; sub = p.stops[1] ? `Then lap ${p.stops[1].lap} for ${TN[p.stops[1].ty]}` : 'Then to the flag'; }
+  else if (c.pit) { h = 'BOXING THIS LAP'; sub = p.stops.length ? `Next stop ${planTxt(p, c, v)}` : p.wet ? 'Then follow the weather' : 'Then to the flag'; }
+  else if (now) { h = `BOX THIS LAP FOR ${TN[nx.ty].toUpperCase()}`; sub = p.stops[1] ? `Then lap ${p.stops[1].lap} for ${TN[p.stops[1].ty]}` : p.wet ? 'Then follow the weather' : 'Then to the flag'; }
   else { h = 'STAY OUT'; sub = nx ? `Box ${planTxt(p, c, v)}` : o.wet ? 'Follow the weather: the call changes the lap it should' : 'To the flag on these tyres'; }
   const fit = !v.lap && c.tyre !== p.start ? `<p class="warn">You have ${TN[c.tyre] || c.tyre} fitted. Change them on the grid screen.</p>` : '';
   const others = a.cars, mineT = others[c.id], win = Object.values(others).filter((x) => x.tn).map((x) => x.time / x.tn), best = Math.min(...win);
@@ -649,7 +649,7 @@ function optsHTML(c) {
   const v = A.S.race, o = (planOf(c.id) || {}).out; if (!o) return '';
   if (o.res.length === 1) return `<p class="hint">${v.kind === 'sprint' ? 'It\'s a sprint and these tyres reach the flag, so there is nothing else worth trying.' : 'Only one sensible option from here.'}</p>`;
   const b = o.best.r, t0 = timeOf(b.acc), list = [b, ...o.res.filter((r) => r !== b)].slice(0, 7);
-  return `<table class="tt sm"><tr><th class="l">PLAN</th><th>FINISH</th><th>RACE TIME</th><th>WIN</th><th>PODIUM</th></tr>${list.map((r, i) => { const p = r.p, a = r.acc, t = timeOf(a), nm = p.wet && !p.stops.length ? 'Follow the weather' : p.stops.length ? p.stops.map((s) => `${v.lap && boxesAt({ stops: [s] }, o.L) ? 'NOW' : 'L' + s.lap} ${tyre(s.ty)}`).join(' ') : 'No stop'; return `<tr class="${i ? '' : 'best'}"><td class="l">${p.start ? tyre(p.start) + ' ' : ''}${nm}</td><td><b>P${usual(a)}</b> <small>${(a.sum / a.N).toFixed(1)}</small></td><td>${rt(t)} <small>${i && t != null && t0 != null ? secs(t - t0, 0) + 's' : ''}</small></td><td>${pct(a.win / a.N)}</td><td>${pct(a.pod / a.N)}</td></tr>`; }).join('')}</table><small class="hint">${o.n.toLocaleString()} full races run with Box Box's real engine${o.done ? '' : ', still going'}. FINISH is the typical result, with the average next to it. A plan can have a quicker race time and still finish lower if it comes out in traffic.</small>`;
+  return `<table class="tt sm"><tr><th class="l">PLAN</th><th>FINISH</th><th>RACE TIME</th><th>WIN</th><th>PODIUM</th></tr>${list.map((r, i) => { const p = r.p, a = r.acc, t = timeOf(a), nm = p.wet && !p.stops.length ? (v.lap ? 'Not this lap, then follow the weather' : 'Follow the weather') : p.stops.length ? p.stops.map((s) => `${v.lap && boxesAt({ stops: [s] }, o.L) ? 'NOW' : 'L' + s.lap} ${tyre(s.ty)}`).join(' ') : 'No stop'; return `<tr class="${i ? '' : 'best'}"><td class="l">${p.start ? tyre(p.start) + ' ' : ''}${nm}</td><td><b>P${usual(a)}</b> <small>${(a.sum / a.N).toFixed(1)}</small></td><td>${rt(t)} <small>${i && t != null && t0 != null ? secs(t - t0, 0) + 's' : ''}</small></td><td>${pct(a.win / a.N)}</td><td>${pct(a.pod / a.N)}</td></tr>`; }).join('')}</table><small class="hint">${o.n.toLocaleString()} full races run with Box Box's real engine${o.done ? '' : ', still going'}. FINISH is the typical result, with the average next to it. A plan can have a quicker race time and still finish lower if it comes out in traffic.</small>`;
 }
 function scHTML(F, c) {
   const v = A.S.race, pl = planOf(c.id), r = F && F.by.get(c.id); if (!r || !r.running || v.sc || v.vsc || v.laps - c.lap <= 3 || (pl && pl.out && pl.out.wet)) return ''; if (!pl || !pl.sc) return '<p class="hint">Working it out…</p>';
@@ -663,7 +663,7 @@ function gridHTML(c) {
 function nowHTML(F, c) {
   const v = F.v, r = F.by.get(c.id); if (!r || !r.running) return '<p class="hint">Not running.</p>'; const w = windowOf(r, v), j = rejoin(F, r, pitLossOf(v) * (v.sc ? 0.55 : v.vsc ? 0.65 : 1)), i = F.live.findIndex((x) => x.id === c.id), b = F.live[i + 1] && F.by.get(F.live[i + 1].id);
   const row = (k, x) => `<div><span>${k}</span><b>${x}</b></div>`;
-  return `<div class="facts">${row('POSITION', `P${r.pos}`)}${row('AHEAD', r.int ? `${esc(F.live[i - 1].code)} ${gapTxt(r.int)}` : 'nobody')}${row('BEHIND', b && b.int ? `${esc(b.c.code)} ${gapTxt(b.int)}` : 'nobody')}${row('TYRES', `${tyre(c.tyre, c.age)} <em class="${r.wear > 0.6 ? 'rd' : r.wear > 0.45 ? 'ye' : 'gr'}">${Math.round((1 - r.wear) * 100)}%</em>`)}${row('AT THE FLAG', w.end >= 1 ? '<em class="rd">won\'t make it</em>' : `${Math.round((1 - w.end) * 100)}%`)}${row('MANDATORY STOP', v.minStops === 0 ? 'not needed' : w.must ? '<em class="am">still to do</em>' : 'done')}${row('IF HE BOXES NOW', `P${j.pos}${j.ahead ? `, ${j.ahead.sec.toFixed(1)}s behind ${esc(j.ahead.r.c.code)}` : ''}`)}${c.pen ? row('PENALTY', `<em class="rd">+${c.pen}s</em>`) : ''}${c.damage >= 5 ? row('DAMAGE', `<em class="rd">${c.damage}%</em>`) : ''}</div>`;
+  return `<div class="facts">${row('POSITION', `P${r.pos}`)}${row('AHEAD', r.int ? `${esc(F.live[i - 1].code)} ${gapTxt(r.int)}` : 'nobody')}${row('BEHIND', b && b.int ? `${esc(b.c.code)} ${gapTxt(b.int)}` : 'nobody')}${row('TYRES', `${tyre(c.tyre, c.age)} <em class="${r.wear > 0.6 ? 'rd' : r.wear > 0.45 ? 'ye' : 'gr'}">${Math.round((1 - r.wear) * 100)}%</em>`)}${!'SMH'.includes(c.tyre) || v.w > 0.15 ? '' : row('AT THE FLAG', w.end >= 1 ? '<em class="rd">won\'t make it</em>' : `${Math.round((1 - w.end) * 100)}%`)}${row('MANDATORY STOP', v.minStops === 0 ? 'not needed' : w.must ? '<em class="am">still to do</em>' : 'done')}${row('IF HE BOXES NOW', `P${j.pos}${j.ahead ? `, ${j.ahead.sec.toFixed(1)}s behind ${esc(j.ahead.r.c.code)}` : ''}`)}${c.pen ? row('PENALTY', `<em class="rd">+${c.pen}s</em>`) : ''}${c.damage >= 5 ? row('DAMAGE', `<em class="rd">${c.damage}%</em>`) : ''}</div>`;
 }
 /* ---------- everyone: their likely strategies and where they end up ---------- */
 function likely(c, x, v) {
@@ -675,7 +675,7 @@ function everyoneHTML() {
   if (!src) return '<p class="hint">Racing it out… this fills in within a few seconds.</p>';
   const cars = src.best.r.acc.cars, rows = v.cars.filter((c) => cars[c.id]).map((c) => ({ c, x: cars[c.id], avg: cars[c.id].sum / cars[c.id].n, t: cars[c.id].tn ? cars[c.id].time / cars[c.id].tn : null })).sort((a, b) => a.avg - b.avg), t0 = rows[0].t;
   return `<table class="tt dr all"><tr><th>FINISH</th><th>DRIVER</th><th>${v.lap ? 'NOW' : 'GRID'}</th><th></th><th class="l bars">LIKELY STRATEGY</th><th>RACE TIME</th><th>GAP</th><th>WIN</th><th>PODIUM</th></tr>${rows.map(({ c, x, avg, t }, i) => {
-    const from = v.lap ? c.pos : c.pitlane ? v.cars.length : c.grid, d = from - (i + 1), out = c.st === 'dnf', mp = own.includes(c.id) && (planOf(c.id) || {}).out, st = mp ? mp.best.r.p.stops : likely(c, x, v), p = { start: mp ? mp.best.r.p.start : c.tyre, stops: st };
+    const from = v.lap ? c.pos : c.pitlane ? v.cars.length : c.grid, d = from - (i + 1), out = c.st === 'dnf', mp0 = own.includes(c.id) && (planOf(c.id) || {}).out, mp = mp0 && !mp0.best.r.p.wet ? mp0 : null, st = mp ? mp.best.r.p.stops : likely(c, x, v), p = { start: mp ? mp.best.r.p.start : c.tyre, stops: st };
     if (out) return `<tr class="off"><td>–</td><td class="drv" style="--c:${teamOf(c).color}">${esc(c.code)}</td><td colspan="7" class="l dim">OUT</td></tr>`;
     return `<tr class="${mineCar(c) ? 'mine' : ''}" data-car="${c.id}"><td class="p">P${i + 1} <small>${avg.toFixed(1)}</small></td><td class="drv" style="--c:${teamOf(c).color}">${esc(c.code)}</td><td>${c.pitlane && !v.lap ? 'PIT' : 'P' + from}</td><td class="${d > 0 ? 'gr' : d < 0 ? 'rd' : 'dim'}">${d > 0 ? '▲' + d : d < 0 ? '▼' + -d : '='}</td><td class="l bars">${barOf(c, p, v)}</td><td>${rt(t)}</td><td>${i && t != null && t0 != null ? secs(t - t0) : ''}</td><td>${pct(x.win / x.n)}</td><td>${pct(x.pod / x.n)}</td></tr>`;
   }).join('')}</table><small class="hint">FINISH is the order by average place over ${src.best.r.acc.N} full races on your plan (small number: the average). Rivals' plans are what each team would most likely do. Your friends can always do something else, and it updates every lap when they do.</small>`;

@@ -77,8 +77,8 @@ nav .dt{font-size:19px;font-weight:800}nav .dt[aria-pressed=true]{border-color:v
 // always runs on the same circuits and tyre rules as the live game
 (async () => {
   let v = Date.now(); try { v = (await (await fetch('../boxbox/version.json', { cache: 'no-store' })).json()).v; } catch (e) { /* fall back to a fresh copy */ }
-  window.BOXBOX_V = v; window.WALL_V = '20261225060646';
-  for (const f of [`../boxbox/tracks.js?v=${v}`, `../boxbox/sim.js?v=${v}`, 'wall.js?v=20261225060646']) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = f; s.onload = ok; s.onerror = no; document.body.append(s); });
+  window.BOXBOX_V = v; window.WALL_V = '20261225061200';
+  for (const f of [`../boxbox/tracks.js?v=${v}`, `../boxbox/sim.js?v=${v}`, 'wall.js?v=20261225061200']) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = f; s.onload = ok; s.onerror = no; document.body.append(s); });
 })().catch(() => { document.getElementById('gmsg').textContent = 'Could not load. Check your connection and refresh.'; });
 </script>
 </body>

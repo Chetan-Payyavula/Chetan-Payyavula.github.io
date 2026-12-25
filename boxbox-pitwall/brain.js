@@ -21,6 +21,8 @@ ghostCall = (G, car, L) => {
   const R = G.race, left = R.laps - L + 1, q = car.__plan || (car.__plan = PLAN.map((x) => ({ ...x }))), wet = wetness(R.W, L) > 0.12 || !TYRES[car.tyre].slick;
   car.runTo = q[0] ? Math.max(1, q[0].lap - L + 1) : left;
   if (left <= 1) return null;
+  if (PLAN.hold && L <= PLAN.hold) return null;                            // testing "not this lap"
+  if (q[0] && q[0].force && L >= q[0].lap) return { box: q.shift().ty, why: 'plan' };
   if (wet || (car.damage || 0) >= 25) { const c = call0(G, car, L); if (c) { if (c.why !== 'sc') q.shift(); return c; } if (wet) return null; }
   const nx = q[0];
   if (nx && L >= nx.lap) { q.shift(); return { box: nx.ty, why: 'plan' }; }
@@ -38,20 +40,25 @@ function drawWeather(v, track, L) {
   const f = v.forecast || {}, laps = v.laps, w = v.w || 0, W = { w0: 0, rain: null, cell: null, seed: rint(1, 1e6), forecast: { pct: f.pct || 0, around: f.around, heavy: !!f.heavy } };
   const peakOf = (kind) => (kind === 'storm' ? rnd(0.8, 1) : kind === 'shower' ? rnd(0.16, 0.34) : rnd(0.4, 0.75)), kinds = () => (f.heavy ? (Math.random() < 0.65 ? 'storm' : 'rain') : Math.random() < 0.5 ? 'shower' : 'rain');
   const mk = (s, kind) => ({ s, kind, e: Math.min(laps + 2, s + (kind === 'shower' ? 3 : 5) + Math.floor(Math.random() * laps * (kind === 'shower' ? 0.15 : 0.35))), peak: f.heavy ? Math.max(0.66, peakOf(kind)) : peakOf(kind), ramp: kind === 'storm' ? rint(2, 3) : rint(3, 6) });
-  if (f.wetStart && L <= 8) W.w0 = Math.max(w, 0.01) / Math.max(0.1, 1 - (Math.max(1, L) - 1) / 8);
-  const pr = track.rain * 0.6, pct = f.pct || 0, chance = pct < 45 ? 0 : pct > 60 ? 1 : pr * 0.0222 / (pr * 0.0222 + (1 - pr) * 0.01);
-  if (w > 0.03 && !(f.wetStart && L <= 8)) {                                // it's raining, or drying out
-    const hist = v.__wet || [], up = hist.length < 2 || w >= hist[hist.length - 2] - 0.01, kind = w > 0.7 ? 'storm' : w > 0.36 ? 'rain' : kinds();
-    const s = Math.max(1, v.__wetFrom || L - 1), r = mk(s, kind); r.peak = Math.max(r.peak, w);
-    if (up) { r.ramp = Math.max(1, L - s + (r.peak > w + 0.05 ? rint(1, 2) : 0)); r.e = Math.max(L + rint(0, 2), r.e); } else { r.peak = Math.max(w, v.__wetMax || w); r.ramp = 1; r.e = L - Math.max(0, Math.round(6 * (1 - Math.sqrt(w / r.peak)))); }
-    W.rain = r;
-  } else if (Math.random() < chance) { const s = clamp((f.around || laps / 2) + rint(-2, 2), 1, laps); if (s > L) W.rain = mk(s, kinds()); else if (L <= (f.around || 0) + 2) W.rain = mk(L + 1, kinds()); }
+  const pr = track.rain * 0.6, pct = f.pct || 0, chance = pct < 45 ? 0 : pct > 60 ? 1 : pr * 0.0222 / (pr * 0.0222 + (1 - pr) * 0.01), rad = v.radar || [], past = v.__wet || [];
+  // draw a few dozen skies and keep one that fits what the wall sees: how wet it is now, how that has changed, and the 5-lap radar
+  const sky = [], n = w > 0.03 || rad.some((x) => x > 0.1) ? 48 : pct >= 45 ? 12 : 4; let tot = 0;
+  for (let i = 0; i < n; i++) {
+    const X = { w0: f.wetStart && L <= 8 && w > 0 ? w / Math.max(0.1, 1 - (Math.max(1, L) - 1) / 8) : f.wetStart && L <= 1 ? rnd(0.35, 0.85) : 0, rain: null };
+    const wetNow = w > 0.03 && !X.w0, come = clamp((f.around || laps / 2) + rint(-2, 2), 1, laps);
+    if (wetNow) { X.rain = mk(Math.max(1, L - rint(0, 14)), w > 0.76 ? 'storm' : kinds()); if (X.rain.peak < w) X.rain.peak = Math.min(1, w + rnd(0, 0.1)); if (Math.random() < 0.5) X.rain.e = clamp(L + rint(-6, 6), X.rain.s + 1, laps + 2); }
+    else if (Math.random() < chance) { if (come > L) X.rain = mk(come, kinds()); else if (L <= (f.around || 0) + 2) X.rain = mk(L + 1, kinds()); }
+    let e = 5 * Math.abs(wetness(X, Math.max(1, L)) - w); for (let k = 1; k <= 3 && L - k >= 1; k++) { const p = past[past.length - 1 - k]; if (p != null) e += Math.abs(wetness(X, L - k) - p); }
+    if (v.lap) rad.forEach((r, k) => { e += Math.min(0.4, Math.abs(wetness(X, L + 1 + k) - r)); });
+    const q = Math.exp(-e / 0.12) + 1e-12; tot += q; sky.push([q, X]);
+  }
+  let r = Math.random() * tot; for (const [q, X] of sky) { r -= q; if (r <= 0) { W.w0 = X.w0; W.rain = X.rain; break; } }
   return W;
 }
 function build(q) {
   const v = q.v, track = TRACKS[v.ti], G = { __w: 1, phase: 'race', season: q.season || 1, round: 0, calendar: [v.ti], settings: { regs: q.is26 ? '2026' : 'classic' }, rules: q.rules || {}, players: [], feed: [], feedId: 0, grudges: [], teams: q.teams.map((t) => ({ i: t.i, short: t.short, name: t.name, color: t.color, aero: t.aero, power: t.power, rel: 90, on: {}, staff: {}, owner: t.who ? 'x' : null, owners: t.who ? ['x'] : [], ghost: t.who ? { lead: '' } : null, comp: null, drivers: t.dr.map((code) => ({ code, name: code, pace: 96, brake: 90, craft: 88, cons: 88, tyre: 88, starts: 86, wet: 87, fit: 88, points: 0 })) })) };
   const full = q.full || v.full || v.laps, prer = !v.lap, lead = prer ? 0 : Math.max(0, ...v.cars.filter((c) => c.st !== 'dnf').map((c) => c.lap)), R = {
-    track, ti: v.ti, laps: v.laps, W: drawWeather(v, track, lead + 1), t: v.t || 0, speed: 1, wearScale: 26 / full, degCost: DEG_COST * 26 / full, paused: false, countdown: -2, sc: null, vsc: null, finishT: Infinity, fastest: { t: Infinity, car: null, lap: 0 }, finishOrder: [], over: false, leaderLap: lead, cars: [], kind: v.kind, night: v.night || null, temp0: v.temp ?? TRACK_TEMP[track.gp] ?? 35, minStops: v.minStops ?? (v.kind === 'sprint' ? 0 : 1), events: [], bsec: [null, null, null], neutral: v.neutral || 0, fx: [] };
+    track, ti: v.ti, laps: v.laps, W: drawWeather(v, track, Math.max(1, lead + (prer ? 0 : 1))), t: v.t || 0, speed: 1, wearScale: 26 / full, degCost: DEG_COST * 26 / full, paused: false, countdown: -2, sc: null, vsc: null, finishT: Infinity, fastest: { t: Infinity, car: null, lap: 0 }, finishOrder: [], over: false, leaderLap: lead, cars: [], kind: v.kind, night: v.night || null, temp0: v.temp ?? TRACK_TEMP[track.gp] ?? 35, minStops: v.minStops ?? (v.kind === 'sprint' ? 0 : 1), events: [], bsec: [null, null, null], neutral: v.neutral || 0, fx: [] };
   G.race = R; const byId = {};
   for (const c of v.cars) {
     const d = G.teams[c.ti].drivers[c.di], x = c.x || [0, 0, 88, 88, 86, 87, 88, 0.5, 95]; d.code = c.code; [d.craft, d.cons, d.starts, d.wet, d.fit] = x.slice(2, 7); G.teams[c.ti].staff.pitchief = x[7] / 0.1; G.teams[c.ti].rel = x[8];
@@ -127,7 +134,7 @@ function play(S) {
   return { order: [...ok, ...out, ...dsq], n: ok.length, tot };
 }
 function runs(q, plan, N, acc) {
-  ME = q.me; PLANS = {}; const all = { ...(q.plans || {}) }; if (plan) all[ME] = plan; q.starts = {}; for (const id in all) { PLANS[id] = all[id].stops; if (all[id].start) q.starts[id] = all[id].start; } const pts = q.v.kind === 'sprint' ? SPRINT_PTS : PTS;
+  ME = q.me; PLANS = {}; const all = { ...(q.plans || {}) }; if (plan) all[ME] = plan; q.starts = {}; for (const id in all) { PLANS[id] = Object.assign(all[id].stops.slice(), { hold: all[id].hold || 0 }); if (all[id].start) q.starts[id] = all[id].start; } const pts = q.v.kind === 'sprint' ? SPRINT_PTS : PTS;
   acc = acc || { N: 0, pos: new Array(24).fill(0), sum: 0, sq: 0, pts: 0, time: 0, tn: 0, win: 0, pod: 0, top10: 0, out: 0, cars: {} };
   for (let i = 0; i < N; i++) {
     const S = build(q); startFrom(S, q); const { order, n, tot } = play(S), lead = order[0];
@@ -162,7 +169,7 @@ function candidates(q) {
   }
   const old = (k) => { let w = c.wear ?? 0, s = 0; const r = Math.max(0.006, rate[c.tyre] || 0.05); for (let i = 0; i < k; i++) { s += (TYRES[c.tyre] || { pace: 0 }).pace + wearLoss(Math.min(1.3, w)) * R.degCost + (w > 0.9 ? 2.5 : 0); w += r; } return s; }, slick = 'SMH'.includes(c.tyre), left = n - L;
   if (left < 1) return [{ stops: [], t: 0 }];
-  if (!slick || v.w > 0.15) { const o = [{ stops: [], t: 0, wet: true, label: 'Follow the weather' }]; for (const t of ['I', 'W', 'S', 'M', 'H']) if (t !== c.tyre) o.push({ stops: [{ lap: L, ty: t }], t: 0, wet: true }); return o; }
+  if (!slick || v.w > 0.15) { const o = [{ stops: [], t: 0, wet: true, hold: L }]; for (const t of ['I', 'W', 'S', 'M', 'H']) if (t !== c.tyre || (c.wear || 0) > 0.4) o.push({ stops: [{ lap: L, ty: t, force: true }], t: 0, wet: true }); return o; }
   if (legal([], 0)) add({ stops: [], t: old(left) });
   if (!(sprint && (c.damage || 0) < 25 && (c.wear || 0) + (rate[c.tyre] || 0) * left < 0.95)) {
     const at = new Set(); for (let k = 0; k <= left - 1; k += k < 6 ? 1 : 2) at.add(k);
