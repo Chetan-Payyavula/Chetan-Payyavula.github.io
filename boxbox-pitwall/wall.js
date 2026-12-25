@@ -180,14 +180,20 @@ async function connect(code) {
   if (A.room !== code) return;
   const peer = new Peer(peerOpts()); A.peer = peer;
   const again = (why, ms = 4000) => { if (A.room !== code || A.peer !== peer) return; clearTimeout(retry); setStatus(A.S ? 'lost' : 'busy', why); retry = setTimeout(() => { if (A.room === code) connect2(code); }, ms); };
+  let tries = 0;
   const open = () => {
     const c = peer.connect('boxbox-mgr-26-' + code, { reliable: true, label: 'wall', metadata: { wall: 1 } }); A.conn = c;
-    const timer = setTimeout(() => { if (A.conn === c && !A.S) setStatus('busy', `Found ${code}, but no data yet. The host needs to refresh Box Box once to get the pit wall update.`); }, 9000);
+    let got = false; tries++;
+    const timer = setTimeout(() => {                                       // no data: the link stalled (try again), or the host is on an older version
+      if (A.conn !== c || A.peer !== peer || got) return;
+      if (tries >= 3) setStatus(A.S ? 'lost' : 'busy', `Still trying ${code}. If it stays like this, the host needs to refresh Box Box once to get the pit wall update.`);
+      A.conn = null; try { c.close(); } catch (e) { /* ignore */ } open();
+    }, tries < 3 ? 6000 : 10000);
     c.on('data', (m) => {
       if (A.conn !== c || !m) return;
       if (m.t === 'denied') { clearTimeout(timer); A.room = null; return setStatus('idle', m.why); }
       if (m.t !== 'wall') return;
-      clearTimeout(timer);
+      clearTimeout(timer); got = true; tries = 0;
       const first = !A.S; take(unpack(JSON.parse(m.j)));
       if (first || A.status !== 'live') { setStatus('live'); history.replaceState(null, '', `${location.pathname}?room=${code}`); store.set('wall.room', code); }
     });
@@ -680,6 +686,9 @@ document.addEventListener('change', (e) => {
 $('#nav').innerHTML = TABS.map(([k, l]) => `<button data-tab="${k}" aria-pressed="${k === A.tab}">${l}</button>`).join('');
 $('#gate form').addEventListener('submit', (e) => { e.preventDefault(); connect($('#code').value); });
 $('#code').value = params.get('room') || params.get('join') || '';
+setInterval(() => { if (A.conn && A.conn.open) { try { A.conn.send({ t: 'here' }); } catch (e) { /* ignore */ } } }, 5000);
+window.addEventListener('pagehide', () => { try { if (A.conn) A.conn.close(); if (A.peer) A.peer.destroy(); } catch (e) { /* ignore */ } });
+window.addEventListener('pageshow', (e) => { if (e.persisted && A.room) connect(A.room); });
 window.__wall = A; requestAnimationFrame(loop); paintGate();
 if (params.get('demo') != null) startDemo(); else if ($('#code').value) connect($('#code').value);
 })();

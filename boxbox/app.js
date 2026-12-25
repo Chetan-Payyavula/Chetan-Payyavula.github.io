@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261225044142';
+const BUILD = '20261225044833';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -266,15 +266,20 @@ function wallPart(s) {
 }
 function addWall(conn) {
   App.walls = App.walls || new Set();
+  conn.on('data', () => { conn.__seen = performance.now(); });
   conn.on('open', () => {
+    conn.__seen = performance.now(); pruneWalls();
     if (App.walls.size >= 10) { try { conn.send({ t: 'denied', why: 'This room already has 10 pit walls open.' }); setTimeout(() => conn.close(), 500); } catch (e) { /* ignore */ } return; }
     App.walls.add(conn); if (App.S) sendWalls(App.S);
   });
   const drop = () => App.walls.delete(conn);
   conn.on('close', drop); conn.on('error', drop);
 }
+// a closed tab doesn't always say goodbye: a pit wall checks in every few seconds, and one that stops is dropped
+function pruneWalls() { for (const c of App.walls) if (performance.now() - (c.__seen || 0) > 75000 || (c.peerConnection && /failed|closed|disconnected/.test(c.peerConnection.iceConnectionState || ''))) { App.walls.delete(c); try { c.close(); } catch (e) { /* ignore */ } } }
 function sendWalls(s) {
   if (!App.walls || !App.walls.size) return;
+  pruneWalls();
   let part = null;
   const round = (k, v) => (typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 1000) / 1000 : v);
   try {
