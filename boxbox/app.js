@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261225061338';
+const BUILD = '20261225222555';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -404,11 +404,77 @@ function snapshot() {
   };
 }
 
+/* ---------- race weekend log: everything that happens, kept on the host's computer, one entry per weekend ----------
+   qualifying laps, grid, every lap time and gap, tyres and wear, stops, safety cars, weather, penalties, retirements, the news feed and
+   the standings. Other players' private radio, engine modes and fuel are left out. It never leaves this browser and never touches the save. */
+const Rec = { d: null, fid: 0, dirty: false, R: null };
+const recKey = (G, r) => `boxbox.log.${App.slot || 1}.${G.season || 1}.${r}`;
+const recOwn = (G) => G.players.filter((p) => p.local && p.team != null).map((p) => p.team);
+function recOpen(G) {
+  if (!G.cid) G.cid = Math.random().toString(36).slice(2, 10);
+  const r = G.round, id = `${App.slot}.${G.cid}.${G.season || 1}.${r}`; if (Rec.id === id) return Rec.d;
+  recSave(G); let d = null; try { d = JSON.parse(store.get(recKey(G, r)) || 'null'); } catch (e) { /* start fresh */ } if (!d || d.cid !== G.cid) d = null;
+  const first = Rec.id == null || Rec.cid !== G.cid; Rec.id = id; Rec.cid = G.cid; Rec.key = recKey(G, r);
+  if (first) Rec.fid = d ? d.fid || 0 : G.feedId;
+  return (Rec.d = d || { v: 1, cid: G.cid, s: G.season || 1, r, gp: (TRACKS[G.calendar[r]] || {}).gp, at: Date.now(), feed: [], fid: Rec.fid });
+}
+function recSave() {
+  if (!Rec.dirty || !Rec.d) return; Rec.dirty = false; Rec.d.fid = Rec.fid;
+  if (!store.set(Rec.key, JSON.stringify(Rec.d)) && !Rec.warned) { Rec.warned = true; toast('⚠ The race log could not be saved: this browser\'s storage is full.'); }
+}
+// the career save always comes first: if space runs out, the oldest logs lose their news feed
+function recTrim() {
+  try { const ks = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith('boxbox.log.') && k !== Rec.key) ks.push(k); }
+    const l = ks.map((k) => [k, JSON.parse(localStorage.getItem(k))]).filter((x) => x[1] && x[1].feed && x[1].feed.length).sort((a, b) => a[1].at - b[1].at)[0]; if (!l) return false;
+    l[1].feed = []; return store.set(l[0], JSON.stringify(l[1])); } catch (e) { return false; }
+}
+function recTick(G) {
+  if (!G || !G.calendar || G.round >= G.calendar.length || !['hq', 'quali', 'prerace', 'race', 'results'].includes(G.phase)) return;
+  const d = recOpen(G), own = recOwn(G), R = G.race;
+  if (G.feedId < Rec.fid) Rec.fid = 0;
+  if (G.feedId > Rec.fid) { for (const f of G.feed) if (f.id > Rec.fid && (f.to == null || own.includes(f.to))) { d.feed.push([G.phase[0] + (R && R.kind === 'sprint' ? 's' : ''), f.lap || '', f.k, f.txt]); Rec.dirty = true; } Rec.fid = G.feedId; }
+  if (!R || !R.cars) return;
+  if (G.phase === 'quali' && R.Q) {
+    if (Rec.Q !== R) { Rec.Q = R; Rec.ql = {}; Rec.qs = {}; d.cars = G.teams.map((t) => [t.short, t.aero, t.power]); }
+    for (const c of R.cars) { const q = c.qs; if (!q || q.last == null) continue; const k = `${R.Q.seg}|${JSON.stringify(q.last)}`; if (Rec.qs[c.id] === k) continue; Rec.qs[c.id] = k; (Rec.ql[c.id] = Rec.ql[c.id] || []).push([R.Q.seg + 1, typeof q.last === 'number' ? +q.last.toFixed(3) : q.last, q.tyre, q.del ? 1 : 0, Math.round(R.Q.t)]); }
+  }
+  if (G.phase === 'race' && !R.over) {
+    if (Rec.R !== R) { Rec.R = R; Rec.lap = {}; Rec.wear = {}; Rec.own = {}; Rec.sc = []; Rec.wet = []; Rec.st = ''; }
+    const lead = Math.max(0, ...R.cars.map((c) => c.lap)), st = R.sc ? 'SC' : R.vsc ? 'VSC' : '';
+    if (st !== Rec.st) { const x = Rec.sc[Rec.sc.length - 1]; if (Rec.st && x) x[2] = lead + 1; if (st) Rec.sc.push([st, lead + 1, null]); Rec.st = st; }
+    Rec.wet[lead] = +Sim.wetness(R.W, Math.max(1, lead + 1)).toFixed(2);
+    for (const c of R.cars) if (c.lap !== Rec.lap[c.id]) { Rec.lap[c.id] = c.lap; (Rec.wear[c.id] = Rec.wear[c.id] || [])[c.lap] = Math.round((c.wear || 0) * 100); if (own.includes(c.ti)) (Rec.own[c.id] = Rec.own[c.id] || [])[c.lap] = [c.mode, c.order || '', c.fuelLeft != null ? +c.fuelLeft.toFixed(1) : null]; }
+  }
+}
+function recQuali(G) {                                                     // qualifying is over: every lap, every segment, the grid
+  const d = recOpen(G), R = G.race, own = recOwn(G);
+  d[R.kind === 'sprint' ? 'sprintQuali' : 'quali'] = { at: Date.now(), wet: R.W.w0 || 0, fc: R.W.forecast ? { pct: R.W.forecast.pct, around: R.W.forecast.around } : null,
+    cars: R.cars.slice().sort((a, b) => (a.qpos || 99) - (b.qpos || 99)).map((c) => ({ code: Sim.getDriver(G, c).code, team: G.teams[c.ti].short, q: c.qpos, t: c.q != null && isFinite(c.q) ? +c.q.toFixed(3) : null, out: c.qElim || null, grid: c.grid, pen: c.gridPen || 0, pl: c.pitlane ? 1 : 0, laps: (Rec.ql || {})[c.id] || [], ...(own.includes(c.ti) ? { df: c.df } : {}) })) };
+  Rec.dirty = true;
+}
+function recRace(G) {                                                      // the flag: classification with every gap, every lap of every car, and the standings after it
+  const d = recOpen(G), R = G.race, res = G.results; if (!R || !res || !res.rows) return; const by = new Map(G.players.map((p) => [p.id, p.name])), own = recOwn(G), n2 = (x) => (x != null && isFinite(x) ? +x.toFixed(3) : null), me = Rec.R === R;
+  const w = R.cars[res.rows[0].id], tot = (c) => c.cross[c.lap] + (c.pen || 0);
+  d[R.kind === 'sprint' ? 'sprint' : 'race'] = { at: Date.now(), laps: R.laps, sc: me ? Rec.sc : [], wet: me ? Rec.wet : [], fastest: R.fastest.car != null ? [Sim.getDriver(G, R.cars[R.fastest.car]).code, n2(R.fastest.t), R.fastest.lap] : null, margin: res.rows[1] && !res.rows[1].dnf ? n2(tot(R.cars[res.rows[1].id]) - tot(w)) : null,
+    rows: res.rows.map((x) => { const c = R.cars[x.id], t = G.teams[x.ti]; return { pos: x.pos, code: x.code, name: x.name, team: t.short, by: (t.owners || []).map((o) => by.get(o)).filter(Boolean).join('+'), grid: x.grid, q: x.qpos, pl: c.pitlane ? 1 : 0, gap: x.gap, behind: x.dnf ? null : n2(tot(c) - tot(w)), time: n2(c.cross[c.lap]), pen: x.pen, best: n2(x.best), pts: x.pts, dnf: x.dnf ? 1 : 0, cause: x.cause, laps: c.lap, passes: x.passes, inc: x.inc, led: x.led, dmg: x.damage,
+      pits: (c.pitLaps || []).map((l, i) => [l, (x.pits || [])[i] ?? null]), tyres: (c.stintLog || []).map((y) => [y.c, y.from]), at: c.cross.slice(0, c.lap + 1).map((y) => (y != null && isFinite(y) ? +y.toFixed(2) : null)), wear: me ? Rec.wear[c.id] || [] : [], ...(own.includes(c.ti) ? { fuel: c.fuel, drive: me ? Rec.own[c.id] || [] : [], df: c.df } : {}) }; }),
+    points: G.teams.flatMap((t) => t.drivers.map((y) => [y.code, y.points])).sort((a, b) => b[1] - a[1]), teams: G.teams.map((t) => [t.short, t.points]).sort((a, b) => b[1] - a[1]) };
+  Rec.dirty = true;
+}
+// the race before the log existed: its gaps and lap times are still in the save, so keep those too
+function recBack(G) {
+  const res = G && G.results, h = res && !res.sprint && (G.history || []).find((x) => x.round === res.round && x.rows); if (!h || !res.rows || G.phase !== 'hq') return;
+  for (const x of h.rows) if (x.gap == null) { const y = res.rows.find((z) => z.id === x.id); if (y) x.gap = y.gap; }
+  const k = recKey(G, res.round); if (!G.cid || store.get(k)) return;
+  store.set(k, JSON.stringify({ v: 1, cid: G.cid, s: G.season || 1, r: res.round, gp: (TRACKS[res.ti] || {}).gp, at: Date.now(), partial: true, feed: [], race: { laps: res.charts && res.charts.laps, fastest: res.fastest, rows: res.rows, charts: res.charts || null } }));
+}
+
 let lastTick = performance.now();
 function hostTick() {
   const now = performance.now(), dt = Math.min(1.5, (now - lastTick) / 1000);
   lastTick = now;
   const G = App.G;
+  try { recTick(G); } catch (e) { /* the log must never stop a race */ }
   if (G.phase !== 'race' && G.phase !== 'quali') return;
   if (G.phase === 'race' && G.race.lights > 0) {                  // five red lights... and away we go
     G.race.lights = Math.max(0, G.race.lights - dt);
@@ -418,11 +484,11 @@ function hostTick() {
   }
   const before = G.phase;
   Sim.advance(G, dt);
-  if (G.phase !== before) { changed(); return; }
+  if (G.phase !== before) { try { if (before === 'quali') { recTick(G); recQuali(G); } } catch (e) { /* ignore */ } changed(); return; }
   const R = G.race;
   if (G.phase === 'race' && R.over) {
     R.overReal = (R.overReal || 0) + dt;
-    if (R.overReal > 3) { Sim.finishRace(G); changed(); return; }
+    if (R.overReal > 3) { try { recTick(G); } catch (e) { /* ignore */ } Sim.finishRace(G); try { recRace(G); recTick(G); } catch (e) { console.warn('race log', e); } changed(); return; }
   }
   if (now - App.lastSent > 350) broadcast();
 }
@@ -444,7 +510,9 @@ function save() {
   if (!G || App.role !== 'host' || !['results', 'hq', 'final', 'prerace'].includes(G.phase) || G.phase === 'hq' && G.round === 0 && !G.history.length && (G.season || 1) < 2) return;   // a brand-new career isn't kept until it has a race; a new season always is
   if (!G.cid) G.cid = Math.random().toString(36).slice(2, 10);
   const race = G.phase === 'prerace' && G.race ? { ...G.race, trail: null, hlq: null, highlights: null } : null;
-  const ok = store.set(slotKey(App.slot || 1), JSON.stringify({ ...G, race, savedAt: Date.now() }, INF_OUT));
+  try { recBack(G); recTick(G); recSave(); } catch (e) { /* ignore */ }
+  const js = JSON.stringify({ ...G, race, savedAt: Date.now() }, INF_OUT); let ok = store.set(slotKey(App.slot || 1), js);
+  for (let i = 0; !ok && i < 40 && recTrim(); i++) ok = store.set(slotKey(App.slot || 1), js);
   if (!ok && !App.saveWarned) { App.saveWarned = true; toast('⚠ Could not save: this browser\'s storage is full. Delete an old career slot on the home screen to keep saving.'); }
   if (ok) App.saveWarned = false;
 }

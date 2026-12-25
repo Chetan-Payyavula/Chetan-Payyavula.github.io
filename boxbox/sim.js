@@ -1003,7 +1003,7 @@ function fixSprints(G) {
 }
 
 /* ---------------- past seasons: every race of a finished season, packed small ---------------- */
-const PAST_KEYS = ['ti', 'di', 'code', 'pos', 'pts', 'st', 'g', 'q', 'pa', 'inc', 'pit', 'pen', 'fl', 'comp', 'led'];
+const PAST_KEYS = ['ti', 'di', 'code', 'pos', 'pts', 'st', 'g', 'q', 'pa', 'inc', 'pit', 'pen', 'fl', 'comp', 'led', 'gap'];
 function archiveSeason(G) {
   const s = G.season || 1, order = G.teams.slice().sort((a, b) => b.points - a.points);
   const sum = (t, ks) => +(t.ledger || []).reduce((a, l) => a + ks.reduce((x, k) => x + (l[k] || 0), 0), 0).toFixed(1);
@@ -3265,7 +3265,7 @@ function finishRace(G) {
   G.news = [...makeNews(G, R, rows), ...(G.news || [])].slice(0, 80);
   const sp = G.lastSprint && G.lastSprint.round === G.round ? G.lastSprint.pts : {};
   G.history.push({ ti: R.ti, round: G.round, winner: rows[0].code, wteam: rows[0].team, events: R.events.filter((e) => ['piterr', 'gridpen', 'failure', 'contact', 'doublednf', 'mistake', 'puncture'].includes(e.k)).length,
-    rows: rows.map((r) => ({ id: r.id, ti: r.ti, di: r.di, code: r.code, pos: r.pos, pts: r.pts + (sp[r.code] || 0), st: r.dsq ? 2 : r.dnf ? 1 : 0, g: r.grid, q: r.qpos, s: r.stops, pa: r.passes, inc: r.inc, pit: r.pits, pen: r.pen, fl: r.fl ? 1 : 0, comp: r.comp ? 1 : 0, led: r.led || 0 })) });
+    rows: rows.map((r) => ({ id: r.id, ti: r.ti, di: r.di, code: r.code, pos: r.pos, pts: r.pts + (sp[r.code] || 0), st: r.dsq ? 2 : r.dnf ? 1 : 0, g: r.grid, q: r.qpos, s: r.stops, pa: r.passes, inc: r.inc, pit: r.pits, pen: r.pen, fl: r.fl ? 1 : 0, comp: r.comp ? 1 : 0, led: r.led || 0, gap: r.gap })) });
   try { postRace(G, R, rows); } catch (e) { /* stories must never break a race */ }
   try { titleCheck(G, R); } catch (e) { /* ignore */ }
   for (const r of rows) { const d = G.teams[r.ti].drivers[r.di]; if (d) { d.careerStarts = (d.careerStarts || 0) + 1; d.careerPts = (d.careerPts || 0) + r.pts; if (r.pos === 1 && !r.dnf) d.careerWins = (d.careerWins || 0) + 1; if (r.pos <= 3 && !r.dnf) d.careerPod = (d.careerPod || 0) + 1; } }
