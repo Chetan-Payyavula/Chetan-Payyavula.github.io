@@ -460,7 +460,7 @@ A.plans = {};
 async function think(F, id) {
   const S = A.S, v0 = S.race, c = v0 && v0.cars.find((x) => x.id === id); if (!c || !(c.x)) return;
   const pl = A.plans[id] || (A.plans[id] = {}); if (pl.busy) return;
-  if (pl.key !== A.key + (v0.lap ? 'r' : 'g')) { const g = pl.key === A.key + 'g' && v0.lap ? pl.out : pl.grid; A.plans[id] = Object.assign(pl, { key: A.key + (v0.lap ? 'r' : 'g'), out: null, stamp: null, grid: v0.lap ? g : null, sc: null }); }
+  if (pl.key !== A.key + (v0.lap ? 'r' : 'g')) { const g = pl.key === A.key + 'g' && v0.lap ? pl.out : pl.grid; A.plans[id] = Object.assign(pl, { key: A.key + (v0.lap ? 'r' : 'g'), out: null, stamp: null, drive: null, grid: v0.lap ? g : null, sc: null }); }
   const r = F && F.by.get(id); if (v0.lap && (!r || !r.running || v0.laps - c.lap < 1)) return;
   const stamp = stampOf(c, v0, F); if (pl.stamp === stamp) return;
   if (v0.lap && r.fr > 0.9 && !c.pit && pl.out && !boxesAt(pl.out.best.r.p, c.lap + 1) && !v0.sc) return;           // nearly at the line and staying out: wait for the new lap
@@ -475,6 +475,16 @@ async function think(F, id) {
     const show = (res, done) => { pl.out = { res, best: decide(res, L, prev), L, done, at: performance.now(), n: res.reduce((a, x) => a + x.acc.N, 0), sc: v0.sc, vsc: v0.vsc, wet: !!(v0.w > 0.12 || !'SMH'.includes(c.tyre)) }; };
     const res = await contest(q, list, R, live, (x) => { if (!pl.out || pl.out.stale) show(x, false); }); if (!live()) return; if (!res) return;
     show(res, true); pl.stamp = stamp;
+    if (!grid && !v0.sc && !v0.vsc && !c.pit) {                             // how hard to drive: the engine races each way of driving from here to the next stop
+      const bp = pl.out.best.r.p, to = driveTo(bp, v0), d = (await ask({ ...q, do: 'drive', to })).drive; if (!live()) return;
+      if (d) {
+        const h = Math.min(to, c.lap + 6), left = h - c.lap - 1; let sims = null;
+        if (left >= 1 && !fast) sims = await Promise.all([0, 1, 2, 3].map(async (k) => { const o = (await Promise.all([1, 2, 3, 4, 5, 6, 7].map(() => ask({ ...q, plan: bp, drive: { k, until: h + 1 }, N: 24 })))).filter((x) => x.acc).map((x) => x.acc); return o.length ? { acc: addUp(o) } : null; }));
+        if (!live()) return; let k = d.pick;
+        if (sims && sims.every(Boolean)) { const b = [0, 1, 2, 3].sort((x, y) => val(sims[y]) - val(sims[x]))[0]; if (b !== k && val(sims[b]) - val(sims[k]) > 1.6 * Math.sqrt(vari(sims[b]) + vari(sims[k]))) k = b; }
+        pl.drive = { ...d, k, sims, lap: c.lap };
+      }
+    } else if (grid) { const bp = pl.out.best.r.p; pl.drive = { ...((await ask({ ...q, do: 'drive', to: driveTo(bp, v0), tyre: bp.start })).drive || {}), lap: -1 }; pl.drive.k = pl.drive.pick; if (pl.drive.k == null) pl.drive = null; }
     // what if a safety car came out right now?
     if (!grid && !fast && !v0.sc && !v0.vsc && !pl.out.wet && v0.laps - c.lap > 3 && !late) {
       const lead = Math.max(...v0.cars.filter((x) => x.st === 'run').map((x) => x.lap)), q2 = { ...q, key: q.key + 'sc', v: { ...q.v, sc: true, scFrom: lead + 2 } }, c2 = await ask({ ...q2, do: 'cands' });
@@ -482,6 +492,7 @@ async function think(F, id) {
     }
   } finally { pl.busy = false; }
 }
+const driveTo = (p, v) => (p.stops[0] ? p.stops[0].lap : v.laps);
 let lastRan = null, lastKey = '';
 // the driver on screen first, then the teammate, taking turns so neither is left behind
 function thinkAll(F) {
@@ -654,7 +665,7 @@ function optsHTML(c) {
   return `<table class="tt sm"><tr><th class="l">PLAN</th><th>FINISH</th><th>RACE TIME</th><th>WIN</th><th>PODIUM</th></tr>${list.map((r, i) => { const p = r.p, a = r.acc, t = timeOf(a), nm = p.wet && !p.stops.length ? (v.lap ? 'Not this lap, then follow the weather' : 'Follow the weather') : p.stops.length ? p.stops.map((s) => `${v.lap && boxesAt({ stops: [s] }, o.L) ? 'NOW' : 'L' + s.lap} ${tyre(s.ty)}`).join(' ') : 'No stop'; return `<tr class="${i ? '' : 'best'}"><td class="l">${p.start ? tyre(p.start) + ' ' : ''}${nm}</td><td><b>P${usual(a)}</b> <small>${(a.sum / a.N).toFixed(1)}</small></td><td>${rt(t)} <small>${i && t != null && t0 != null ? secs(t - t0, 0) + 's' : ''}</small></td><td>${pct(a.win / a.N)}</td><td>${pct(a.pod / a.N)}</td></tr>`; }).join('')}</table><small class="hint">${o.n.toLocaleString()} full races run with Box Box's real engine${o.done ? '' : ', still going'}. FINISH is the typical result, with the average next to it. A plan can have a quicker race time and still finish lower if it comes out in traffic.</small>`;
 }
 function scHTML(F, c) {
-  const v = A.S.race, pl = planOf(c.id), r = F && F.by.get(c.id); if (!r || !r.running || v.sc || v.vsc || v.laps - c.lap <= 3 || (pl && pl.out && pl.out.wet)) return ''; if (!pl || !pl.sc) return '<p class="hint">Working it out…</p>';
+  const v = A.S.race, pl = planOf(c.id), r = F && F.by.get(c.id); if (!r || !r.running || v.sc || v.vsc || v.laps - c.lap <= 3 || (pl && pl.out && pl.out.wet)) return ''; if (!pl || !pl.sc || pl.sc.L < c.lap) return '<p class="hint">Working it out…</p>';
   const p = pl.sc.r.p, now = boxesAt(p, pl.sc.L); return `<div class="big ${now ? 'gr' : ''}">${now ? `BOX FOR ${TN[p.stops[0].ty].toUpperCase()}` : 'STAY OUT'}</div><p class="hint">${SURE[pl.sc.sure][0].toLowerCase().replace(/^./, (x) => x.toUpperCase())}. Expected finish P${usual(pl.sc.r.acc)}. Worked out on lap ${pl.sc.L}.</p>`;
 }
 function gridHTML(c) {
@@ -666,6 +677,30 @@ function nowHTML(F, c) {
   const v = F.v, r = F.by.get(c.id); if (!r || !r.running) return '<p class="hint">Not running.</p>'; const w = windowOf(r, v), j = rejoin(F, r, pitLossOf(v) * (v.sc ? 0.55 : v.vsc ? 0.65 : 1)), i = F.live.findIndex((x) => x.id === c.id), b = F.live[i + 1] && F.by.get(F.live[i + 1].id);
   const row = (k, x) => `<div><span>${k}</span><b>${x}</b></div>`;
   return `<div class="facts">${row('POSITION', `P${r.pos}`)}${row('AHEAD', r.int ? `${esc(F.live[i - 1].code)} ${gapTxt(r.int)}` : 'nobody')}${row('BEHIND', b && b.int ? `${esc(b.c.code)} ${gapTxt(b.int)}` : 'nobody')}${row('TYRES', `${tyre(c.tyre, c.age)} <em class="${r.wear > 0.6 ? 'rd' : r.wear > 0.45 ? 'ye' : 'gr'}">${Math.round((1 - r.wear) * 100)}%</em>`)}${!'SMH'.includes(c.tyre) || v.w > 0.15 ? '' : row('AT THE FLAG', w.end >= 1 ? '<em class="rd">won\'t make it</em>' : `${Math.round((1 - w.end) * 100)}%`)}${row('MANDATORY STOP', v.minStops === 0 ? 'not needed' : w.must ? '<em class="am">still to do</em>' : 'done')}${row('IF HE BOXES NOW', `P${j.pos}${j.ahead ? `, ${j.ahead.sec.toFixed(1)}s behind ${esc(j.ahead.r.c.code)}` : ''}`)}${c.pen ? row('PENALTY', `<em class="rd">+${c.pen}s</em>`) : ''}${c.damage >= 5 ? row('DAMAGE', `<em class="rd">${c.damage}%</em>`) : ''}</div>`;
+}
+/* ---------- how hard to drive ---------- */
+const DR = [['CONSERVE', 0.85, 0.35, 'save'], ['BALANCED', 1, 0.15, 'normal'], ['PUSH', 1.15, 0, 'push'], ['PUSH + PICK UP THE PACE', 1.4375, -0.35, 'push']];
+const GUESS = [['CONSERVE', 0.85, 0], ['BALANCED', 1, 1], ['CONSERVE + PICK UP THE PACE', 1.0625, -1], ['PUSH', 1.15, 2], ['BALANCED + PICK UP THE PACE', 1.25, -1], ['PUSH + PICK UP THE PACE', 1.4375, 3]];
+function driveNow(c, v, d) {                                             // what he's doing now, read off how fast the tyres are going
+  if (v.sc || v.vsc || !d || !d.rates || c.lap < 1) return null; const base = d.rates[clamp(c.lap + 1 - d.L, 0, d.rates.length - 1)], q = ((c.wear || 0) - (c.w0 || 0)) / base; if (!(q > 0.6 && q < 1.75)) return null;
+  return GUESS.slice().sort((a, b) => Math.abs(a[1] - q) - Math.abs(b[1] - q))[0];
+}
+function driveHTML(F, c) {
+  const v = A.S.race, pl = planOf(c.id), o = pl && pl.out, r = F && F.by.get(c.id), d = pl && pl.drive; if (F && (!r || !r.running)) return ''; if (!o || !d) return v.sc || v.vsc ? '<div class="big">NOTHING TO SAVE OR PUSH YET</div><p class="hint">Tyres wear at half speed behind the safety car whatever mode you pick.</p>' : '<p class="hint">Working it out…</p>';
+  const p = o.best.r.p, L = v.lap ? c.lap + 1 : 1, boxing = v.lap && (c.pit || boxesAt(p, L)), to = driveTo(p, v), n = Math.max(1, to - L + 1), w0 = v.lap ? c.w0 || 0 : 0, life = r ? 1 - r.wear : 1, rate = (i) => d.rates[clamp(L + i - d.L, 0, d.rates.length - 1)], K = degK(v);
+  const rows = DR.map(([nm, f, pace, m]) => { let w = w0, t = 0; for (let i = 0; i < n; i++) { w += rate(i) * f; t += pace + Sim.wearLoss(Math.min(1.3, w)) * K; } return { nm, per: rate(0) * f, end: w, t, fuel: Sim.FUEL[m] * (v.laps - L + 1) }; });
+  let k = boxing ? 3 : d.to === to && d.lap >= c.lap - 1 || !v.lap ? d.k : rows.reduce((m, x, j) => (x.t < rows[m].t ? j : m), 1); const now = v.lap ? driveNow(c, v, d) : null, i = F ? F.live.findIndex((x) => x.id === c.id) : -1, ahead = r && r.int && r.int.laps < 1 && i > 0 ? { code: F.live[i - 1].code, sec: r.int.sec } : null, b = F && F.live[i + 1] ? F.by.get(F.live[i + 1].id) : null, bs = b && b.int && b.int.laps < 1 ? b.int.sec : 99;
+  const endP = Math.max(0, Math.round((1 - rows[k].end) * 100)), where = p.stops[0] ? `the lap ${to} stop` : 'the flag', slow = v.sc || v.vsc; let head = rows[k].nm, why;
+  if (slow) { head = 'HOLD STATION'; why = 'No overtaking, and tyres wear at half speed whatever mode you pick. Go again at the restart.'; }
+  else if (boxing) why = 'These tyres come off this lap, so use everything left in them.';
+  else if (k === 3) why = ahead && ahead.sec < 2 ? `${esc(ahead.code)} is ${ahead.sec.toFixed(1)}s ahead: go and get him. Tyres still reach ${where} with about ${endP}%.` : bs < 1.5 ? `${esc(b.c.code)} is ${bs.toFixed(1)}s behind: pull away. Tyres still reach ${where} with about ${endP}%.` : `The tyres can take it: about ${endP}% left at ${where}.`;
+  else if (k === 2) why = `Push, but leave the radio call alone: picking up the pace too would leave about ${Math.max(0, Math.round((1 - rows[3].end) * 100))}% at ${where}.`;
+  else if (k === 1) why = `Pushing would wear them out: about ${Math.max(0, Math.round((1 - rows[2].end) * 100))}% at ${where} against ${endP}%.`;
+  else why = `Save them, they have to last to ${where}. Conserving leaves about ${endP}%, pushing ${Math.max(0, Math.round((1 - rows[2].end) * 100))}%.`;
+  const same = now && now[2] === k, base = rows[1].t;
+  return `<div class="drv2"><div><div class="big ${k === 3 && !slow ? 'am' : k === 0 ? 'bl' : ''}">${head}</div><p>${why}</p></div>${v.lap ? `<div class="lifebox"><small>TYRE LIFE NOW</small><b class="${life < 0.4 ? 'rd' : life < 0.55 ? 'ye' : 'gr'}">${(life * 100).toFixed(1)}%</b><small>${slow ? 'wearing at half speed' : `losing ${(Math.max(0, (c.wear || 0) - (c.w0 || 0)) * 100).toFixed(1)}% this lap`}</small></div>` : ''}</div>
+    ${now && !slow ? `<p class="hint">Going by the wear, he's on <b class="${same ? 'gr' : 'am'}">${now[0]}</b>${same ? '. That matches the call.' : `. Switch to ${head}.`}</p>` : ''}
+    <div class="scroll"><table class="tt sm"><tr><th class="l">DRIVING</th><th>WEAR A LAP</th><th>LEFT AT ${p.stops[0] ? `L${to} STOP` : 'FLAG'}</th><th>TIME</th><th>FUEL NEEDED</th></tr>${rows.map((x, j) => { const e = (1 - x.end) * 100; return `<tr class="${j === k && !slow ? 'best' : ''}"><td class="l"><b>${x.nm}</b>${now && now[2] === j ? ' <b class="tag">NOW</b>' : ''}</td><td>${(x.per * 100).toFixed(1)}%</td><td class="${e < 20 ? 'rd' : e < 45 ? 'ye' : 'gr'}">${e <= 0 ? 'gone' : `${Math.round(e)}%`}</td><td>${j === 1 ? 'baseline' : `${secs(x.t - base)}s`}</td><td>${x.fuel.toFixed(1)} kg</td></tr>`; }).join('')}</table></div><small class="hint">Minus is quicker. Time counts the pace of the mode, what the wear costs and the puncture risk below 20% tyres. Fuel needed is to the flag: if the game shows less, drop a mode.</small>`;
 }
 /* ---------- everyone: their likely strategies and where they end up ---------- */
 function likely(c, x, v) {
@@ -738,7 +773,7 @@ function paint() {
   }
   setHTML(idle, ''); thinkAll(F);
   const c = S.race.cars.find((x) => x.id === A.focus);
-  if (kind === 'car' && c) { setHTML($('#nowh'), F ? 'RIGHT NOW' : 'BEFORE LIGHTS OUT'); setHTML($('#call'), callHTML(F, c)); setHTML($('#opts'), optsHTML(c)); if (!F) setHTML($('#now'), gridHTML(c)); if (F) { const r = F.by.get(c.id); setHTML($('#now'), nowHTML(F, c)); setHTML($('#scplan'), scHTML(F, c)); setHTML($('#threat'), threatHTML(F, r)); setHTML($('#wear'), wearSVG(F, r)); } }
+  if (kind === 'car' && c) { setHTML($('#nowh'), F ? 'RIGHT NOW' : 'BEFORE LIGHTS OUT'); setHTML($('#call'), callHTML(F, c)); setHTML($('#drive'), driveHTML(F, c)); setHTML($('#opts'), optsHTML(c)); if (!F) setHTML($('#now'), gridHTML(c)); if (F) { const r = F.by.get(c.id); setHTML($('#now'), nowHTML(F, c)); setHTML($('#scplan'), scHTML(F, c)); setHTML($('#threat'), threatHTML(F, r)); setHTML($('#wear'), wearSVG(F, r)); } }
   if (kind === 'all') setHTML($('#every'), everyoneHTML());
   if (!F) return;
   const r = F.by.get(A.focus);

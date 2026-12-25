@@ -35,9 +35,10 @@ nav .dt{font-size:19px;font-weight:800}nav .dt[aria-pressed=true]{border-color:v
 .exp{display:grid;grid-template-columns:repeat(4,auto);gap:4px 26px;justify-content:start}.exp small{display:block;font-weight:700;letter-spacing:.05em;font-size:12px}.exp b{font-size:32px;line-height:1.1;font-weight:800;font-variant-numeric:tabular-nums}
 .stints{position:relative;display:flex;gap:2px;height:26px}.stints i{position:relative;background:color-mix(in srgb,var(--t) 24%,#11171e);border-top:3px solid var(--t);font-style:normal;min-width:16px;display:flex;align-items:center;justify-content:space-between;padding:0 6px;overflow:hidden}.stints i b{color:var(--t);font:800 14px var(--h)}.stints em{font:600 12px var(--h);color:#c4ccd4}.stints u{position:absolute;top:-4px;bottom:-4px;width:3px;margin-left:-1px;background:#fff;border-radius:2px}.call .stints{height:38px;grid-column:1/-1}.call .stints i b{font-size:18px}.call .stints em{font-size:14px}
 .all .bars{min-width:230px;width:34%}.all .stints{height:20px}.tt .best td{background:#13301f}
+.drv2{display:flex;justify-content:space-between;gap:12px 34px;flex-wrap:wrap}.drv2 .big{font-size:clamp(26px,3.6vw,38px);margin:0}.drv2 p{margin:5px 0 0;font-size:16.5px;color:#aeb8c2;max-width:62ch}.lifebox small{display:block;font-size:12.5px;font-weight:700}.lifebox b{font-size:38px;line-height:1.05;font-weight:800;font-variant-numeric:tabular-nums}#drive .tt{margin-top:10px}
 .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px 18px}.facts div>span{display:block;color:var(--mu);font-size:12.5px;font-weight:700;letter-spacing:.05em}.facts b{font-size:20px;font-weight:700}.facts em{font-style:normal}
 @media(min-width:1000px){.call{grid-template-columns:minmax(0,1fr) auto}}@media(min-width:1180px){.racing[data-tab=car] main,.racing[data-tab=track] main,.racing[data-tab=rivals] main{grid-template-columns:1fr 1fr;align-items:start}.grid[data-tab=car] main{grid-template-columns:1fr 1fr;align-items:start}.wide{grid-column:1/-1}.tall{grid-row:span 2}}
-@media(max-width:600px){.exp{grid-template-columns:repeat(2,auto)}.exp b{font-size:27px}}
+@media(max-width:600px){#drive .tt td.l{white-space:normal;min-width:92px}#drive .tt td,#drive .tt th{padding-left:4px;padding-right:4px}.exp{grid-template-columns:repeat(2,auto)}.exp b{font-size:27px}}
 @media(max-width:800px){#top{flex-basis:100%}header select{flex:1;max-width:none}}@media(min-width:0){.quali:not(.racing) nav,body:not(.racing):not(.grid) nav{display:none}}@media(max-width:600px){header{position:static}.big{font-size:23px}main{padding:8px}}
 </style>
 </head>
@@ -56,6 +57,7 @@ nav .dt{font-size:19px;font-weight:800}nav .dt[aria-pressed=true]{border-color:v
   <div id="idle"></div>
   <main>
     <section class="t-car g wide" id="call" aria-live="polite"></section>
+    <section class="t-car g wide"><div class="hd"><h3>HOW HARD TO DRIVE</h3></div><div id="drive"></div></section>
     <section class="t-car g"><div class="hd"><h3>PLANS COMPARED</h3></div><div class="scroll" id="opts"></div></section>
     <section class="t-car g"><div class="hd"><h3 id="nowh">RIGHT NOW</h3></div><div id="now"></div></section>
     <section class="t-car tall"><div class="hd"><h3>TYRE LIFE</h3></div><div id="wear"></div></section>
@@ -77,8 +79,8 @@ nav .dt{font-size:19px;font-weight:800}nav .dt[aria-pressed=true]{border-color:v
 // always runs on the same circuits and tyre rules as the live game
 (async () => {
   let v = Date.now(); try { v = (await (await fetch('../boxbox/version.json', { cache: 'no-store' })).json()).v; } catch (e) { /* fall back to a fresh copy */ }
-  window.BOXBOX_V = v; window.WALL_V = '20261225061442';
-  for (const f of [`../boxbox/tracks.js?v=${v}`, `../boxbox/sim.js?v=${v}`, 'wall.js?v=20261225061442']) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = f; s.onload = ok; s.onerror = no; document.body.append(s); });
+  window.BOXBOX_V = v; window.WALL_V = '20261225064956';
+  for (const f of [`../boxbox/tracks.js?v=${v}`, `../boxbox/sim.js?v=${v}`, 'wall.js?v=20261225064956']) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = f; s.onload = ok; s.onerror = no; document.body.append(s); });
 })().catch(() => { document.getElementById('gmsg').textContent = 'Could not load. Check your connection and refresh.'; });
 </script>
 </body>

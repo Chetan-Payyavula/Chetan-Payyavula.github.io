@@ -32,7 +32,32 @@ ghostCall = (G, car, L) => {
   return null;
 };
 const friend = (0, eval)(`(${ghostDecide.toString().replace('car.di === ghostLead(G, t)', 'true')})`);
-ghostDecide = (G, car, L) => friend(G, car, L);
+// how hard to drive: conserve, balanced, push, or push with the "pick up the pace" radio call. Adds up every lap of the stint for each.
+const DRIVES = [['save', null], ['normal', null], ['push', null], ['push', 'attack']];
+let DRIVE = null; const mine = new Set();
+function stintCost(G, car, k, rates, w0, fuel, left) {
+  const R = G.race, [m, o] = DRIVES[k], f = MODES[m].wear * (o ? 1.25 : 1); let w = w0, t = 0;
+  for (const r of rates) { w += r * f; t += MODES[m].pace - (o ? 0.35 : 0) + wearLoss(Math.min(1.3, w)) * (R.degCost || 1) + (w > 0.8 ? 18 * (0.01 + (Math.min(0.2, w - 0.8) / 0.2) ** 2 * 0.35) : 0); }
+  if (w > 0.8 && w < 1.3) t += (w - 0.8) * 6;
+  if (fuel != null && left * FUEL[m] > fuel + 0.3 && m !== 'save') t += 0.5 * rates.length;
+  return { t, end: w };
+}
+function stintRates(G, car, L, n) { const out = [], c = { ...car, order: null }; for (let i = 0; i < n; i++) { c.lap = L + i - 1; out.push(wearRate(G, c, car.tyre, 'normal')); } return out; }
+function bestDrive(G, car, L, n) {
+  const R = G.race, r0 = stintRates(G, car, L, 1)[0], rates = new Array(Math.max(1, n)).fill(r0); let b = 1, bt = Infinity;
+  for (let k = 0; k < 4; k++) { const { t } = stintCost(G, car, k, rates, car.wear, car.fuelLeft, R.laps - L + 1); if (t < bt) { bt = t; b = k; } } return b;
+}
+ghostDecide = (G, car, L) => {
+  friend(G, car, L); if (!mine.has(car.id)) return;
+  const R = G.race, q = car.__plan || PLANS[car.id] || [], end = car.box ? L : Math.min(R.laps, q[0] ? q[0].lap : R.laps), k = DRIVE && car.id === ME && L < DRIVE.until ? DRIVE.k : bestDrive(G, car, L, end - L + 1);
+  car.mode = DRIVES[k][0]; car.order = scActive(R) || vscActive(R) ? null : DRIVES[k][1] || (car.order === 'attack' ? null : car.order);
+};
+// what each way of driving does to the tyres from here to the next stop (or the flag)
+function driveTable(q) {
+  ME = q.me; PLANS = {}; const w = q.v.w || 0, S = build({ ...q, v: { ...q.v, forecast: {} } }), { G, R } = S, car = R.cars[ME], c = q.v.cars.find((x) => x.id === ME); R.W = { w0: 0, rain: w > 0.03 ? { s: -20, e: 999, peak: w, ramp: 1 } : null, forecast: {} };
+  if (S.prer && q.tyre) car.tyre = q.tyre; const L = S.prer ? 1 : c.lap + 1, w0 = S.prer ? 0 : c.w0 || 0, n = Math.max(1, q.to - L + 1), rates = stintRates(G, car, L, n), rows = DRIVES.map((_, k) => stintCost(G, car, k, rates, w0, null, 0)); let pick = 1; rows.forEach((r, k) => { if (r.t < rows[pick].t) pick = k; });
+  return { L, to: q.to, w0, rates, rows, pick };
+}
 
 const rint = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
 // weather for one run: drawn the way the game draws it, given the forecast everyone can see and how wet it is right now
@@ -134,7 +159,7 @@ function play(S) {
   return { order: [...ok, ...out, ...dsq], n: ok.length, tot };
 }
 function runs(q, plan, N, acc) {
-  ME = q.me; PLANS = {}; const all = { ...(q.plans || {}) }; if (plan) all[ME] = plan; q.starts = {}; for (const id in all) { PLANS[id] = Object.assign(all[id].stops.slice(), { hold: all[id].hold || 0 }); if (all[id].start) q.starts[id] = all[id].start; } const pts = q.v.kind === 'sprint' ? SPRINT_PTS : PTS;
+  ME = q.me; PLANS = {}; DRIVE = q.drive || null; mine.clear(); if (ME >= 0) mine.add(ME); for (const id in q.plans || {}) mine.add(+id); const all = { ...(q.plans || {}) }; if (plan) all[ME] = plan; q.starts = {}; for (const id in all) { PLANS[id] = Object.assign(all[id].stops.slice(), { hold: all[id].hold || 0 }); if (all[id].start) q.starts[id] = all[id].start; } const pts = q.v.kind === 'sprint' ? SPRINT_PTS : PTS;
   acc = acc || { N: 0, pos: new Array(24).fill(0), sum: 0, sq: 0, pts: 0, time: 0, tn: 0, win: 0, pod: 0, top10: 0, out: 0, cars: {} };
   for (let i = 0; i < N; i++) {
     const S = build(q); startFrom(S, q); const { order, n, tot } = play(S), lead = order[0];
@@ -189,6 +214,7 @@ onmessage = (e) => {
   const q = e.data;
   try {
     if (q.do === 'cands') { memo.clear(); return postMessage({ id: q.id, cands: candidates(q) }); }
+    if (q.do === 'drive') return postMessage({ id: q.id, drive: driveTable(q) });
     if (q.key !== self.__k) { memo.clear(); self.__k = q.key; }
     postMessage({ id: q.id, acc: runs(q, q.plan, q.N, null) });
   } catch (err) { postMessage({ id: q.id, err: String((err && err.stack) || err).slice(0, 400) }); }
