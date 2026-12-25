@@ -482,11 +482,13 @@ async function think(F, id) {
     }
   } finally { pl.busy = false; }
 }
-let turn = 0;
+let lastRan = null, lastKey = '';
+// the driver on screen first, then the teammate, taking turns so neither is left behind
 function thinkAll(F) {
-  const own = ownIds(), ids = [...new Set([A.focus, ...own])].filter((x) => x != null); if (!ids.length) return;
+  const ids = [...new Set([A.focus, ...ownIds()])].filter((x) => x != null), k = A.key + (A.S.race.lap ? 'r' : 'g'); if (!ids.length) return;
+  if (k !== lastKey) { lastKey = k; lastRan = null; }
   if (Object.values(A.plans).some((p) => p.busy)) return;
-  for (let k = 0; k < ids.length; k++) { think(F, ids[(turn + k) % ids.length]); if (Object.values(A.plans).some((p) => p.busy)) { turn = (turn + k + 1) % ids.length; return; } }
+  for (const id of lastRan === A.focus ? [...ids.slice(1), ids[0]] : ids) { think(F, id); if (A.plans[id] && A.plans[id].busy) { lastRan = id; return; } }
 }
 /* ---------- drawing helpers ---------- */
 const tyre = (c, age) => `<span class="ty" style="--t:${TY[c] || '#888'}">${c || '–'}</span>${age != null ? `<small>${age}L</small>` : ''}`;
