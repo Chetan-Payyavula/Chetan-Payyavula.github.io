@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261225230931';
+const BUILD = '20261225232242';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -1889,7 +1889,7 @@ function aduoBar(s, t, tr) {
   const g = on ? on.g : Sim.aduoGaps(s), me = g[t.i], at = on ? Sim.aduoAt(s, tr) : null, sec = at ? at[t.i] * tr.pw * 0.11 : 0;
   const chips = g.slice().sort((a, b) => a.gap - b.gap).map((x) => `<b style="${x.i === t.i ? 'color:#ffd21f' : ''}">${esc(s.teams[x.i].short)} ${x.b > 0 ? `+${x.b.toFixed(1)}` : '0'}</b>`).join(' · ');
   const left = on ? on.to - s.round + 1 : next.from - s.round;
-  return `<div class="boardbar ${on && me.b > 0 ? 'good' : ''}"><span>📐 ADUO ${on ? `OPEN · ${left} RACE${left > 1 ? 'S' : ''} LEFT` : `OPENS IN ${left} RACE${left > 1 ? 'S' : ''}, FOR ${next.to - next.from + 1} RACES`}${me.b > 0 ? ` · <b>${on ? 'YOU HAVE' : 'YOU WOULD GET'} +${me.b.toFixed(1)} POWER</b>` : ''}</span><small>${me.b > 0 ? `Your car ${on ? 'was' : 'is'} ${me.gap.toFixed(1)} behind the fastest car.${on ? ` Worth about ${sec.toFixed(2)}s a lap at this track.` : ''}` : me.gap > 0 ? 'Your car is too close to the fastest car to get help.' : 'You have the fastest car: no help.'} 1 point behind = 1 point of extra engine power, up to 6.${on && me.b > 0 ? ` <b>Parts you buy now gain +${Sim.aduoPart(s, t, 'frontwing').toFixed(1)} extra, big ones +${Sim.aduoPart(s, t, 'floor').toFixed(1)}, and every upgrade is ${Math.round((t.cheap || 0) * 100)}% cheaper.</b>` : ''}${on ? '' : ' Measured when the window opens.'}</small><small>${chips}</small></div>`;
+  return `<div class="boardbar ${on && me.b > 0 ? 'good' : ''}"><span>📐 ADUO ${on ? `OPEN · ${left} RACE${left > 1 ? 'S' : ''} LEFT` : `OPENS IN ${left} RACE${left > 1 ? 'S' : ''}, FOR ${next.to - next.from + 1} RACES`}${me.b > 0 ? ` · <b>${on ? 'YOU HAVE' : 'YOU WOULD GET'} +${me.b.toFixed(1)} POWER</b>` : ''}</span><small>${me.b > 0 ? `Your car ${on ? 'was' : 'is'} ${me.gap.toFixed(1)} behind the fastest car.${on ? ` Worth about ${sec.toFixed(2)}s a lap at this track.` : ''}` : me.gap > 0 ? 'Your car is too close to the fastest car to get help.' : 'You have the fastest car: no help.'} 1 point behind = 1 point of extra engine power, up to 6.${on ? ((k) => (k ? ` <b>You have the ${k + 1}${['', 'nd', 'rd'][k] || 'th'} best car: parts you order now gain +${Sim.aduoPart(s, t, 'frontwing').toFixed(1)} extra, big ones +${Sim.aduoPart(s, t, 'floor').toFixed(1)}, and every upgrade is ${Math.round((t.cheap || 0) * 100)}% cheaper.</b>` : ' <b>You have the best car right now, so your parts get no extra gain or discount.</b>'))(Sim.aduoRank(s, t)) : ''}${on ? '' : ' Measured when the window opens.'}</small><small>${chips}</small></div>`;
 }
 function hqDashboard(t) {
   const s = S(), tr = TRACKS[s.calendar[s.round]];
