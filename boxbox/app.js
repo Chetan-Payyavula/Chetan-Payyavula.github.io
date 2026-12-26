@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261225232242';
+const BUILD = '20261226173349';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -1904,7 +1904,7 @@ function hqDashboard(t) {
   const slAlert = t.drivers.filter((d) => (d.sl || 0) >= 6 || d.banNext).map((d) => `<div class="boardbar bad"><span>📋 ${esc(d.name)}: <b>${d.sl || 0}/10</b> superlicence penalty points${d.banNext ? ' · BANNED NEXT RACE' : ''}</span></div>`).join('');
   const ex = Sim.expectOf(t), bd = t.board ?? 70;
   const board = `<div class="boardbar ${bd <= 25 ? 'bad' : bd >= 60 ? 'good' : ''}"><span>🏛 BOARD CONFIDENCE <b>${bd}%</b></span><div class="bb"><i style="width:${bd}%"></i></div><small>Expectation: ${esc(ex.txt)}. Judged across the season${t.custom ? ' · your own team: nobody can sack you' : bd <= 25 ? ' · <b>AT RISK OF THE SACK</b>' : ''}.</small>
-    ${t.aduo ? '<small class="aduo">📐 ADUO EXTRA: power parts 40% cheaper and 25% stronger, bigger budget cap next season</small>' : ''}${t.frozen ? '<small class="aduo">❄️ DEVELOPMENT FROZEN (ADUO): no aero or power parts until the season ends</small>' : ''}${t.ownEngine ? `<small>🔧 Own power unit: power parts find +25%, and it keeps most of its gains into next season.</small>` : ''}</div>`;
+    ${t.aduo ? '<small class="aduo">📐 ADUO EXTRA: power parts 40% cheaper and 25% stronger, bigger budget cap next season</small>' : ''}${t.ownEngine ? `<small>🔧 Own power unit: power parts find +25%, and it keeps most of its gains into next season.</small>` : ''}</div>`;
   const talks = (s.talks || []).filter((x) => x.from === t.i).map((x) => { const d = t.drivers.find((y) => y.code === x.code); return d ? `<div class="boardbar bad"><span>🤫 RUMOUR: <b>${esc(d.name)}</b> is in secret talks with <b>${esc(s.teams[x.to].name)}</b></span><small>Re-sign him now on a bigger deal, or he walks at the end of the season.</small><button class="btn green sm" data-resign="${esc(d.code)}" data-seat="${t.seat}" ${t.money < Sim.resignCost(d) ? 'disabled' : ''}>RE-SIGN NOW · ${money(Sim.resignCost(d))}</button></div>` : ''; }).join('');
   const rivalsP = s.teams.filter((x) => x.owner && x.i !== t.i);
   const feud = rivalsP.length ? `<div class="boardbar"><span>🗞️ PRESS WAR</span><small>Blast a rival team in the press: their drivers might get rattled (morale down). Beat them next race and the board loves it; lose and it backfires.</small><div>${rivalsP.map((x) => `<button class="btn dark sm" data-feud="${x.i}" data-seat="${t.seat}" ${t.feudRound === s.round ? 'disabled' : ''}>BLAST ${esc(x.short)}</button>`).join(' ')}</div></div>` : '';

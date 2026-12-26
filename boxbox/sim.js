@@ -1554,7 +1554,7 @@ function sackPlayer(G, t) {
 // about half the gap on an average track: more at Monza, hardly anything at Monaco. On no track can it make a car quicker than
 // the fastest car (aduoAt). The help is set when the window opens, so buying parts during it never costs you any of it.
 // In the last window the 3 slowest cars (and own-engine teams well down on power) also get cheaper, stronger power parts and a
-// bigger budget cap next season, and the fastest car's development is frozen.
+// bigger budget cap next season.
 const ADUO_MAX = 6, ADUO_MIN = 0.5;
 function aduoWindows(G) {
   const n = (G.calendar || []).length, w = [];
@@ -1595,8 +1595,7 @@ function aduoCheck(G) {
     const help = [...slow, ...G.teams.filter((t) => t.ownEngine && bestPow - t.power >= 3 && !slow.includes(t))];
     G.capBoost = {};
     help.forEach((t, k) => { t.aduo = true; G.capBoost[t.i] = k < 3 ? [0.2, 0.15, 0.1][k] : 0.2; });
-    if (!help.includes(fast)) fast.frozen = true;
-    extra = ` ${help.map((t) => t.name).join(', ')} also get power parts 40% cheaper and 25% stronger, and a bigger budget cap next season. ${fast.name} can't add aero or power parts until the season ends.`;
+    extra = ` ${help.map((t) => t.name).join(', ')} also get power parts 40% cheaper and 25% stronger, and a bigger budget cap next season.`;
   }
   G.news = [{ r: G.round + 1, gp: TRACKS[G.calendar[G.round]].gp, tag: 'ADUO', title: `ADUO opens for ${races} races: extra engine power for every car slower than the ${fast.name}`,
     body: `Each car gets 1 point of power for every point it is behind the fastest car (up to ${ADUO_MAX}), about half the gap on an average track. Upgrades ordered in these races get help by where the car ranks that day: nothing for the fastest, a little for the 2nd (10% off), more for the 3rd (15%) and the 4th (20%), and the most from 5th down (25% off, and up to +0.6 extra from a part). ${list || 'Nobody is far enough behind to need it'}.${extra}`, at: Date.now() }, ...(G.news || [])].slice(0, 80);
@@ -3413,7 +3412,6 @@ function buy(G, ti, k) {
   const t = G.teams[ti], u = UPGRADES[k];
   if (!u) return false;
   if (u.max != null && t.lv[k] >= u.max) return false;
-  if (t.frozen && (u.fx.aero || u.fx.power)) return false;            // ADUO: the top teams' development is frozen
   if (!u.pit && !upsLeft(G, t)) return false;
   const cost = upgradeCost(k, t.lv[k], t);
   if (t.money < cost || (t.capCar || 0) + cost > capCar(G, t)) return false;
