@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261227060829';
+const BUILD = '20261227145940';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -2047,7 +2047,7 @@ function hqCar(t) {
       <div class="avail">AVAILABLE BALANCE <b>${money(t.money)}</b> · BUDGET CAP USED <b class="${(t.capCar || 0) > capC(t) * 0.85 ? 'bad' : ''}">${money(t.capCar || 0)} / ${money(capC(t))}</b></div>
       <p class="hint"><b class="${Sim.upsLeft(S(), t) ? '' : 'gold'}">UPGRADES BEFORE THIS RACE: ${Sim.UP_MAX - Sim.upsLeft(S(), t)} / ${Sim.UP_MAX}</b> · You can order two car parts per race weekend (the driver simulator doesn't count). Every part costs more at each level, and every purchase (${t.bought || 0} so far this season) makes the next one 3% dearer.${t.staff.td ? ` Your Technical Director takes ${t.staff.td * 5}% off.` : ''}</p>
       <h4 style="margin-top:18px">NEXT SEASON'S CAR</h4>
-      <div class="part"><div class="pn"><b>INVEST IN ${(S().season || 1) + 1}</b><small>No help this year: each step is +1 aero AND +1 power when next season starts, up to 5 steps. A new season wipes out 70% of this year's upgrades (you keep 30%); the fund comes on top of that. Outside the budget cap.</small></div>
+      <div class="part"><div class="pn"><b>INVEST IN ${(S().season || 1) + 1}</b><small>No help this year: each step is +1 aero AND +1 power when next season starts, up to 5 steps. Next season's cars start in the same order as this year's: every car drops back by the same amount, and the fund comes on top of that. Outside the budget cap.</small></div>
         <div class="pb">${bar(t.nextCar || 0, 0, 5)}<small>STEP ${t.nextCar || 0} / 5 · +${(t.nextCar || 0)} AERO/POWER BANKED</small></div>
         <button class="btn red" data-invest="1" data-seat="${t.seat}" ${(t.nextCar || 0) >= 5 || t.money < Sim.nextCarCost(t) ? 'disabled' : ''}>${(t.nextCar || 0) >= 5 ? 'MAXED' : money(Sim.nextCarCost(t))}</button></div></section>
     <section class="panel"><h4>LEAGUE CAR RANKING</h4>${ranked.map((x, i) => `<div class="kv ${x.i === t.i ? 'meline' : ''}"><span>P${i + 1} <i class="sw" style="background:${x.color}"></i>${esc(x.name)}</span><b>${((x.aero + x.power) / 2).toFixed(1)}</b></div>`).join('')}
@@ -3703,7 +3703,7 @@ function renderFinal() {
     ${awardsHTML(s.awards)}
     ${s.seasonPrize ? `<section class="panel"><h4>END-OF-SEASON PRIZE MONEY</h4><table class="cal"><thead><tr><th>POS</th><th>TEAM</th><th>CONSTRUCTORS' PRIZE</th><th>DRIVERS' BONUS</th><th>TOTAL</th></tr></thead><tbody>
       ${s.seasonPrize.map((o) => { const t = s.teams[o.ti]; return `<tr class="${t.owner ? 'next' : ''}"><td>${o.pos}</td><td><i class="sw" style="background:${t.color}"></i>${esc(t.name)}</td><td>+${money(o.prize)}</td><td>${o.drv ? `+${money(o.drv)} <small>${esc(o.drvNames.join(', '))}</small>` : ''}</td><td><b>+${money(o.prize + o.drv)}</b></td></tr>`; }).join('')}
-    </tbody></table><p class="hint">Keeping the career carries over money, staff, sponsors and drivers. A new season wipes out 70% of this year's car upgrades (you keep 30%); everything in the next-season car fund comes through in full.</p></section>` : ''}
+    </tbody></table><p class="hint">Keeping the career carries over money, staff, sponsors and drivers. Next season's cars start in the same order as this year's: every car drops back by the same amount, and everything in the next-season car fund comes on top.</p></section>` : ''}
     ${standingsTables()}
   </div>`;
 }

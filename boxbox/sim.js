@@ -102,8 +102,8 @@ const zeroLv = () => Object.fromEntries(Object.keys(UPGRADES).map((k) => [k, 0])
 /* ---------------- rule changes between seasons ---------------- */
 const rule = (G, k, def) => (G && G.rules && G.rules[k] != null ? G.rules[k] : def);
 const RULE_CHANGES = [
-  { k: 'aero', title: 'New aero rules', body: 'Aero advantages are cut back: the whole field gets squeezed together, and someone always finds a loophole.', apply: (G) => G.teams.forEach((t) => { t.aero = Math.min(99, +(87 + (t.aero - 87) * 0.4 + rnd(-1.5, 1.5)).toFixed(1)); }) },
-  { k: 'engine', title: 'New engine formula', body: 'Power units start from scratch: some manufacturers nail it, some do not.', apply: (G) => G.teams.forEach((t) => { t.power = Math.min(99, +(87 + (t.power - 87) * 0.35 + rnd(-2.5, 2.5)).toFixed(1)); }) },
+  { k: 'aero', title: 'New aero rules', body: 'Aero advantages are cut back: the whole field gets squeezed together, in the same order.', apply: (G) => G.teams.forEach((t) => { t.aero = Math.min(99, +(87 + (t.aero - 87) * 0.4).toFixed(2)); }) },
+  { k: 'engine', title: 'New engine formula', body: 'Power unit advantages are cut back: the engines are much closer, in the same order.', apply: (G) => G.teams.forEach((t) => { t.power = Math.min(99, +(87 + (t.power - 87) * 0.4).toFixed(2)); }) },
   { k: 'capdown', title: 'Budget cap cut', body: "Every team's car upgrade cap is $12M lower this season.", set: { capCar: 68 } },
   { k: 'capup', title: 'Budget cap raised', body: "Every team's car upgrade cap is $15M higher this season.", set: { capCar: 95 } },
   { k: 'soft', title: 'Softer tyres', body: 'Pirelli brings softer compounds: 15% more tyre wear, more pit stops.', set: { wear: 1.15 } },
@@ -127,7 +127,7 @@ function applyRuleChanges(G) {
     if (r.set) Object.assign(G.rules, r.set);
     G.ruleChanges.push({ k: r.k, title: r.title, body: r.body });
   }
-  if (major) G.ruleChanges.unshift({ k: 'major', title: `${2025 + G.season} REGULATIONS RESET`, body: 'All-new cars: the pecking order is up for grabs.' });
+  if (major) G.ruleChanges.unshift({ k: 'major', title: `${2025 + G.season} REGULATIONS RESET`, body: 'All-new cars: everyone is much closer together, but the best cars from last season still start in front.' });
   G.news = [...G.ruleChanges.map((r) => ({ r: 0, gp: `Season ${G.season}`, tag: 'RULES', title: r.title, body: r.body, at: Date.now() })), ...(G.news || [])].slice(0, 80);
 }
 // car upgrade budget cap by team: the teams that start further back are allowed to spend more to catch up
@@ -1055,13 +1055,17 @@ function startSeason(G, carry) {
   if (carry) talksSeasonEnd(G);
   G.launch = carry ? G.season : null; G.grudges = (G.grudges || []).filter(() => false); G.gcount = {}; G.feuds = []; G.midAwards = null; G.aduo = null;
   for (const t of G.teams) { t.board = Math.round(rnd(90, 100)); t.boardWarned = false; t.aduo = false; t.cheap = 0; t.frozen = false; t.rookieRaces = 0; t.dsqSeason = false; t.rookieRun = null; t.swaps = []; t.failed = []; t.drivers.forEach((d) => { d.sl = Math.floor((d.sl || 0) / 2); }); }
+  // next season's cars follow the cars this season ended with, not a fixed list: the whole field drops back by the same amount,
+  // so the gaps and the order carry over, and only the next-season fund moves a team up
+  const drop = {};
+  if (carry) for (const k of ['aero', 'power']) drop[k] = G.teams.reduce((a, t) => a + 0.7 * (t[k] - ((TEAMS[t.i] || t.base)[k])), 0) / G.teams.length;
   for (const t of G.teams) {
     const base = TEAMS[t.i] || t.base, eq = G.settings.equal && t.owner && !t.custom, keepDrv = G.teams.some((x) => x.custom);   // a new team keeps its 86 car and its signings
     const b0 = eq ? { aero: 90, power: 90, rel: 88 } : base;
     if (carry) {
-      // new regulations: most of this year's gains wash out, the money put into next year's car comes through
-      const keep = (cur, b, f = 0.3) => Math.min(99, +(b + f * (cur - b) + NEXT_CAR_STEP * (t.nextCar || 0)).toFixed(1));   // next year's fund: +1 aero and +1 power a step
-      Object.assign(t, { aero: keep(t.aero, b0.aero), power: keep(t.power, b0.power, t.ownEngine ? 0.7 : 0.3), rel: Math.min(99, Math.round(b0.rel + 0.5 * (t.rel - b0.rel) + 0.5 * (t.nextCar || 0))) });
+      // the field drops back together, the money put into next year's car comes through
+      const keep = (k, own = 0) => Math.max(70, Math.min(99, +(t[k] - drop[k] + own + NEXT_CAR_STEP * (t.nextCar || 0)).toFixed(1)));   // next year's fund: +1 aero and +1 power a step
+      Object.assign(t, { aero: keep('aero'), power: keep('power', t.ownEngine ? 0.4 * Math.max(0, t.power - b0.power) : 0), rel: Math.min(99, Math.round(b0.rel + 0.5 * (t.rel - b0.rel) + 0.5 * (t.nextCar || 0))) });
       t.drivers.forEach((d) => Object.assign(d, { points: 0, wins: 0, podiums: 0 }));
     } else {
       Object.assign(t, { aero: b0.aero, power: b0.power, rel: b0.rel, money: t.custom ? 30 - ((ENGINES[t.engine] || {}).fee || 0) : 20, staff: baseStaff(t.custom ? 6 : t.i), sponsors: [], ledger: [] });
@@ -1087,7 +1091,7 @@ function startSeason(G, carry) {
   }
   if (carry && G.capOrder) {                                       // after this season's rule changes and ADUO help: the caps teams actually get
     const rc = rule(G, 'capCar', CAP_CAR) - CAP_CAR;                 // each team's cap is its own business: the news gives the rule, never the numbers
-    G.news = [{ r: 0, gp: `Season ${G.season}`, tag: 'BUDGET CAP', title: `Season ${G.season} car budget caps are set`, body: `70% of last season's upgrades washed out (plus each team's next-year fund). The further behind the fastest car you start, the more you may spend catching up${rc ? `, and this season's rules ${rc > 0 ? 'add to' : 'cut'} every team's cap` : ''}. Your own cap is on your CAR page: nobody else can see it there.`, at: Date.now() }, ...(G.news || [])];
+    G.news = [{ r: 0, gp: `Season ${G.season}`, tag: 'BUDGET CAP', title: `Season ${G.season} car budget caps are set`, body: `Every car dropped back by the same amount, so last season's order carries over (plus each team's next-year fund). The further behind the fastest car you start, the more you may spend catching up${rc ? `, and this season's rules ${rc > 0 ? 'add to' : 'cut'} every team's cap` : ''}. Your own cap is on your CAR page: nobody else can see it there.`, at: Date.now() }, ...(G.news || [])];
   }
   initComps(G);
   for (const t of G.teams) { t.stats = {}; t.drivers.forEach((d) => { d.dotdS = 0; d.ledS = 0; d.slamsS = 0; d.hatS = 0; d.ovr0 = ovrOf(d); d.gainS = 0; d.lossS = 0; d.rform = 0; d.rateLog = []; }); }
