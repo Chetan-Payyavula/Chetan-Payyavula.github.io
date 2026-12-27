@@ -2103,7 +2103,7 @@ function ghostHQ(G, t) {
     return 0.012;
   };
   for (let n = 0; n < 4; n++) {
-    const k = Object.keys(UPGRADES).filter((x) => { const c = upgradeCost(x, t.lv[x], t); return (UPGRADES[x].max == null || t.lv[x] < UPGRADES[x].max) && (UPGRADES[x].pit || upsLeft(G, t)) && t.money >= c + 5 && (t.capCar || 0) + c <= now; })
+    const k = Object.keys(UPGRADES).filter((x) => { const c = upgradeCost(x, t.lv[x], t); return (UPGRADES[x].max == null || t.lv[x] < UPGRADES[x].max) && (UPGRADES[x].pit || UPGRADES[x].now || upsLeft(G, t)) && t.money >= c + 5 && (t.capCar || 0) + c <= now; })
       .map((x) => ({ x, v: worth(x) / upgradeCost(x, t.lv[x], t) * rnd(0.85, 1.15) })).sort((a, b) => b.v - a.v)[0];
     if (!k || k.v <= 0.0008 || !buy(G, t.i, k.x)) break;
   }
@@ -3412,10 +3412,11 @@ function buy(G, ti, k) {
   const t = G.teams[ti], u = UPGRADES[k];
   if (!u) return false;
   if (u.max != null && t.lv[k] >= u.max) return false;
-  if (!u.pit && !upsLeft(G, t)) return false;
+  const slot = !u.pit && !u.now;                                     // pit crew and simulator aren't car parts: they don't use one of the two orders
+  if (slot && !upsLeft(G, t)) return false;
   const cost = upgradeCost(k, t.lv[k], t);
   if (t.money < cost || (t.capCar || 0) + cost > capCar(G, t)) return false;
-  if (!u.pit) t.upR = { s: G.season || 1, r: G.round, n: upsUsed(G, t) + 1 };
+  if (slot) t.upR = { s: G.season || 1, r: G.round, n: upsUsed(G, t) + 1 };
   t.capCar = +((t.capCar || 0) + cost).toFixed(1);
   t.money = +(t.money - cost).toFixed(1);
   t.spentRound = +((t.spentRound || 0) + cost).toFixed(1);
@@ -3440,6 +3441,7 @@ function deliverNow(G) {
   for (const t of G.teams || []) {
     const go = (t.pending || []).filter((p) => UPGRADES[p.k] && UPGRADES[p.k].now);
     if (go.length) { t.pending = t.pending.filter((p) => !go.includes(p)); go.forEach((p) => applyUpgrade(t, p.k)); }
+    if (t.upR) t.upR.n = Math.min(t.upR.n, (t.pending || []).filter((p) => !UPGRADES[p.k].pit).length);   // simulators used to take an order: give it back
   }
 }
 function deliverUpgrades(G) {
