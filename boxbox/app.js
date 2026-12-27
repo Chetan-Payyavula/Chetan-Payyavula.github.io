@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261227162305';
+const BUILD = '20261227185140';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -1221,9 +1221,42 @@ function drawNight(ctx, dpr, W, H, z, cx, cy, P, bx, by, TW, k, dusk) {
   }
   ctx.globalCompositeOperation = 'source-over';
 }
+// some laptops' graphics chips drop the picture now and then: the track, the cars and the writing vanish and only plain grass is left.
+// Every couple of seconds a few spots on the road are compared with the grass next to them. If they look the same twice in a row,
+// the map is swapped for one drawn by the processor instead, which can't lose it, and this device remembers that.
+const Soft = { on: false, at: 0, bad: 0, probe: null };
+try { Soft.on = localStorage.getItem('boxbox.softmap') === '1'; } catch (e) { /* private window */ }
+function softMap(cv) {
+  if (!cv || !cv.parentNode) return;
+  Soft.on = true; Soft.bad = 0; grassPat = null; _lightSprite = null;
+  try { localStorage.setItem('boxbox.softmap', '1'); } catch (e) { /* only for this visit then */ }
+  const n = cv.cloneNode(false); n.getContext('2d', { willReadFrequently: true });
+  cv.replaceWith(n); bindMapInput(n);
+}
+function checkMap(cv, dpr, W, H, bx, by, SX, SY, P, TW, z) {
+  const now = performance.now();
+  if (Soft.on || now - Soft.at < 1500 || z * TW < 14) return;           // too far zoomed out to tell road from grass
+  Soft.at = now;
+  const pts = [];
+  for (let f = 0; f < 1 && pts.length < 8; f += 0.002) {
+    const a = pointAt(P, f), b = pointAt(P, (f + 0.002) % 1), x = bx(a), y = by(a), dx = bx(b) - x, dy = by(b) - y, l = Math.hypot(dx, dy) || 1;
+    const at = (o) => [SX(x - (dy / l) * TW * o), SY(y + (dx / l) * TW * o)], road = at(0.2), side = at(-2.2), ok = (q) => q[0] > 4 && q[1] > 4 && q[0] < W - 4 && q[1] < H - 4;
+    if (ok(road) && ok(side) && (f > 0.06 && f < 0.94)) pts.push([road, side]);
+  }
+  if (pts.length < 4) return;
+  try {
+    if (!Soft.probe) { const c = document.createElement('canvas'); c.width = 16; c.height = 1; Soft.probe = c.getContext('2d', { willReadFrequently: true }); }
+    const g = Soft.probe; g.clearRect(0, 0, 16, 1);
+    pts.forEach(([a, b], k) => { g.drawImage(cv, a[0] * dpr - 1, a[1] * dpr - 1, 2, 2, k * 2, 0, 1, 1); g.drawImage(cv, b[0] * dpr - 1, b[1] * dpr - 1, 2, 2, k * 2 + 1, 0, 1, 1); });
+    const d = g.getImageData(0, 0, 16, 1).data;
+    const same = pts.filter((_, k) => { const i = k * 8; return Math.abs(d[i] - d[i + 4]) + Math.abs(d[i + 1] - d[i + 5]) + Math.abs(d[i + 2] - d[i + 6]) <= 18; }).length;
+    Soft.runs = (Soft.runs || 0) + 1; Soft.bad = same >= pts.length - 1 ? Soft.bad + 1 : 0; if (Soft.bad) Soft.hits = (Soft.hits || 0) + 1;
+    if (Soft.bad >= 2) softMap(cv);
+  } catch (e) { /* never stop the race for this */ }
+}
 function drawMap(cv, ti, cars, opts = {}) {
   const ctx = cv.getContext('2d'), P = trackPath(ti);
-  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  const dpr = Soft.on && opts.interactive ? 1 : window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
   if (!W || !H) return;
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   const interactive = !!opts.interactive;
@@ -1352,6 +1385,7 @@ function drawMap(cv, ti, cars, opts = {}) {
     Cam.tvFallback = Cam.mode === 'me' && tgt && !mine.has(tgt.c.id);
     Cam.label = tgt ? `${opts.quali ? '' : `P${tgt.c.pos} `}${tgt.c.name || tgt.c.code}${!opts.quali && tgt.c.int ? `  ${tgt.c.int}` : ''}${opts.quali && tgt.c.leg ? ` · ${{ out: 'out lap', fly: 'flying lap', in: 'in lap' }[tgt.c.leg]}` : ''}` : '';
     Cam.view = { ox, oy, sc, W, H, z, cx, cy, aspect: P.aspect };
+    { const vz = z, vx = cx, vy = cy; Cam.check = (el) => checkMap(el, dpr, W, H, bx, by, (x) => (x - vx) * vz + W / 2, (y) => (y - vy) * vz + H / 2, P, TW, vz); }
   }
   if (opts.replay && opts.rcam) {                        // replays: a TV camera that frames the cars involved, closer as they come together
     const f = items.filter((i) => (opts.follow || []).includes(i.c.id));
@@ -1562,6 +1596,7 @@ function drawMap(cv, ti, cars, opts = {}) {
 }
 
 function bindMapInput(cv) {
+  cv.addEventListener('contextlost', () => { if (!Soft.on) setTimeout(() => softMap(cv), 0); });
   if (cv.__bound) return;
   cv.__bound = true;
   const pts = new Map();
@@ -2974,6 +3009,7 @@ function renderLive() {
     </div>`;
     $('#chat').onkeydown = (e) => { if (e.key === 'Enter' && e.target.value.trim()) { act({ t: 'chat', text: e.target.value }); e.target.value = ''; } };
     if (window.matchMedia && matchMedia('(max-width: 860px), (orientation: landscape) and (max-height: 520px)').matches) { const bt = $('#battles'), lv = root.querySelector('.live'); if (bt && lv) lv.insertBefore(bt, lv.querySelector('.side')); }
+    if (Soft.on) $('#map').getContext('2d', { willReadFrequently: true });
     bindMapInput($('#map'));
     sidewaysHint();
   }
@@ -4078,7 +4114,7 @@ function frame(now) {
       if (tc) { const pr = s.phase === 'quali' ? qProgressCar(tc, viewT()) : vProgress(tc, viewT()); if (pr != null) wet = v.wprof[Math.floor((((pr % 1) + 1) % 1) * 8)] ?? v.w; }
     }
     const opts = { wet, phase: s.phase, quali: s.phase === 'quali', sc: !!(v.scCar ?? v.sc), x26: is26(), noPass: s.phase === 'race' && !!(v.sc || v.vsc), wprof: v.wprof, cell: v.cell, fx: v.fx, t: viewT(), speed: v.speed };
-    if (cv) drawMap(cv, v.ti, v.cars, { ...opts, interactive: true });
+    if (cv) { drawMap(cv, v.ti, v.cars, { ...opts, interactive: true }); if (Cam.check) Cam.check(cv); }
     const mini = $('#mini');
     if (mini) drawMap(mini, v.ti, v.cars, { ...opts, mini: true });
     const lab = $('#camlabel');
@@ -4122,6 +4158,6 @@ requestAnimationFrame(frame);
 if (!/^__/.test(BUILD)) checkVersion();
 window.App = App;
 const Dbg = { items: [] };
-window.__dbg = { mapItems: () => Dbg.items, vProgress, lapFrac, viewT, qProgressCar, act, render, changed, drawCarShape, drsZones, inDrs, RP };
+window.__dbg = { Soft, Cam,  mapItems: () => Dbg.items, vProgress, lapFrac, viewT, qProgressCar, act, render, changed, drawCarShape, drsZones, inDrs, RP };
 window.Cam = Cam;
 })();
