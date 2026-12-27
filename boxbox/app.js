@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261226173349';
+const BUILD = '20261227060639';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -529,7 +529,7 @@ function resumeState(g) {
     R.over = false; R.overAt = null; R.finishOrder = [];
   }
   g.ready = {};
-  try { Sim.fixStarts(g); Sim.rebaseDev(g); for (const t of g.teams || []) if (t.rep == null) t.rep = Sim.REP0[t.i] ?? 60; } catch (e) { /* old save shape */ }
+  try { Sim.fixStarts(g); Sim.deliverNow(g); Sim.rebaseDev(g); for (const t of g.teams || []) if (t.rep == null) t.rep = Sim.REP0[t.i] ?? 60; } catch (e) { /* old save shape */ }
   return g;
 }
 
@@ -2058,7 +2058,7 @@ const bt = (t, u) => Math.max(1, (u.races || 1) - ((t.staff.eng || 0) >= 3 ? 1 :
 function upgradeRow(t, k, u) {
         const lv = t.lv[k] || 0, max = u.max ?? 6, maxed = u.max != null && lv >= u.max, cost = Sim.upgradeCost(k, lv, t);
         const pend = (t.pending || []).filter((x) => x.k === k), full = !u.pit && !Sim.upsLeft(S(), t);
-        return `<div class="part"><div class="pn"><b>${u.name.toUpperCase()}</b><small>${u.desc}${u.fx.aero || u.fx.power ? ` <b class="eff">→ +${Sim.devGain(u.fx.aero ? t.aero : t.power, u.fx.aero || u.fx.power).toFixed(1)}${Sim.aduoPart(S(), t, k) ? ` <span class="gold">+${Sim.aduoPart(S(), t, k).toFixed(1)} ADUO</span>` : ''} on your car now</b>` : ''} · BUILD TIME ${bt(t, u)} RACE${bt(t, u) > 1 ? 'S' : ''}</small></div><div class="pb">${bar(lv, 0, max)}<small>LEVEL ${lv}${u.max != null ? ` / ${u.max}` : ''}${pend.length ? ` · <span class="gold">${pend.map((x) => `${x.left} RACE${x.left > 1 ? 'S' : ''} PENDING`).join(', ')}</span>` : ''}</small></div>
+        return `<div class="part"><div class="pn"><b>${u.name.toUpperCase()}</b><small>${u.desc}${u.fx.aero || u.fx.power ? ` <b class="eff">→ +${Sim.devGain(u.fx.aero ? t.aero : t.power, u.fx.aero || u.fx.power).toFixed(1)}${Sim.aduoPart(S(), t, k) ? ` <span class="gold">+${Sim.aduoPart(S(), t, k).toFixed(1)} ADUO</span>` : ''} on your car now</b>` : ''} · ${u.now ? '<b class="eff">WORKS STRAIGHT AWAY</b>' : `BUILD TIME ${bt(t, u)} RACE${bt(t, u) > 1 ? 'S' : ''}`}</small></div><div class="pb">${bar(lv, 0, max)}<small>LEVEL ${lv}${u.max != null ? ` / ${u.max}` : ''}${pend.length ? ` · <span class="gold">${pend.map((x) => `${x.left} RACE${x.left > 1 ? 'S' : ''} PENDING`).join(', ')}</span>` : ''}</small></div>
           <button class="btn red" data-buy="${k}" data-seat="${t.seat}" ${maxed || full || t.money < cost || (t.capCar || 0) + cost > capC(t) ? 'disabled' : ''}>${maxed ? 'MAXED' : (t.capCar || 0) + cost > capC(t) ? 'OVER CAP' : full ? `${Sim.UP_MAX} / ${Sim.UP_MAX} THIS RACE` : `${(t.cheap || 0) > 0 ? `<s style="opacity:.6;font-weight:600">${money(Sim.upgradeCost(k, lv, { ...t, cheap: 0, aduo: false }))}</s> ` : ''}${money(cost)}`}</button></div>`;
       }
 function hqSocial() {
