@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261227145940';
+const BUILD = '20261227162305';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -374,7 +374,7 @@ function unpackCars(o) {
   return o;
 }
 const SLOW_STICKY = new Set(['past', 'social', 'trophies', 'sprints', 'talks', 'grudges', 'midAwards', 'teams', 'history', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta', 'replays', 'seasonPrize']);
-const STICKY = ['past', 'seasonClips', 'pred', 'predPts', 'teams', 'feed', 'history', 'players', 'calendar', 'settings', 'results', 'seasonPrize', 'ready', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta', 'replays', 'social', 'trophies', 'sprints', 'talks', 'grudges', 'midAwards', 'launch', 'celebrate', 'celebNow'];
+const STICKY = ['swapAsk', 'past', 'seasonClips', 'pred', 'predPts', 'teams', 'feed', 'history', 'players', 'calendar', 'settings', 'results', 'seasonPrize', 'ready', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta', 'replays', 'social', 'trophies', 'sprints', 'talks', 'grudges', 'midAwards', 'launch', 'celebrate', 'celebNow'];
 // hall of fame across every career played on this device (the host's), merged with this game's seasons
 function hofList() {
   const G = App.G;
@@ -391,7 +391,7 @@ function snapshot() {
   const G = App.G;
   if (G.phase !== 'race' && G.phase !== 'quali' && G.phase !== 'prerace') { try { Sim.fixSprints(G); Sim.fixTrophies(G); Sim.midAwards(G); if (G.phase === 'hq') Sim.aduoCheck(G); } catch (e) { /* never block the game */ } try { Sim.fixTitles(G); } catch (e) { /* never block the game */ } try { Sim.fixPast(G); } catch (e) { /* never block the game */ } }
   return {
-    phase: G.phase, code: G.code, online: App.online, round: G.round, calendar: G.calendar, settings: G.settings,
+    swapAsk: G.swapAsk || [], phase: G.phase, code: G.code, online: App.online, round: G.round, calendar: G.calendar, settings: G.settings,
     players: G.players, ready: G.ready, feed: G.feed.slice(G.phase === 'race' || G.phase === 'quali' ? -16 : -40), results: G.results, history: G.history,
     season: G.season, seasonPrize: G.seasonPrize, market: G.market, staffMarket: G.staffMarket, news: G.news || [],
     social: (G.social || []).slice(0, 40), trophies: G.trophies || [], sprints: G.sprints || [], talks: G.talks || [], grudges: G.grudges || [], midAwards: G.midAwards || null, aduo: G.aduo || null, launch: G.launch || null, celebrate: G.celebrate || null, celebNow: G.celebNow || null,
@@ -528,7 +528,7 @@ function resumeState(g) {
     if (R.fastest && R.fastest.t == null) R.fastest.t = Infinity;
     R.over = false; R.overAt = null; R.finishOrder = [];
   }
-  g.ready = {};
+  g.ready = {}; g.swapAsk = [];
   try { Sim.fixStarts(g); Sim.deliverNow(g); Sim.rebaseDev(g); for (const t of g.teams || []) if (t.rep == null) t.rep = Sim.REP0[t.i] ?? 60; } catch (e) { /* old save shape */ }
   return g;
 }
@@ -543,6 +543,42 @@ function leaveTeam(G, p) {
   const mate = G.players.find((x) => x.team === t.i && x !== p);
   if (mate) mate.car = null;
   p.team = null; p.car = null;
+}
+// ---- switching teams inside a running career (between races, or once the season is over).
+// Only the manager moves: the car, drivers, money, points and upgrades all stay with the team.
+function bossChange(G, t, wasAI) {
+  if (!t.owner) {                                                       // nobody left: the computer runs it from here
+    t.board = null; t.boardLog = []; t.compAuto = true; t.rookieRun = null; t.offers = []; delete t.ghost;
+    return;
+  }
+  t.board = 70; t.boardLog = []; t.boardWarned = false;                 // a new boss starts fresh with the board
+  if (wasAI) {
+    t.compAuto = false;
+    t.rookieRaces = Math.max(t.rookieRaces || 0, Sim.rookieNeed(G));     // computer teams never had to run rookies: no ban for the new boss
+    if (G.phase === 'hq') Sim.refreshOffers(G, t);
+  }
+}
+function clearAsks(G, ids) { G.swapAsk = (G.swapAsk || []).filter((x) => !ids.includes(x.from) && !ids.includes(x.to)); for (const id of ids) delete G.ready[id]; }
+function closeDeals(G, tis) { for (const x of G.deals || []) if (x.status === 'open' && (tis.includes(x.from) || tis.includes(x.to))) x.status = 'withdrawn'; }
+function moveToTeam(G, p, t) {                                          // into a team nobody runs
+  const old = p.team != null ? G.teams[p.team] : null;
+  leaveTeam(G, p); p.spec = false; p.car = null;
+  t.owners = [p.id]; syncOwner(t); p.team = t.i; delete t.ghost;
+  if (old && !old.owner) bossChange(G, old, false);
+  bossChange(G, t, true);
+  closeDeals(G, [t.i, ...(old ? [old.i] : [])]); clearAsks(G, [p.id]);
+  Sim.feed(G, `🔁 ${p.name} ${old ? `leaves ${old.name} and takes` : 'takes'} over ${t.name}!`, 'sc');
+}
+function swapTeams(G, p, q) {                                           // two players trade places
+  const a = G.teams[p.team], b = G.teams[q.team], pc = p.car, ga = a.ghost, gb = b.ghost;
+  a.owners = a.owners.map((id) => (id === p.id ? q.id : id)); b.owners = b.owners.map((id) => (id === q.id ? p.id : id));
+  p.team = b.i; q.team = a.i; p.car = q.car; q.car = pc;
+  syncOwner(a); syncOwner(b);
+  delete a.ghost; delete b.ghost;                                       // a stand-in follows its player to the new team
+  if (gb) a.ghost = { lead: a.drivers[0].code }; if (ga) b.ghost = { lead: b.drivers[0].code };
+  bossChange(G, a, false); bossChange(G, b, false);
+  closeDeals(G, [a.i, b.i]); clearAsks(G, [p.id, q.id]);
+  Sim.feed(G, `🔁 TEAM SWAP: ${p.name} takes over ${b.name}, ${q.name} takes over ${a.name}!`, 'sc');
 }
 function controls(p, car) { return p && car && p.team === car.ti && (p.car == null || p.car === car.di); }
 
@@ -559,6 +595,7 @@ function handleCmd(cmd, origin) {
       p.id = origin.peer; p.online = true;
       G.teams.forEach((t) => { t.owners = t.owners.map((id) => (id === old ? p.id : id)); syncOwner(t); });
       if (G.ready[old]) { G.ready[p.id] = true; delete G.ready[old]; }
+      for (const x of G.swapAsk || []) { if (x.from === old) x.from = p.id; if (x.to === old) x.to = p.id; }
       Sim.feed(G, `${p.name} is back.`, 'chat');
     } else {
       if (G.players.length >= 12) { origin.conn.send({ t: 'denied', why: 'This room is full.' }); return; }
@@ -609,6 +646,31 @@ function handleCmd(cmd, origin) {
       leaveTeam(G, p); p.spec = false;
       if (mate) { const mine = cmd.car === 0 || cmd.car === 1 ? cmd.car : mate.car === 1 ? 0 : 1; p.car = mine; mate.car = 1 - mine; } else p.car = null;
       t.owners.push(p.id); syncOwner(t); p.team = t.i;
+      break;
+    }
+    case 'switch': {                                  // change team inside the career
+      if (G.phase !== 'hq' && G.phase !== 'final') return;
+      const t = G.teams[+cmd.team];
+      if (!t || t.i === p.team) return;
+      const boss = G.players.find((x) => x.team === t.i);
+      if (!boss) { moveToTeam(G, p, t); break; }
+      if (p.team == null) return;                     // nothing to give in return
+      const back = (G.swapAsk || []).find((x) => x.from === boss.id && x.to === p.id);
+      if (back) { swapTeams(G, p, boss); break; }      // he already asked for yours: done
+      G.swapAsk = [...(G.swapAsk || []).filter((x) => x.from !== p.id), { id: Date.now(), from: p.id, to: boss.id, ft: p.team, tt: t.i }];
+      Sim.feed(G, `🔁 ${p.name} wants to swap teams with ${boss.name}: ${G.teams[p.team].name} for ${t.name}.`, 'chat');
+      break;
+    }
+    case 'switchans': {
+      if (G.phase !== 'hq' && G.phase !== 'final') return;
+      const x = (G.swapAsk || []).find((y) => y.id === +cmd.id);
+      if (!x) return;
+      const a = G.players.find((y) => y.id === x.from), b = G.players.find((y) => y.id === x.to);
+      const mine = p.id === x.to || (isHost && b && !b.online && !b.local);   // the host answers for a friend who isn't here
+      if (!a || !b || a.team !== x.ft || b.team !== x.tt) { G.swapAsk = G.swapAsk.filter((y) => y !== x); break; }
+      if (!cmd.yes) { if (!mine && p.id !== x.from) return; G.swapAsk = G.swapAsk.filter((y) => y !== x); if (mine) Sim.feed(G, `${b.name} said no to the team swap.`, 'chat'); break; }
+      if (!mine) return;
+      swapTeams(G, a, b);
       break;
     }
     case 'mkteam': {
@@ -1863,6 +1925,31 @@ function myTeamBuilder(s) {
 }
 const mkRead = () => { const g = (id) => { const e = $(id); return e ? e.value : undefined; }; Object.assign(App.mk, { name: g('#mkname'), short: g('#mkshort'), color: g('#mkcol'), accent: g('#mkacc'), d1: g('#mkd1'), d2: g('#mkd2') }); };
 
+/* ---------- switch team inside the career ---------- */
+function swapAsksHTML() {
+  const s = S(), my = new Set(App.myIds), who = (id) => s.players.find((p) => p.id === id);
+  return (s.swapAsk || []).map((x) => {
+    const a = who(x.from), b = who(x.to); if (!a || !b) return '';
+    const A = s.teams[x.ft], B = s.teams[x.tt], forB = my.has(b.id), proxy = !forB && isHost() && !b.online && !b.local, sent = my.has(a.id);
+    if (!forB && !proxy && !sent) return '';
+    return `<div class="boardbar good"><span>🔁 TEAM SWAP: <b>${esc(a.name)}</b> takes ${esc(B.name)}, <b>${esc(b.name)}</b> takes ${esc(A.name)}</span>
+      <small>${forB ? `${esc(a.name)} wants to swap teams with you. Cars, drivers, money and points stay with the teams.` : proxy ? `${esc(b.name)} isn't in the room. You're the host, so you can answer for him: only do it if he said yes.` : `Waiting for ${esc(b.name)} to answer.`}</small>
+      <div>${forB || proxy ? `<button class="btn green sm" data-swans="${x.id}" data-yes="1" data-seat="${forB ? b.id : App.myIds[0]}">ACCEPT THE SWAP</button> <button class="btn dark sm" data-swans="${x.id}" data-seat="${forB ? b.id : App.myIds[0]}">NO</button>` : `<button class="btn dark sm" data-swans="${x.id}" data-seat="${a.id}">CANCEL</button>`}</div></div>`;
+  }).join('');
+}
+function switchHTML(seat) {
+  const s = S(), me = s.players.find((p) => p.id === seat); if (!me) return '';
+  const own = me.team != null ? s.teams[me.team] : null, open = App.swOpen || !own;
+  if (!open) return `<section class="panel swt"><button class="btn dark" data-swopen="1">🔁 SWITCH TEAM</button></section>`;
+  const list = s.teams.slice().sort((a, b) => b.aero + b.power - a.aero - a.power);
+  return `<section class="panel swt"><h4>🔁 ${own ? 'SWITCH TEAM' : 'PICK A TEAM'}</h4>
+    <p class="hint">Only you move. The car, drivers, money, points, upgrades and next-season fund stay with the team. A free team is yours straight away; a friend has to accept the swap.</p>
+    <table class="cal"><thead><tr><th>TEAM</th><th>CAR</th><th>POINTS</th><th>DRIVERS</th><th>RUN BY</th><th></th></tr></thead><tbody>
+    ${list.map((t) => { const boss = s.players.find((p) => p.team === t.i), mine = own && own.i === t.i, asked = boss && (s.swapAsk || []).some((x) => x.from === me.id && x.to === boss.id), key = `${seat}.${t.i}`, sure = App.swConf === key;
+      return `<tr class="${mine ? 'next' : ''}"><td><i class="sw" style="background:${t.color}"></i>${esc(t.name)}</td><td>${((t.aero + t.power) / 2).toFixed(1)}</td><td>${t.points}</td><td>${t.drivers.map((d) => esc(d.code)).join(' · ')}</td><td>${boss ? esc(ownerName(t)) : `Free · ${money(t.money)}`}</td>
+        <td>${mine ? '<b class="gold">YOU</b>' : asked ? 'ASKED' : boss && !own ? '' : `<button class="btn ${sure ? 'red' : boss ? 'dark' : 'green'} sm" data-switch="${t.i}" data-seat="${seat}">${sure ? 'TAP AGAIN' : boss ? 'ASK TO SWAP' : 'TAKE OVER'}</button>`}</td></tr>`; }).join('')}
+    </tbody></table>${own ? '<button class="btn dark sm" data-swopen="0">CLOSE</button>' : ''}</section>`;
+}
 /* ---------- team HQ between races ---------- */
 function renderHQ() {
   const s = S(), t = myTeams().find((x) => x.seat === App.seat) || myTeams()[0];
@@ -1870,7 +1957,7 @@ function renderHQ() {
   if (!t && !['standings', 'calendar', 'news', 'hall', 'replays', 'trophies'].includes(App.tab)) App.tab = 'standings';
   const body = { dashboard: hqDashboard, news: hqNews, replays: hqReplays, contracts: hqContracts, livery: hqLivery, drivers: hqDrivers, market: hqMarket, car: hqCar, staff: hqStaff, sponsors: hqSponsors, finances: hqFinances, stats: hqStats, standings: hqStandings, calendar: hqCalendar, hall: hqHall, trophies: hqTrophies }[App.tab](t);
   const s0 = S(), launch = s0.launch && s0.launch === s0.season && s0.round === 0 && App.launchSeen !== s0.season ? launchHTML(s0) : '';
-  return `${launch}${topbar()}<div class="page hq">${seatTabs('TEAM OF')}${body}</div>
+  return `${launch}${topbar()}<div class="page hq">${seatTabs('TEAM OF')}${swapAsksHTML()}${!t ? switchHTML(App.seat) : ''}${body}${t && App.tab === 'dashboard' ? switchHTML(t.seat) : ''}</div>
     <nav class="tabbar">${tabs.map(([k, l]) => `<button class="${App.tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('')}</nav>`;
 }
 function readyList() {
@@ -3700,6 +3787,7 @@ function renderFinal() {
       ${!coop && humans.length ? `<h3>BRAGGING RIGHTS</h3>${playersTable()}` : ''}
       ${isHost() ? `<div class="finbtns"><button class="btn green big" data-act="nextseason">START SEASON ${(s.season || 1) + 1} · KEEP CAREER</button><button class="btn dark" data-act="newseason">NEW GAME FROM SCRATCH</button></div>` : '<p class="hint">Waiting for the host to start the next season…</p>'}
     </div>
+    ${swapAsksHTML()}${seatsHere().map((p) => switchHTML(p.id)).join('')}
     ${awardsHTML(s.awards)}
     ${s.seasonPrize ? `<section class="panel"><h4>END-OF-SEASON PRIZE MONEY</h4><table class="cal"><thead><tr><th>POS</th><th>TEAM</th><th>CONSTRUCTORS' PRIZE</th><th>DRIVERS' BONUS</th><th>TOTAL</th></tr></thead><tbody>
       ${s.seasonPrize.map((o) => { const t = s.teams[o.ti]; return `<tr class="${t.owner ? 'next' : ''}"><td>${o.pos}</td><td><i class="sw" style="background:${t.color}"></i>${esc(t.name)}</td><td>+${money(o.prize)}</td><td>${o.drv ? `+${money(o.drv)} <small>${esc(o.drvNames.join(', '))}</small>` : ''}</td><td><b>+${money(o.prize + o.drv)}</b></td></tr>`; }).join('')}
@@ -3881,6 +3969,14 @@ function handlePress(b, e) {
     renderLive();
     return;
   }
+  if (d.swopen != null) { App.swOpen = d.swopen === '1'; App.swConf = null; App.built = null; render(); return; }
+  if (d.switch != null) {
+    const key = `${seat}.${d.switch}`;
+    if (App.swConf !== key) { App.swConf = key; App.built = null; render(); return; }                       // second tap to be sure
+    App.swConf = null; App.swOpen = false; App.liv = null;
+    return act({ t: 'switch', team: +d.switch, seat });
+  }
+  if (d.swans) { App.liv = null; return act({ t: 'switchans', id: +d.swans, yes: d.yes === '1', seat }); }
   if (d.pick != null) return act({ t: 'pick', team: +d.pick, car: d.car != null ? +d.car : undefined, seat });
   if (d.cal) return act({ t: 'settings', calMode: d.cal });
   if (d.caltog != null) return act({ t: 'settings', calTog: +d.caltog });
