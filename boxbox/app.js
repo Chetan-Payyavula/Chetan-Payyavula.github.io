@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261228223306';
+const BUILD = '20261228223658';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -2292,10 +2292,10 @@ function compSeat(t, di, grid) {
     const c = t.comp[di], d = t.drivers[di], mine = p.car == null || p.car === di, mw = Sim.COMP_MODES[c.mode].wear;
     const risk = PK().reduce((a, k) => a + partHz(k, fitP(c, k).w + per * mw * PT()[k].wear), 0) * (c.mode === 'push' ? 1.15 : 1);
     const power = PK().reduce((a, k) => a + (fitP(c, k).up ? PT()[k].up.power : 0), 0);
-    const overNow = PK().filter((k) => c.parts[k].length >= alloc).length;
+    const overNow = grid ? PK().length : PK().filter((k) => c.parts[k].length >= alloc).length;
     const penAfter = (n) => { const o = now ? (grid.penN || 0) + n : c.over + n, x = now ? Sim.penText(Math.min(5, o)) + (o > 5 ? `, then ${Sim.penText(o - 5)}` : '') : Sim.penText(o) + (grid ? ' at the grand prix' : ''); return x.toUpperCase(); };
     const row = (k) => {
-      const P = PT()[k], arr = c.parts[k], over = arr.length >= alloc, ck = `${di}.${k}`, conf = App.confirmComp === ck;
+      const P = PT()[k], arr = c.parts[k], over = !!grid || arr.length >= alloc, ck = `${di}.${k}`, conf = App.confirmComp === ck;
       const life = arr.filter((x) => !x.dead).reduce((a, x) => a + Math.max(0, 100 - x.w), 0) + Math.max(0, alloc - arr.length) * 100;
       const races = life / (per * mw * P.wear), cost = up ? P.up.cost : 0;
       return `<div class="prow"><div class="ph"><b>${P.name}</b><small>${esc(P.full)} · ${arr.length}/${alloc} USED</small><em class="${races >= rem ? 'good' : 'bad'}">≈${races.toFixed(1)} RACES LEFT FOR ${rem}</em></div>
@@ -2306,7 +2306,7 @@ function compSeat(t, di, grid) {
     const pk = `${di}.pu`, pconf = App.confirmComp === pk, puCost = up ? PK().reduce((a, k) => a + PT()[k].up.cost, 0) : 0;
     const upBar = `<div class="kv"><span>BUILD NEW PARTS TO</span><span class="modes"><button class="chip ${up ? 'on' : ''}" data-compup="1">⚡ UPGRADED SPEC (+POWER, COSTS MONEY)</button><button class="chip ${!up ? 'on' : ''}" data-compup="0">STANDARD (FREE)</button></span></div>`;
     const puBtn = `<button class="btn ${pconf ? 'red' : 'dark'} sm full" data-comp="new" data-ck="pu" data-di="${di}" data-seat="${t.seat}" data-conf="${overNow ? pk : ''}" data-up="${up ? 1 : 0}" ${mine && t.money >= puCost ? '' : 'disabled'}>${pconf ? `TAP AGAIN: ALL FIVE NEW, ${penAfter(overNow)}` : `WHOLE NEW POWER UNIT (ALL 5 PARTS)${up ? ` ⚡ · ${money(puCost)}` : ''} · ${overNow ? penAfter(overNow) : 'NO PENALTY'}`}</button>`;
-    if (grid) return `<div class="parc"><p class="hint">Fitting a part you already have is free. A new one past your ${alloc}: 1 = 5 grid places, 2 = 10, 3 or more = pit lane start${now ? ', and the grid changes straight away' : ', served at the grand prix'}. It can't be undone.</p>${upBar}${PK().map(row).join('')}${puBtn}</div>`;
+    if (grid) return `<div class="parc"><p class="hint">Going back to a part you already have is free. After qualifying every NEW part is a penalty, even if you have some left: 1 = 5 grid places, 2 = 10, 3 or more = pit lane start${now ? ', and the grid changes straight away' : ', served at the grand prix'}. It can't be undone.</p>${upBar}${PK().map(row).join('')}${puBtn}</div>`;
     return `<section class="panel"><h4>${esc(d.name)} <small>${esc(d.code)}${driverOwner(t.i, di) ? ` · ${esc(driverOwner(t.i, di))}` : ''}</small></h4>
       ${c.pen || c.pitlane ? `<div class="alert bad">PENALTY AT THE NEXT GRAND PRIX: ${c.pitlane ? 'PIT LANE START' : `${c.pen} GRID PLACES`} (${esc(c.notes.join(', '))})${c.over > 5 ? ` · THEN ${Sim.penText(c.over - 5).toUpperCase()} AT THE RACES AFTER` : ''}</div>` : ''}
       <div class="kv"><span>ENGINE MODE</span><span class="modes">${Object.entries(Sim.COMP_MODES).map(([k, x]) => `<button class="chip ${c.mode === k ? 'on' : ''}" data-comp="mode" data-cm="${k}" data-di="${di}" data-seat="${t.seat}" ${mine ? '' : 'disabled'}>${x.name.toUpperCase()}</button>`).join('')}</span></div>
@@ -2322,7 +2322,7 @@ function hqComponents(t) {
   return `<section class="panel"><h4>COMPONENT MANAGEMENT <small>${alloc} OF EACH PART PER CAR THIS SEASON · EACH LASTS ABOUT ${Sim.PART_LIFE} RACES</small></h4>
       <label class="kv chk"><span>LET THE ENGINEERS MANAGE PARTS (SWAPS, UPGRADES AND ENGINE MODE BEFORE EACH WEEKEND)</span><input type="checkbox" data-compauto="1" data-seat="${t.seat}" ${t.compAuto ? 'checked' : ''}></label>
       <div class="kv"><span>BUILD NEW PARTS TO</span><span class="modes"><button class="chip ${up ? 'on' : ''}" data-compup="1">⚡ UPGRADED SPEC (+POWER, COSTS MONEY)</button><button class="chip ${!up ? 'on' : ''}" data-compup="0">STANDARD (FREE)</button></span></div>
-      <p class="hint">Five parts: ICE, turbocharger (TC), MGU-K, energy store (ES) and gearbox (GB). Each wears about ${per.toFixed(0)}% a race weekend (a third more on sprint weekends). Past 65% a part costs lap time; past 100% (about 7.5 races) it can fail. Swap between your own parts for free; new parts within the allocation are free. Beyond it: 1 new part = 5 grid places, 2 = 10, 3 or more = pit lane start. Every extra full power unit is its own pit lane start, served one race at a time. Upgraded-spec parts add power while they're fitted (ICE +2, TC +1, MGU-K +1, ES +0.8, GB +0.5), so a penalty can pay off. They are paid from the bank, not the car budget cap. You can also change parts on the starting grid, after qualifying.</p></section>
+      <p class="hint">Five parts: ICE, turbocharger (TC), MGU-K, energy store (ES) and gearbox (GB). Each wears about ${per.toFixed(0)}% a race weekend (a third more on sprint weekends). Past 65% a part costs lap time; past 100% (about 7.5 races) it can fail. Swap between your own parts for free; new parts within the allocation are free. Beyond it: 1 new part = 5 grid places, 2 = 10, 3 or more = pit lane start. Every extra full power unit is its own pit lane start, served one race at a time. Upgraded-spec parts add power while they're fitted (ICE +2, TC +1, MGU-K +1, ES +0.8, GB +0.5), so a penalty can pay off. They are paid from the bank, not the car budget cap. You can also change parts on the starting grid, after qualifying: old parts are free there, but every new one is a penalty.</p></section>
     <div class="grid2">${compSeat(t, 0)}${compSeat(t, 1)}</div>`;
 }
 

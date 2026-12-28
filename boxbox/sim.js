@@ -217,7 +217,7 @@ function newComp(G, ti, di, kind, up) {
   }
   if (over) {
     const before = c.over; c.over += over; setPen(c);
-    if (!(G.phase === 'prerace' && G.race && G.race.kind === 'gp')) feed(G, `${d.name} (${t.short}) takes ${over === 1 ? `a new ${PARTS[kinds.find((k) => c.notes.includes(`new ${PARTS[k].name}`)) || kinds[0]].name}` : `${over} new power unit parts`} beyond the allocation: ${penText(c.over).toUpperCase()}${before ? ' in total' : ''}.`, 'dnf');
+    if (G.phase !== 'prerace') feed(G, `${d.name} (${t.short}) takes ${over === 1 ? `a new ${PARTS[kinds.find((k) => c.notes.includes(`new ${PARTS[k].name}`)) || kinds[0]].name}` : `${over} new power unit parts`} beyond the allocation: ${penText(c.over).toUpperCase()}${before ? ' in total' : ''}.`, 'dnf');
   }
   return { over, pen: c.pitlane ? 'pitlane' : c.pen, cost };
 }
@@ -297,21 +297,25 @@ function regrid(R) {
   const key = (c) => (c.pitlane ? 1000 + c.grid0 : c.grid0 + c.gridPen + (c.gridPen ? 0.5 : 0));
   R.cars.slice().sort((a, b) => key(a) - key(b)).forEach((c, i) => { c.grid = i + 1; });
 }
-// parc ferme: parts changed between qualifying and the race. A part you already have is a free swap; a new one past the allocation costs
-// 5 places, two 10, three or more a pit lane start, and the grid is redrawn straight away. On a sprint grid the grand prix pays for it.
+// parc ferme: parts changed between qualifying and the race. A part you already have is a free swap; every new one is a penalty, even inside
+// the allocation: one costs 5 places, two 10, three or more a pit lane start, and the grid is redrawn straight away. On a sprint grid the grand prix pays for it.
 function parcFerme(G, ti, di, op, kind, x) {
   const R = G.race, t = G.teams[ti], sc = t && okComps(t) && t.comp[di];
   if (!R || G.phase !== 'prerace' || !sc) return false;
   if (op === 'fit') return fitComp(G, ti, di, kind, x);
   const car = R.cars.find((c) => c.ti === ti && c.di === di), had = sc.over; if (!car) return false;
   const r = newComp(G, ti, di, kind, !!x); if (!r) return false;
+  const add = kind === 'pu' ? PART_KEYS.length : 1;                  // new after qualifying: it always counts
   const d = t.drivers[di], what = kind === 'pu' ? 'a whole new power unit' : `a new ${PARTS[kind].name}`;
-  if (!r.over || R.kind !== 'gp') { feed(G, `PARC FERMÉ: ${what}${x ? ' (upgraded spec ⚡)' : ''} for ${d.name}${r.over ? ', with the penalty at the grand prix' : ''}.`, 'chat'); return r; }
+  if (R.kind !== 'gp') {
+    sc.over = had + add; if (!sc.notes.length) sc.notes.push('parts changed after sprint qualifying'); setPen(sc);
+    feed(G, `PARC FERMÉ: ${d.name} (${t.short}) takes ${what}${x ? ' ⚡' : ''} after sprint qualifying. ${penText(sc.over).replace(/^./, (y) => y.toUpperCase())} at the grand prix.`, 'dnf'); return r;
+  }
   if (R.cars.some((c) => c.grid0 == null)) {                          // a grid saved before this existed: put the qualifying order back first
     R.cars.forEach((c) => { c.penN = c.pitlane ? 3 : Math.round((c.gridPen || 0) / 5); });
     const q = (c) => (c.qpos || c.grid) + (c.impPen ? c.impPen + 0.5 : 0); R.cars.slice().sort((a, b) => q(a) - q(b)).forEach((c, i) => { c.grid0 = i + 1; });
   }
-  const first = !car.penN, n = (car.penN || 0) + r.over, late = Math.max(0, n - 5);
+  const first = !car.penN, n = (car.penN || 0) + add, late = Math.max(0, n - 5);
   car.penN = Math.min(5, n); car.pitlane = car.penN >= 3; car.gridPen = car.pitlane ? 0 : car.penN * 5;
   sc.over = had + late; if (!sc.over) sc.notes = []; setPen(sc);       // one race pays for five parts at most, like everywhere else
   regrid(R);
