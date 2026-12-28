@@ -2106,7 +2106,16 @@ function ghostHQ(G, t) {
     if (f.tyre) return 0.05; if (f.pace) return 0.03 * t.drivers.filter((d) => d.pace < 99).length; if (f.rel) return t.rel < 97 ? 0.03 : 0;
     return 0.012;
   };
-  for (let n = 0; n < 4; n++) {
+  // a stand-in told to play it like a friend who saves up for ADUO (ghost.aduo): no parts until the window opens, then the best two every race
+  if (t.ghost.aduo && aduoWindows(G).length) {
+    const a = G.aduo, open = a && a.s === G.season && G.round >= a.from && G.round <= a.to;
+    for (let n = 0; open && n < 2; n++) {
+      const k = ['floor', 'engine', 'frontwing', 'rearwing'].map((x) => { const f = UPGRADES[x].fx, c = upgradeCost(x, t.lv[x], t), first = (t.pending || []).some((q) => UPGRADES[q.k].fx.aero && f.aero || UPGRADES[q.k].fx.power && f.power);
+        return { x, c, v: ((f.aero ? devGain(t.aero, f.aero) : devGain(t.power, f.power)) * (first ? 0.85 : 1) + aduoPart(G, t, x)) / Math.pow(c, 0.75) }; })
+        .filter((x) => upsLeft(G, t) && t.money >= x.c + 5 && (t.capCar || 0) + x.c <= capCar(G, t) - 4).sort((x, y) => y.v - x.v)[0];
+      if (!k || !buy(G, t.i, k.x)) break;
+    }
+  } else for (let n = 0; n < 4; n++) {
     const k = Object.keys(UPGRADES).filter((x) => { const c = upgradeCost(x, t.lv[x], t); return (UPGRADES[x].max == null || t.lv[x] < UPGRADES[x].max) && (UPGRADES[x].pit || UPGRADES[x].now || upsLeft(G, t)) && t.money >= c + 5 && (t.capCar || 0) + c <= now; })
       .map((x) => ({ x, v: worth(x) / upgradeCost(x, t.lv[x], t) * rnd(0.85, 1.15) })).sort((a, b) => b.v - a.v)[0];
     if (!k || k.v <= 0.0008 || !buy(G, t.i, k.x)) break;
