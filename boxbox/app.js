@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261228145835';
+const BUILD = '20261228210036';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -376,8 +376,8 @@ function unpackCars(o) {
   }
   return o;
 }
-const SLOW_STICKY = new Set(['past', 'social', 'trophies', 'sprints', 'talks', 'grudges', 'midAwards', 'teams', 'history', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta', 'replays', 'seasonPrize']);
-const STICKY = ['swapAsk', 'past', 'seasonClips', 'pred', 'predPts', 'teams', 'feed', 'history', 'players', 'calendar', 'settings', 'results', 'seasonPrize', 'ready', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta', 'replays', 'social', 'trophies', 'sprints', 'talks', 'grudges', 'midAwards', 'launch', 'celebrate', 'celebNow'];
+const SLOW_STICKY = new Set(['past', 'gaps', 'social', 'trophies', 'sprints', 'talks', 'grudges', 'midAwards', 'teams', 'history', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta', 'replays', 'seasonPrize']);
+const STICKY = ['swapAsk', 'past', 'gaps', 'seasonClips', 'pred', 'predPts', 'teams', 'feed', 'history', 'players', 'calendar', 'settings', 'results', 'seasonPrize', 'ready', 'market', 'staffMarket', 'news', 'press', 'dotd', 'deals', 'awards', 'hall', 'hof', 'meta', 'replays', 'social', 'trophies', 'sprints', 'talks', 'grudges', 'midAwards', 'launch', 'celebrate', 'celebNow'];
 // hall of fame across every career played on this device (the host's), merged with this game's seasons
 function hofList() {
   const G = App.G;
@@ -392,13 +392,13 @@ function changed() { save(); broadcast(); render(); }
 
 function snapshot() {
   const G = App.G;
-  if (G.phase !== 'race' && G.phase !== 'quali' && G.phase !== 'prerace') { try { Sim.fixSprints(G); Sim.fixTrophies(G); Sim.midAwards(G); if (G.phase === 'hq') Sim.aduoCheck(G); } catch (e) { /* never block the game */ } try { Sim.fixTitles(G); } catch (e) { /* never block the game */ } try { Sim.fixPast(G); } catch (e) { /* never block the game */ } }
+  if (G.phase !== 'race' && G.phase !== 'quali' && G.phase !== 'prerace') { try { Sim.fixSprints(G); Sim.fixTrophies(G); Sim.midAwards(G); if (G.phase === 'hq') Sim.aduoCheck(G); } catch (e) { /* never block the game */ } try { Sim.fixTitles(G); } catch (e) { /* never block the game */ } try { Sim.fixPast(G); } catch (e) { /* never block the game */ } try { gapFill(G); } catch (e) { /* never block the game */ } }
   return {
     swapAsk: G.swapAsk || [], phase: G.phase, code: G.code, online: App.online, round: G.round, calendar: G.calendar, settings: G.settings,
     players: G.players, ready: G.ready, feed: G.feed.slice(G.phase === 'race' || G.phase === 'quali' ? -16 : -40), results: G.results, history: G.history,
     season: G.season, seasonPrize: G.seasonPrize, market: G.market, staffMarket: G.staffMarket, news: G.news || [],
     social: (G.social || []).slice(0, 40), trophies: G.trophies || [], sprints: G.sprints || [], talks: G.talks || [], grudges: G.grudges || [], midAwards: G.midAwards || null, aduo: G.aduo || null, launch: G.launch || null, celebrate: G.celebrate || null, celebNow: G.celebNow || null,
-    replays: G.replays || [], seasonClips: G.phase === 'final' ? G.seasonClips || [] : [], pred: G.pred || {}, predPts: G.predPts || {}, past: G.past || [],
+    replays: G.replays || [], seasonClips: G.phase === 'final' ? G.seasonClips || [] : [], pred: G.pred || {}, predPts: G.predPts || {}, past: G.past || [], gaps: G.gaps || [],
     press: G.press || null, dotd: G.dotd ? { ...G.dotd, shares: Sim.dotdShares(G) } : null, deals: G.deals || [], awards: G.awards || null, hall: G.hall || [], hof: hofList(),
     meta: { caps: G.teams.map((t) => Sim.capCar(G, t)), teamCaps: G.teamCaps || null, rules: G.rules || {}, ruleChanges: G.ruleChanges || [], retired: G.retired || [], retiredNow: G.retiredNow || [], alloc: Sim.compAlloc(G), perRace: +Sim.compPerRace(G).toFixed(1), capCar: Sim.capCar({ ...G, teamCaps: null }), capDrv: Sim.capDrv(G) },
     teams: G.teams.map((t) => ({ ...t, drivers: t.drivers.map((d) => ({ ...d })) })),
@@ -449,11 +449,30 @@ function recTick(G) {
     for (const c of R.cars) if (c.lap !== Rec.lap[c.id]) { Rec.lap[c.id] = c.lap; (Rec.wear[c.id] = Rec.wear[c.id] || [])[c.lap] = Math.round((c.wear || 0) * 100); if (own.includes(c.ti)) (Rec.own[c.id] = Rec.own[c.id] || [])[c.lap] = [c.mode, c.order || '', c.fuelLeft != null ? +c.fuelLeft.toFixed(1) : null]; }
   }
 }
+// career records for gaps (pole to P2, winner to P2, grands prix only): small, in the save, so friends see them too
+// one entry: [season, round, 'q' or 'r', gp, first, his team, second, his team, seconds]
+function gapAdd(G, d) {
+  const put = (k, a, b, v) => { if (!a || !b || v == null || !isFinite(v) || v < 0) return; G.gaps = (G.gaps || []).filter((x) => !(x[0] === d.s && x[1] === d.r && x[2] === k)); G.gaps.push([d.s, d.r, k, d.gp || '', a.code, a.team, b.code, b.team, +v.toFixed(3)]); };
+  const q = d.quali && d.quali.cars, r = d.race && d.race.rows;
+  if (q && q[0] && q[1] && q[0].q === 1 && q[1].q === 2 && q[0].t != null && q[1].t != null) put('q', q[0], q[1], q[1].t - q[0].t);
+  if (r && r[0] && r[1] && !r[0].dnf && !r[1].dnf) { const m = /^\+(\d+(?:\.\d+)?)s?$/.exec(String(r[1].gap || '').trim()); if (m) put('r', r[0], r[1], +m[1]); }   // a lapped P2 has no gap in seconds
+}
+// races from before these records existed: read them once from the race logs on this computer
+function gapFill(G) {
+  if (App.gapFor === G) return; App.gapFor = G; if (!G.cid) return;
+  const have = new Set((G.gaps || []).map((x) => `${x[0]}.${x[1]}.${x[2]}`)), S0 = G.season || 1, pre = `boxbox.log.${App.slot || 1}.`;
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i); if (!k.startsWith(pre)) continue; const [s, r] = k.slice(pre.length).split('.').map(Number);
+    if (!(s < S0 || (s === S0 && (r < G.round || (r === G.round && (G.phase === 'results' || G.phase === 'final')))))) continue;
+    if (have.has(`${s}.${r}.q`) && have.has(`${s}.${r}.r`)) continue;
+    let d = null; try { d = JSON.parse(localStorage.getItem(k)); } catch (e) { /* skip it */ } if (d && d.cid === G.cid) gapAdd(G, { ...d, s, r });
+  }
+}
 function recQuali(G) {                                                     // qualifying is over: every lap, every segment, the grid
   const d = recOpen(G), R = G.race, own = recOwn(G);
   d[R.kind === 'sprint' ? 'sprintQuali' : 'quali'] = { at: Date.now(), wet: R.W.w0 || 0, fc: R.W.forecast ? { pct: R.W.forecast.pct, around: R.W.forecast.around } : null,
     cars: R.cars.slice().sort((a, b) => (a.qpos || 99) - (b.qpos || 99)).map((c) => ({ code: Sim.getDriver(G, c).code, team: G.teams[c.ti].short, q: c.qpos, t: c.q != null && isFinite(c.q) ? +c.q.toFixed(3) : null, out: c.qElim || null, grid: c.grid, pen: c.gridPen || 0, pl: c.pitlane ? 1 : 0, laps: (Rec.ql || {})[c.id] || [], ...(own.includes(c.ti) ? { df: c.df } : {}) })) };
-  Rec.dirty = true;
+  Rec.dirty = true; if (R.kind !== 'sprint') gapAdd(G, { s: d.s, r: d.r, gp: d.gp, quali: d.quali });
 }
 function recRace(G) {                                                      // the flag: classification with every gap, every lap of every car, and the standings after it
   const d = recOpen(G), R = G.race, res = G.results; if (!R || !res || !res.rows) return; const by = new Map(G.players.map((p) => [p.id, p.name])), own = recOwn(G), n2 = (x) => (x != null && isFinite(x) ? +x.toFixed(3) : null), me = Rec.R === R;
@@ -462,7 +481,7 @@ function recRace(G) {                                                      // th
     rows: res.rows.map((x) => { const c = R.cars[x.id], t = G.teams[x.ti]; return { pos: x.pos, code: x.code, name: x.name, team: t.short, by: (t.owners || []).map((o) => by.get(o)).filter(Boolean).join('+'), grid: x.grid, q: x.qpos, pl: c.pitlane ? 1 : 0, gap: x.gap, behind: x.dnf ? null : n2(tot(c) - tot(w)), time: n2(c.cross[c.lap]), pen: x.pen, best: n2(x.best), pts: x.pts, dnf: x.dnf ? 1 : 0, cause: x.cause, laps: c.lap, passes: x.passes, inc: x.inc, led: x.led, dmg: x.damage,
       pits: (c.pitLaps || []).map((l, i) => [l, (x.pits || [])[i] ?? null]), tyres: (c.stintLog || []).map((y) => [y.c, y.from]), at: c.cross.slice(0, c.lap + 1).map((y) => (y != null && isFinite(y) ? +y.toFixed(2) : null)), wear: me ? Rec.wear[c.id] || [] : [], ...(own.includes(c.ti) ? { fuel: c.fuel, drive: me ? Rec.own[c.id] || [] : [], df: c.df } : {}) }; }),
     points: G.teams.flatMap((t) => t.drivers.map((y) => [y.code, y.points])).sort((a, b) => b[1] - a[1]), teams: G.teams.map((t) => [t.short, t.points]).sort((a, b) => b[1] - a[1]) };
-  Rec.dirty = true;
+  Rec.dirty = true; if (R.kind !== 'sprint') gapAdd(G, { s: d.s, r: d.r, gp: d.gp, race: d.race });
 }
 // the race before the log existed: its gaps and lap times are still in the save, so keep those too
 function recBack(G) {
@@ -3430,7 +3449,14 @@ function recordsHTML() {
   const box = (title, k, unit) => `<div class="rec"><h5>${title}</h5>${top(k).map((x, i) => `<div class="kv"><span>${i + 1}. <i class="sw" style="background:${x.t.color}"></i>${esc(x.d.name)} <small>${esc(x.t.short)}</small></span><b>${x[k]}${unit ? ` ${unit}` : ''}</b></div>`).join('') || '<p class="hint">None yet.</p>'}</div>`;
   const totLaps = H.reduce((a, h) => a + h.rows.reduce((b, r) => b + (r.led || 0), 0), 0);
   return `<div class="recs">${box('MOST LAPS LED', 'led', 'laps')}${box('GRAND SLAMS', 'slams')}${box('HAT-TRICKS', 'hats')}${box('POLE POSITIONS', 'poles')}${box('WINS', 'wins')}${box('FASTEST LAPS', 'fl')}${box('DRIVER OF THE DAY', 'dotd')}</div>
-    <p class="hint">${totLaps} grand prix laps raced this season. Grand slam = pole, win, fastest lap and every lap led. Hat-trick = pole, win and fastest lap.</p>`;
+    <p class="hint">${totLaps} grand prix laps raced this season. Grand slam = pole, win, fastest lap and every lap led. Hat-trick = pole, win and fastest lap.</p>${gapsHTML(s)}`;
+}
+function gapsHTML(s) {
+  const L = s.gaps || []; if (!L.length) return '';
+  const col = (sh) => (s.teams.find((t) => t.short === sh) || {}).color || '#888', now = s.season || 1, first = L.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1])[0];
+  const box = (title, k, dir) => `<div class="rec"><h5>${title}</h5>${L.filter((x) => x[2] === k).sort((a, b) => dir * (a[8] - b[8]) || a[0] - b[0] || a[1] - b[1]).slice(0, 5).map((x, i) => `<div class="kv"><span>${i + 1}. <i class="sw" style="background:${col(x[5])}"></i>${esc(x[4])} over ${esc(x[6])} <small>${esc(x[3].replace(/ GP$/, ''))} · ${x[0] === now ? 'THIS SEASON' : `S${x[0]}`}</small></span><b style="text-transform:none">${x[8].toFixed(3)} s</b></div>`).join('') || '<p class="hint">None yet.</p>'}</div>`;
+  return `<h4 style="margin-top:18px">GAPS <small>WHOLE CAREER · GRANDS PRIX ONLY</small></h4><div class="recs" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr))">${box('CLOSEST RACES', 'r', 1)}${box('BIGGEST RACE WINS', 'r', -1)}${box('CLOSEST QUALIFYING', 'q', 1)}${box('BIGGEST QUALIFYING GAPS', 'q', -1)}</div>
+    <p class="hint">Race: winner to second. Qualifying: pole to second.${first[0] > 1 || first[1] > 0 ? ` Kept since season ${first[0]}, round ${first[1] + 1}.` : ''}</p>`;
 }
 // what a fuel load gets you: which driving mode reaches the flag, and what happens if none of them does
 const FMODE = [['push', 'PUSH'], ['normal', 'BALANCED'], ['save', 'CONSERVE']];
