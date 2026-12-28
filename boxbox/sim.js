@@ -217,7 +217,7 @@ function newComp(G, ti, di, kind, up) {
   }
   if (over) {
     const before = c.over; c.over += over; setPen(c);
-    feed(G, `${d.name} (${t.short}) takes ${over === 1 ? `a new ${PARTS[kinds.find((k) => c.notes.includes(`new ${PARTS[k].name}`)) || kinds[0]].name}` : `${over} new power unit parts`} beyond the allocation: ${penText(c.over).toUpperCase()}${before ? ' in total' : ''}.`, 'dnf');
+    if (!(G.phase === 'prerace' && G.race && G.race.kind === 'gp')) feed(G, `${d.name} (${t.short}) takes ${over === 1 ? `a new ${PARTS[kinds.find((k) => c.notes.includes(`new ${PARTS[k].name}`)) || kinds[0]].name}` : `${over} new power unit parts`} beyond the allocation: ${penText(c.over).toUpperCase()}${before ? ' in total' : ''}.`, 'dnf');
   }
   return { over, pen: c.pitlane ? 'pitlane' : c.pen, cost };
 }
@@ -276,11 +276,10 @@ function manageComps(G, t, force) {
 function applyGridPenalties(G) {
   const R = G.race;
   const ord = R.cars.slice().sort((a, b) => a.grid - b.grid);
-  const key = new Map();
   for (const c of ord) {
     const sc = seatComp(G, c);
+    c.grid0 = c.grid; c.penN = sc ? Math.min(5, sc.over || 0) : 0;      // the grid before engine penalties, and how many parts this race pays for
     c.gridPen = sc ? sc.pen : 0; c.pitlane = !!(sc && sc.pitlane);
-    key.set(c.id, c.pitlane ? 1000 + c.grid : c.grid + c.gridPen + (c.gridPen ? 0.5 : 0));
     if (sc && (sc.pen || sc.pitlane)) {
       const d = getDriver(G, c), t = getTeam(G, c);
       feed(G, `GRID PENALTY: ${d.name} (${t.short}) ${sc.pitlane ? 'starts from the PIT LANE' : `drops ${sc.pen} places`} for ${sc.notes.join(', ') || 'new parts'}.`, 'dnf');
@@ -291,7 +290,36 @@ function applyGridPenalties(G) {
       if (sc.over) feed(G, `${d.name} still has ${penText(sc.over)} to serve from his new engines.`, 'dnf');
     }
   }
-  ord.sort((a, b) => key.get(a.id) - key.get(b.id)).forEach((c, i) => { c.grid = i + 1; });
+  regrid(R);
+}
+// the grid from the qualifying order and everybody's engine penalties
+function regrid(R) {
+  const key = (c) => (c.pitlane ? 1000 + c.grid0 : c.grid0 + c.gridPen + (c.gridPen ? 0.5 : 0));
+  R.cars.slice().sort((a, b) => key(a) - key(b)).forEach((c, i) => { c.grid = i + 1; });
+}
+// parc ferme: parts changed between qualifying and the race. A part you already have is a free swap; a new one past the allocation costs
+// 5 places, two 10, three or more a pit lane start, and the grid is redrawn straight away. On a sprint grid the grand prix pays for it.
+function parcFerme(G, ti, di, op, kind, x) {
+  const R = G.race, t = G.teams[ti], sc = t && okComps(t) && t.comp[di];
+  if (!R || G.phase !== 'prerace' || !sc) return false;
+  if (op === 'fit') return fitComp(G, ti, di, kind, x);
+  const car = R.cars.find((c) => c.ti === ti && c.di === di), had = sc.over; if (!car) return false;
+  const r = newComp(G, ti, di, kind, !!x); if (!r) return false;
+  const d = t.drivers[di], what = kind === 'pu' ? 'a whole new power unit' : `a new ${PARTS[kind].name}`;
+  if (!r.over || R.kind !== 'gp') { feed(G, `PARC FERMÉ: ${what}${x ? ' (upgraded spec ⚡)' : ''} for ${d.name}${r.over ? ', with the penalty at the grand prix' : ''}.`, 'chat'); return r; }
+  if (R.cars.some((c) => c.grid0 == null)) {                          // a grid saved before this existed: put the qualifying order back first
+    R.cars.forEach((c) => { c.penN = c.pitlane ? 3 : Math.round((c.gridPen || 0) / 5); });
+    const q = (c) => (c.qpos || c.grid) + (c.impPen ? c.impPen + 0.5 : 0); R.cars.slice().sort((a, b) => q(a) - q(b)).forEach((c, i) => { c.grid0 = i + 1; });
+  }
+  const first = !car.penN, n = (car.penN || 0) + r.over, late = Math.max(0, n - 5);
+  car.penN = Math.min(5, n); car.pitlane = car.penN >= 3; car.gridPen = car.pitlane ? 0 : car.penN * 5;
+  sc.over = had + late; if (!sc.over) sc.notes = []; setPen(sc);       // one race pays for five parts at most, like everywhere else
+  regrid(R);
+  const pen = car.pitlane ? 'pit lane' : car.gridPen, ev = R.events.find((e) => e.k === 'gridpen' && e.who === d.name);
+  if (ev) ev.pen = pen; else R.events.push({ k: 'gridpen', who: d.name, team: t.name, pen });
+  if (first) (t.stats = t.stats || {}).gridPens = ((t.stats || {}).gridPens || 0) + 1;
+  feed(G, `PARC FERMÉ: ${d.name} (${t.short}) takes ${what}${x ? ' ⚡' : ''} after qualifying and ${car.pitlane ? 'starts from the PIT LANE' : `drops ${car.gridPen} places, to P${car.grid}`}.${sc.over ? ` ${penText(sc.over)} still to serve.` : ''}`, 'dnf');
+  return r;
 }
 
 const QSEG = [{ n: 'Q1', len: 900, keep: 16 }, { n: 'Q2', len: 720, keep: 10 }, { n: 'Q3', len: 600, keep: 0 }];   // long enough for three runs
@@ -3110,7 +3138,7 @@ function raceView(G) {
     return {
       ti: R.ti, laps: R.laps, lap: 0, t: 0, night: R.night, temp: R.temp0, speed: R.speed, paused: false, countdown: R.countdown, over: false, sc: false, kind: R.kind, minStops: R.minStops,
       w: +R.W.w0.toFixed(2), forecast: R.W.forecast, fastest: null,
-      cars: grid.map((c) => { const d = getDriver(G, c); return { id: c.id, ti: c.ti, di: c.di, code: d.code, name: d.name, pos: c.grid, grid: c.grid, qpos: c.qpos, gridPen: c.gridPen || 0, pitlane: !!c.pitlane, comp: compView(G, c), tyre: c.tyre, fuel: c.fuel, auto: c.auto, ovr: ovrOf(d), home: isHome(getTeam(G, c), d, R.track.gp), q: c.q, qElim: c.qElim, qgap: c.q != null && grid[0].q != null ? +(c.q - grid[0].q).toFixed(3) : null }; }),
+      cars: grid.map((c) => { const d = getDriver(G, c); return { id: c.id, ti: c.ti, di: c.di, code: d.code, name: d.name, pos: c.grid, grid: c.grid, qpos: c.qpos, gridPen: c.gridPen || 0, penN: c.penN || (c.pitlane ? 3 : Math.round((c.gridPen || 0) / 5)), pitlane: !!c.pitlane, comp: compView(G, c), tyre: c.tyre, fuel: c.fuel, auto: c.auto, ovr: ovrOf(d), home: isHome(getTeam(G, c), d, R.track.gp), q: c.q, qElim: c.qElim, qgap: c.q != null && grid[0].q != null ? +(c.q - grid[0].q).toFixed(3) : null }; }),
     };
   }
   const { order, pr } = standingOrder(R, t);
@@ -4255,7 +4283,7 @@ function teamStandings(G) { return G.teams.slice().sort((a, b) => b.points - a.p
 const Sim = { SIM_RATE, PTS, LENGTHS, TEAMS, TRACKS, TYRES, UPGRADES, clamp, rnd, pick, gauss, wetLoss, wearLoss, wetClass, wetness,
   fixTrophies, fixTitles, midAwards, makeWeather, newGame, startSeason, newRace, startRace, advance, process, requestBox, cancelBox, raceView, trackPos, pastHistory, fixPast, progress, finishRace,
   buy, nextRound, driverStandings, teamStandings, fmtLap, feed, upgradeCost, getDriver, getTeam, engineerCall, wearRate,
-  aduoCheck, aduoWindows, aduoGaps, aduoAt, aduoPart, aduoRank, COMP_MODES, PARTS, PART_KEYS, PART_LIFE, compPower, okComps, compAlloc, compPerRace, initComps, fitComp, newComp, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
+  aduoCheck, aduoWindows, aduoGaps, aduoAt, aduoPart, aduoRank, COMP_MODES, PARTS, PART_KEYS, PART_LIFE, compPower, okComps, compAlloc, compPerRace, initComps, fitComp, newComp, parcFerme, setCompMode, compBudget, manageComps, compHazard, compLoss, RULE_CHANGES, applyRuleChanges, capCar, capDrv, rule,
   answerPress, resolvePress, voteDotd, dotdShares, resolveDotd, ageAndRetire, proposeDeal, answerDeal, makeAwards, AGES, ownerOf,
   deliverNow, penText, ghostOn, ghostHQ, UP_MAX, upsLeft, FUEL, fuelMin, coastLoss, fixSprints, rateDrivers, TEAM_CAP, teamCap, HELMET_PATTERNS, defaultHelmet, setHelmet, fixStarts, is26, ERS, PU_OF, PU26, harvestMJ, OT_MIN, ES_CAP, energyProfile26, lapEnergy, ersSwitch, aiErs, setPrediction, joinAcademy, releaseJunior, promoteJunior, academyFee, ACADEMY_MAX, academyWage, repOf, repStars, REP0, carProg, deploySC, deployVSC, scLap, towMax, qTraffic, needsStop, DF, DF_STRAIGHT, DF_CORNER, dfBest, tyreRate, REAL_LAPS, DISTANCES, raceLaps, dfIdeal, dfLoss, degClass, DEG_BASE, MODES, SPEED_MULT, speedOf, FREE_AGENTS, initMarket, signDriver, signFee, ovrOf, growYoung, refreshStaffMarket, hireCandidate, retireCar, dmgLoss, repairTime, wetProfile, SPRINT_GPS, TWO_STOP_GPS, isHome, CAP_CAR, CAP_DRV, driverValue, demandOf, acceptChance, offerContract, windowOpen, seasonDay, LIVERY_PATTERNS, setLivery, LIVERY_FINISH, baseSalary, MORALE_FX, QSEG, qualiView, qStartRun, zeroLv, TRAIN, TRAIN_DESC, trainCost, train, SPEEDS, STAFF, STAFF_LV, staffHire, staffWage, hireStaff, salaries,
   refreshOffers, signSponsor, dropSponsor, finance, seasonPrizes, CONSTRUCTOR_PRIZE, investNext, nextCarCost, SKILL_KEYS, devGain, declineChance, rebaseDev, planDry, NIGHT, trackTemp, TRACK_TEMP, ENGINES, createMyTeam, allDriverPool, expectOf, tierOf, PEOPLE, TRAITS, traitOf, resignTalk, resignCost, pressFeud, personFee, personOf, hiredBy, hirePerson, setRookieRun, rookieNeed, appealPenalty, serveDT, radar, wetLabel, failChance,  salaryOf, withSkills };
