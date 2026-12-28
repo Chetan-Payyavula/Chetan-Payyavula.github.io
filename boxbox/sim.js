@@ -237,7 +237,8 @@ function compBudget(G, t, di, kind) {
 function manageComps(G, t, force) {
   if (!okComps(t)) return;
   const alloc = compAlloc(G), rem = G.calendar.length - G.round;
-  const canUp = (ks) => { const cost = ks.reduce((a, k) => a + PARTS[k].up.cost, 0); return t.money >= cost + 20 && (t.capCar || 0) + cost <= capCar(G, t); };
+  const keen = ghostOn(G, t) && !!t.ghost.aduo;                    // a stand-in playing like a friend: upgraded engines whenever there is one, paid from the bank
+  const canUp = (ks) => { const cost = ks.reduce((a, k) => a + PARTS[k].up.cost, 0); return t.money >= cost + 20 && (keen || (t.capCar || 0) + cost <= capCar(G, t)); };
   const fresh = (di, k, wantUp) => newComp(G, t.i, di, k, wantUp && canUp([k])) || newComp(G, t.i, di, k, false);   // upgraded if affordable, else standard
   t.comp.forEach((c, di) => {
     const auto = force || t.compAuto || !t.owner || ghostOn(G, t);
@@ -253,7 +254,9 @@ function manageComps(G, t, force) {
     for (const k of PART_KEYS) {
       const cur = fitted(c, k);
       if (end(k, cur) <= 101) continue;
-      if (c.parts[k].length < alloc) { fresh(di, k, Math.random() < 0.5); continue; }
+      const ups = keen && c.parts[k].map((x, i) => ({ x, i })).filter((o) => o.x.up && !o.x.dead && o.i !== c.fit[k] && end(k, o.x) <= 101).sort((a, b2) => b2.x.w - a.x.w)[0];
+      if (ups) { c.fit[k] = ups.i; continue; }
+      if (c.parts[k].length < alloc) { fresh(di, k, keen || Math.random() < 0.5); continue; }
       const spare = c.parts[k].map((x, i) => ({ x, i })).filter((o) => !o.x.dead && o.i !== c.fit[k] && end(k, o.x) <= 101).sort((a, b2) => a.x.w - b2.x.w)[0];
       if (spare) { c.fit[k] = spare.i; continue; }
       if (end(k, cur) > 106 && rem >= 2) pens.push(k);               // running it would risk a DNF: take the penalty
