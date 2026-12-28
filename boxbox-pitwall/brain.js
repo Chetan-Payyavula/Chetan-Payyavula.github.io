@@ -87,7 +87,7 @@ function build(q) {
   G.race = R; const byId = {};
   for (const c of v.cars) {
     const d = G.teams[c.ti].drivers[c.di], x = c.x || [0, 0, 88, 88, 86, 87, 88, 0.5, 95]; d.code = c.code; [d.craft, d.cons, d.starts, d.wet, d.fit] = x.slice(2, 7); G.teams[c.ti].staff.pitchief = x[7] / 0.1; G.teams[c.ti].rel = x[8];
-    const car = { id: c.id, ti: c.ti, di: c.di, tyre: c.tyre, wear: 0, age: 0, mode: 'normal', auto: true, lap: 0, cross: [0], pure: [0], pitArr: [false], scArr: [false], sec: [], bsec: [null, null, null], df: 'med', box: null, pitAt: null, nextTyre: null, stops: 0, used: [], wetUsed: false, status: 'run', dnf: null, best: null, last: null, pen: 0, grid: c.grid || c.pos, damage: 0, minStops: R.minStops, order: null, pitlane: !!c.pitlane, pos: c.pos, stintLog: [] };
+    const car = { id: c.id, ti: c.ti, di: c.di, tyre: c.tyre || 'M', wear: 0, age: 0, mode: 'normal', auto: true, lap: 0, cross: [0], pure: [0], pitArr: [false], scArr: [false], sec: [], bsec: [null, null, null], df: 'med', box: null, pitAt: null, nextTyre: null, stops: 0, used: [], wetUsed: false, status: 'run', dnf: null, best: null, last: null, pen: 0, grid: c.grid || c.pos, damage: 0, minStops: R.minStops, order: null, pitlane: !!c.pitlane, pos: c.pos, stintLog: [] };
     car.__p = x[0] - dfLoss(track, 'med'); byId[c.id] = car; R.cars[c.id] = car;
   }
   for (const c of v.cars) { const car = byId[c.id], x = c.x; car.__w = 1; if (x && x[1]) { const W = R.W, tl = car.lap; R.W = { w0: 0, rain: null, forecast: {} }; car.__w = clamp(x[1] / 100 / wear0(G, { ...car, tyre: 'M', lap: 0 }, 'M', 'normal'), 0.5, 1.6); R.W = W; car.lap = tl; } }
@@ -99,6 +99,10 @@ function firstStint(G, car, age) {
   if (!memo.has(k)) { const l = []; for (let i = 0; i < 24; i++) { const p = plan0(G, { ...car, used: [], stops: 0, wetUsed: false }, R.laps, 7); if (p && p.cs[0] === car.tyre) l.push(p.lens[0]); } memo.set(k, l); }
   const all = memo.get(k), l = all.filter((x) => x >= age); return l.length ? pick(l) : all.length ? age + rint(0, 2) : null;
 }
+function guessStart(G, car) {
+  if ((G.race.W || {}).w0 > 0.15) return G.race.W.w0 > 0.7 ? 'W' : 'I';
+  const p = plan0(G, { ...car, tyre: 'M', used: [], stops: 0, wetUsed: false }, G.race.laps, 6); return p ? p.cs[0] : pick(['S', 'M', 'M', 'H']);
+}
 function laterStint(G, car, L, age) {
   const R = G.race, at = L - age, used = car.used.slice(); if (used.length > 1 && used[used.length - 1] === car.tyre) used.pop();
   const k = `lt|${car.id}|${car.tyre}|${at}`; if (!memo.has(k)) { const p = plan0(G, { ...car, lap: at, wear: 0, stops: car.stops - 1, used }, R.laps - at + 1); memo.set(k, p && p.cs[0] === car.tyre ? p.lens[0] : null); }
@@ -108,7 +112,8 @@ function startFrom(S, q) {
   const { G, R, byId, prer } = S, v = q.v;
   if (prer) {
     for (const c of v.cars) {
-      const car = byId[c.id]; if (q.starts && q.starts[c.id]) car.tyre = q.starts[c.id]; car.cross[0] = car.pitlane ? R.cars.length * 0.28 + 4 : (car.grid - 1) * 0.28; car.used = [car.tyre]; car.wetUsed = !TYRES[car.tyre].slick; car.fuelLeft = R.laps * 1.5 + 0.5; car.soc = 70; car.ers = 'bal'; car.otArm = true;
+      const car = byId[c.id]; if (q.starts && q.starts[c.id]) car.tyre = q.starts[c.id]; else if (!c.tyre) car.tyre = guessStart(G, car);   // start tyres are secret on the grid: every simulated race draws what a team would likely pick
+      car.cross[0] = car.pitlane ? R.cars.length * 0.28 + 4 : (car.grid - 1) * 0.28; car.used = [car.tyre]; car.wetUsed = !TYRES[car.tyre].slick; car.fuelLeft = R.laps * 1.5 + 0.5; car.soc = 70; car.ers = 'bal'; car.otArm = true;
       if (!G.teams[car.ti].ghost && TYRES[car.tyre].slick) car.stintLen = firstStint(G, car, 0);
     }
     R.t = 0; for (const c of R.cars.filter(Boolean).sort((a, b) => a.grid - b.grid)) computeLap(G, c, 1);

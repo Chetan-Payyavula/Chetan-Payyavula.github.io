@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261227185140';
+const BUILD = '20261228145835';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -203,6 +203,7 @@ function broadcast() {
     // tows are a team secret: each friend only gets their own team's tow plan
     const liveFor = new Map();
     const livePart = (ti) => {
+      if (s.phase === 'prerace' && s.race) { if (!liveFor.has(ti)) liveFor.set(ti, { ...liveObj, race: hideStart(s.race, ti) }); return liveFor.get(ti); }
       if (!s.quali) return live;
       if (!liveFor.has(ti)) {
         const q = s.quali, tow = q.tow && q.tow[ti] ? { [ti]: q.tow[ti] } : {};
@@ -254,6 +255,8 @@ function broadcast() {
 // team-only radio are never sent, so a rival can't use it to read your strategy.
 const WALL_CAR = ['id', 'ti', 'di', 'code', 'name', 'pos', 'grid', 'lap', 'st', 's', 'e', 'p', 'pit', 'po', 'pst', 'bk', 'dnfT', 'dnfF', 'dnfCause', 'drs', 'ot', 'otAvail', 'pen', 'tyre', 'wear', 'w0', 'age', 'stops', 'sec', 'lsec', 'bsec', 'last', 'best', 'used', 'wetUsed', 'pitlane', 'gap', 'int', 'active', 'elim', 'leg', 'runs', 'drop', 'del', 'qgap', 'q', 'gridPen', 'damage', 'limp', 'dt', 'x'];
 const WALL_VIEW = ['ti', 'laps', 'lap', 't', 'speed', 'paused', 'countdown', 'over', 'lights', 'temp', 'sc', 'scCar', 'scFrom', 'vsc', 'kind', 'minStops', 'w', 'forecast', 'fastest', 'bsec', 'night', 'flag', 'brk', 'seg', 'segName', 'keep', 'segStart', 'len', 'qbsec', 'wprof'];
+// start tyres, fuel and engine parts are a team secret on the grid: until the lights go out everyone only gets their own
+const hideStart = (v, ti) => (v ? { ...v, cars: v.cars.map((c) => (c.ti === ti ? c : { ...c, tyre: null, fuel: null, comp: null, auto: null })) } : v);
 const pickKeys = (o, keys) => { const out = {}; for (const k of keys) if (o[k] !== undefined) out[k] = o[k]; return out; };
 // how fast each car really is here, as a pit wall would know it from practice: seconds a lap against the reference, tyre wear
 // per lap on mediums, racecraft, consistency, starts, wet skill, fitness, how quick its pit stops are, reliability. Rounded, and
@@ -276,7 +279,7 @@ function wallPart(s) {
   return { phase: s.phase, round: s.round, season: s.season, code: s.code, ps: s.ps, is26: (s.settings || {}).regs === '2026', gp: (TRACKS[s.calendar[s.round]] || {}).gp || '', rounds: s.calendar.length, rules: (s.meta || {}).rules || {},
     teams: s.teams.map((t) => ({ i: t.i, short: t.short, name: t.name, color: t.color, who: who(t), aero: t.aero, power: t.power, dr: t.drivers.map((d) => d.code) })),
     feed: (s.feed || []).filter((f) => f.to == null).slice(-24).map((f) => ({ id: f.id, txt: f.txt, k: f.k, lap: f.lap })),
-    race: wallView(s.race, s.race ? wallPerf(s.G || App.G) : null, (s.G || App.G || {}).race), quali: wallView(s.quali),
+    race: wallView(s.phase === 'prerace' ? hideStart(s.race, -1) : s.race, s.race ? wallPerf(s.G || App.G) : null, (s.G || App.G || {}).race), quali: wallView(s.quali),
     results: s.phase === 'results' && s.results ? { rows: (s.results.rows || []).slice(0, 22).map((x) => ({ code: x.code, pos: x.pos, dnf: !!x.dnf, pts: x.pts })) } : null };
 }
 function addWall(conn) {
@@ -1639,7 +1642,7 @@ function myCars() {
 const isHost = () => App.role === 'host';
 const ownerName = (t) => { const s = S(); return (t.owners || []).map((id) => s.players.find((p) => p.id === id)).filter(Boolean).map((p) => p.name).join(' & ') || null; };
 const driverOwner = (ti, di) => { const p = S().players.find((x) => x.team === ti && (x.car == null || x.car === di)); return p ? p.name : null; };
-function tyreDot(c, size = 18) { const T = TYRES[c]; return `<span class="tyre" style="--tc:${T.color};width:${size}px;height:${size}px;font-size:${size * 0.55}px" title="${T.name}">${c}</span>`; }
+function tyreDot(c, size = 18) { const T = TYRES[c] || { color: '#8a8a94', name: 'Secret until the lights go out' }; if (!TYRES[c]) c = '?'; return `<span class="tyre" style="--tc:${T.color};width:${size}px;height:${size}px;font-size:${size * 0.55}px" title="${T.name}">${c}</span>`; }
 const money = (m) => `$${(+m).toFixed(1)}M`;
 const clock = (sec) => { sec = Math.max(0, sec); const m = Math.floor(sec / 60), s = Math.floor(sec % 60); return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`; };
 function setHTML(el, html) { if (el && el.__h !== html) { el.innerHTML = html; el.__h = html; } }
@@ -2954,8 +2957,8 @@ function renderPrerace() {
     <section class="panel"><h4>RACE STRATEGY</h4><div class="gp">${esc(tr.gp)}</div><div class="cn">${esc(tr.name)} · ${v.laps} LAPS</div>
       <canvas id="premap" class="premap"></canvas>
       <div class="forecast">${forecastText(v.forecast)}</div>${objectivesHTML()}</section>
-    <section class="panel"><h4>STARTING GRID</h4>
-      <div class="gridlist">${v.cars.map((c) => { const t = s.teams[c.ti], own = driverOwner(c.ti, c.di); return `<div class="grow ${own ? 'human' : ''} ${mine.some((m) => m.id === c.id) ? 'me' : ''}"><span class="p">${c.pos}</span><i class="sw" style="background:${t.color}"></i><b>${c.code}</b><small>${own ? esc(own) : esc(t.short)}</small>${c.pitlane ? '<em class="penb">PIT LANE</em>' : c.gridPen ? `<em class="penb">+${c.gridPen} GRID</em>` : ''}<span class="qt">${c.pos === 1 && c.q != null ? Sim.fmtLap(c.q) : c.qgap != null ? (c.qgap < 0 ? '−' : '+') + Math.abs(c.qgap).toFixed(3) : 'NO TIME'}</span>${tyreDot(c.tyre, 16)}</div>`; }).join('')}</div></section>
+    <section class="panel"><h4>STARTING GRID <small>🔒 RIVAL TYRES ARE SECRET UNTIL LIGHTS OUT</small></h4>
+      <div class="gridlist">${v.cars.map((c) => { const t = s.teams[c.ti], own = driverOwner(c.ti, c.di); return `<div class="grow ${own ? 'human' : ''} ${mine.some((m) => m.id === c.id) ? 'me' : ''}"><span class="p">${c.pos}</span><i class="sw" style="background:${t.color}"></i><b>${c.code}</b><small>${own ? esc(own) : esc(t.short)}</small>${c.pitlane ? '<em class="penb">PIT LANE</em>' : c.gridPen ? `<em class="penb">+${c.gridPen} GRID</em>` : ''}<span class="qt">${c.pos === 1 && c.q != null ? Sim.fmtLap(c.q) : c.qgap != null ? (c.qgap < 0 ? '−' : '+') + Math.abs(c.qgap).toFixed(3) : 'NO TIME'}</span>${tyreDot(mine.some((m) => m.id === c.id) ? c.tyre : null, 16)}</div>`; }).join('')}</div></section>
     <section class="panel"><h4>${v.kind === 'sprint' ? 'SPRINT: ' : ''}START TYRES &amp; FUEL</h4>
       ${mine.length ? mine.sort((a, b) => a.pos - b.pos).map((c) => { const need = v.laps * 1.5, f = c.fuel ?? need + 0.5, diff = f - need; return `<div class="drv" style="--c:${s.teams[c.ti].color}"><b>P${c.pos} ${esc(c.name)} <small>OVR ${c.ovr}${c.home ? ' · 🏠 HOME' : ''}</small></b><div class="tyrebig">${Object.keys(TYRES).map((k) => `<button class="tb-${k} ${c.tyre === k ? 'on' : ''}" data-tyre="${k}" data-car="${c.id}" data-seat="${c.seat}">${k}</button>`).join('')}</div>
         ${c.comp && c.comp.w ? `<div class="kv"><span>POWER UNIT</span><b class="${c.comp.max >= 95 ? 'bad' : c.comp.max >= 75 ? 'gold' : ''}">MOST WORN PART ${c.comp.max}% · ${Sim.COMP_MODES[c.comp.mode].name.toUpperCase()} MODE${c.comp.power ? ` · ⚡ +${c.comp.power} POWER` : ''}${c.comp.risk > 0.02 ? ` · ${Math.round(c.comp.risk * 100)}% FAILURE RISK` : ''}</b></div>` : ''}

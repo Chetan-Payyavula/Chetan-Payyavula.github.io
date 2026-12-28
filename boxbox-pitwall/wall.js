@@ -97,6 +97,8 @@ const inDrs = (ti, fr) => { const f = ((fr % 1) + 1) % 1; return drsZones(ti).so
 
 const WALL_CAR = ['id', 'ti', 'di', 'code', 'name', 'pos', 'grid', 'lap', 'st', 's', 'e', 'p', 'pit', 'po', 'pst', 'bk', 'dnfT', 'dnfF', 'dnfCause', 'drs', 'ot', 'otAvail', 'pen', 'tyre', 'wear', 'w0', 'age', 'stops', 'sec', 'lsec', 'bsec', 'last', 'best', 'used', 'wetUsed', 'pitlane', 'gap', 'int', 'active', 'elim', 'leg', 'runs', 'drop', 'del', 'qgap', 'q', 'gridPen', 'damage', 'limp', 'dt', 'x'];
 const WALL_VIEW = ['ti', 'laps', 'lap', 't', 'speed', 'paused', 'countdown', 'over', 'lights', 'temp', 'sc', 'scCar', 'scFrom', 'vsc', 'kind', 'minStops', 'w', 'forecast', 'fastest', 'bsec', 'night', 'flag', 'brk', 'seg', 'segName', 'keep', 'segStart', 'len', 'qbsec', 'wprof'];
+// start tyres, fuel and engine parts are a team secret on the grid: until the lights go out everyone only gets their own
+const hideStart = (v, ti) => (v ? { ...v, cars: v.cars.map((c) => (c.ti === ti ? c : { ...c, tyre: null, fuel: null, comp: null, auto: null })) } : v);
 const pickKeys = (o, keys) => { const out = {}; for (const k of keys) if (o[k] !== undefined) out[k] = o[k]; return out; };
 // how fast each car really is here, as a pit wall would know it from practice: seconds a lap against the reference, tyre wear
 // per lap on mediums, racecraft, consistency, starts, wet skill, fitness, how quick its pit stops are, reliability. Rounded, and
@@ -119,7 +121,7 @@ function wallPart(s) {
   return { phase: s.phase, round: s.round, season: s.season, code: s.code, ps: s.ps, is26: (s.settings || {}).regs === '2026', gp: (TRACKS[s.calendar[s.round]] || {}).gp || '', rounds: s.calendar.length, rules: (s.meta || {}).rules || {},
     teams: s.teams.map((t) => ({ i: t.i, short: t.short, name: t.name, color: t.color, who: who(t), aero: t.aero, power: t.power, dr: t.drivers.map((d) => d.code) })),
     feed: (s.feed || []).filter((f) => f.to == null).slice(-24).map((f) => ({ id: f.id, txt: f.txt, k: f.k, lap: f.lap })),
-    race: wallView(s.race, s.race ? wallPerf(s.G || App.G) : null, (s.G || App.G || {}).race), quali: wallView(s.quali),
+    race: wallView(s.phase === 'prerace' ? hideStart(s.race, -1) : s.race, s.race ? wallPerf(s.G || App.G) : null, (s.G || App.G || {}).race), quali: wallView(s.quali),
     results: s.phase === 'results' && s.results ? { rows: (s.results.rows || []).slice(0, 22).map((x) => ({ code: x.code, pos: x.pos, dnf: !!x.dnf, pts: x.pts })) } : null };
 }
 
@@ -472,7 +474,7 @@ async function think(F, id) {
     const cd = await ask({ ...q, do: 'cands' }); if (cd.err) { A.simErr = cd.err; return; }
     const g0 = !pl.out && v0.lap && pl.grid && pl.grid.best.r.p.start === c.tyre && !c.stops ? { stops: pl.grid.best.r.p.stops } : null, p0 = pl.out ? pl.out.best.r.p : g0, prev = p0 && { p: p0, key: keyOf(p0) }, list = cd.cands; if (prev && valid(prev.p, c, v0) && prev.p.stops.every((s) => s.lap >= L) && !list[0].wet && !prev.p.wet && !list.some((p) => keyOf(p) === prev.key) && prev.p.stops.length + c.stops >= (v0.minStops || 0)) list.unshift(prev.p);
     const fast = Sim.speedOf(v0.speed) > 2.5, grid = !v0.lap, R = list.length === 1 ? [[grid ? 192 : 216, 1]] : grid ? [[36, 12], [60, 5, 1], [144, 4]] : fast ? [[48, 12], [96, 4]] : [[48, 14], [72, 5, 1], [192, 4]];
-    const show = (res, done) => { pl.out = { res, best: decide(res, L, prev), L, done, at: performance.now(), n: res.reduce((a, x) => a + x.acc.N, 0), sc: v0.sc, vsc: v0.vsc, wet: !!(v0.w > 0.12 || !'SMH'.includes(c.tyre)) }; };
+    const show = (res, done) => { pl.out = { res, best: decide(res, L, prev), L, done, at: performance.now(), n: res.reduce((a, x) => a + x.acc.N, 0), sc: v0.sc, vsc: v0.vsc, wet: !!(v0.w > 0.12 || (c.tyre && !'SMH'.includes(c.tyre))) }; };
     const res = await contest(q, list, R, live, (x) => { if (!pl.out || pl.out.stale) show(x, false); }); if (!live()) return; if (!res) return;
     show(res, true); pl.stamp = stamp;
     if (!grid && !v0.sc && !v0.vsc && !c.pit) {                             // how hard to drive: the engine races each way of driving from here to the next stop
@@ -652,7 +654,7 @@ function callHTML(F, c) {
   else if (c.pit) { h = 'BOXING THIS LAP'; sub = p.stops.length ? `Next stop ${planTxt(p, c, v)}` : p.wet ? 'Then follow the weather' : 'Then to the flag'; }
   else if (now) { h = `BOX THIS LAP FOR ${TN[nx.ty].toUpperCase()}`; sub = p.stops[1] ? `Then lap ${p.stops[1].lap} for ${TN[p.stops[1].ty]}` : p.wet ? 'Then follow the weather' : 'Then to the flag'; }
   else { h = 'STAY OUT'; sub = nx ? `Box ${planTxt(p, c, v)}` : o.wet ? 'Follow the weather: the call changes the lap it should' : 'To the flag on these tyres'; }
-  const fit = !v.lap && c.tyre !== p.start ? `<p class="warn">You have ${TN[c.tyre] || c.tyre} fitted. Change them on the grid screen.</p>` : '';
+  const fit = !v.lap && c.tyre && c.tyre !== p.start ? `<p class="warn">You have ${TN[c.tyre] || c.tyre} fitted. Change them on the grid screen.</p>` : '';
   const others = a.cars, mineT = others[c.id], win = Object.values(others).filter((x) => x.tn).map((x) => x.time / x.tn), best = Math.min(...win);
   return `<div class="call ${now ? 'box' : ''}"><div><h1>${h}</h1><h2>${sub}</h2><p><b class="${SURE[b.sure][1]}">${!v.lap || c.pit || o.L !== c.lap + 1 || !b.now || !b.wait ? '' : SURE[b.sure][0] + '. '}</b>${whyTxt(o, c, v, r)}</p>${fit}</div>
     <div class="exp"><div><small>EXPECTED FINISH</small><b>P${usual(a)}</b></div><div><small>${v.lap ? 'RACE TIME AT THE FLAG' : 'EXPECTED RACE TIME'}</small><b>${rt(timeOf(a))}</b></div><div><small>WIN</small><b>${pct(a.win / a.N)}</b></div><div><small>PODIUM</small><b>${pct(a.pod / a.N)}</b></div></div>
@@ -714,7 +716,7 @@ function everyoneHTML() {
   return `<table class="tt dr all"><tr><th>FINISH</th><th>DRIVER</th><th>${v.lap ? 'NOW' : 'GRID'}</th><th></th><th class="l bars">LIKELY STRATEGY</th><th>RACE TIME</th><th>GAP</th><th>WIN</th><th>PODIUM</th></tr>${rows.map(({ c, x, avg, t }, i) => {
     const from = v.lap ? c.pos : c.pitlane ? v.cars.length : c.grid, d = from - (i + 1), out = c.st === 'dnf', mp0 = own.includes(c.id) && (planOf(c.id) || {}).out, mp = mp0 && !mp0.best.r.p.wet ? mp0 : null, st = mp ? mp.best.r.p.stops : likely(c, x, v), p = { start: mp ? mp.best.r.p.start : c.tyre, stops: st };
     if (out) return `<tr class="off"><td>–</td><td class="drv" style="--c:${teamOf(c).color}">${esc(c.code)}</td><td colspan="7" class="l dim">OUT</td></tr>`;
-    return `<tr class="${mineCar(c) ? 'mine' : ''}" data-car="${c.id}"><td class="p">P${i + 1} <small>${avg.toFixed(1)}</small></td><td class="drv" style="--c:${teamOf(c).color}">${esc(c.code)}</td><td>${c.pitlane && !v.lap ? 'PIT' : 'P' + from}</td><td class="${d > 0 ? 'gr' : d < 0 ? 'rd' : 'dim'}">${d > 0 ? '▲' + d : d < 0 ? '▼' + -d : '='}</td><td class="l bars">${barOf(c, p, v)}</td><td>${rt(t)}</td><td>${i && t != null && t0 != null ? secs(t - t0) : ''}</td><td>${pct(x.win / x.n)}</td><td>${pct(x.pod / x.n)}</td></tr>`;
+    return `<tr class="${mineCar(c) ? 'mine' : ''}" data-car="${c.id}"><td class="p">P${i + 1} <small>${avg.toFixed(1)}</small></td><td class="drv" style="--c:${teamOf(c).color}">${esc(c.code)}</td><td>${c.pitlane && !v.lap ? 'PIT' : 'P' + from}</td><td class="${d > 0 ? 'gr' : d < 0 ? 'rd' : 'dim'}">${d > 0 ? '▲' + d : d < 0 ? '▼' + -d : '='}</td><td class="l bars">${!v.lap && !c.tyre && !mp ? '<span class="dim">🔒 secret until lights out</span>' : barOf(c, p, v)}</td><td>${rt(t)}</td><td>${i && t != null && t0 != null ? secs(t - t0) : ''}</td><td>${pct(x.win / x.n)}</td><td>${pct(x.pod / x.n)}</td></tr>`;
   }).join('')}</table><small class="hint">FINISH is the order by average place over ${src.best.r.acc.N} full races on your plan (small number: the average). Rivals' plans are what each team would most likely do. Your friends can always do something else, and it updates every lap when they do.</small>`;
 }
 function skyHTML(v) { const f = v.forecast || {}; return `<span class="${v.w > 0.15 ? 'bl' : ''}">TRACK <b>${v.w > 0.15 ? `${Math.round(v.w * 100)}% WET` : 'DRY'}</b></span><span>RAIN <b>${f.pct ?? 0}%</b>${f.pct >= 20 && f.around ? ` <small>~L${f.around}</small>` : ''}</span>${v.temp != null ? `<span>TEMP <b>${v.temp}°C</b></span>` : ''}`; }
