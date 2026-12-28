@@ -1553,13 +1553,12 @@ function sackPlayer(G, t) {
 }
 
 /* ---------------- ADUO: catch-up help for every car slower than the fastest one ---------------- */
-// Two windows: the 4 races after the British GP, and the last 7 races (round 20 on in a 26-race season). When a window opens every car is measured against the
-// fastest one, (aero + power) / 2, and gets 1 point of extra engine power for every point it is behind (up to 6). That is worth
-// about half the gap on an average track: more at Monza, hardly anything at Monaco. On no track can it make a car quicker than
-// the fastest car (aduoAt). The help is set when the window opens, so buying parts during it never costs you any of it.
+// Two windows: the 4 races after the British GP, and the last 7 races (round 20 on in a 26-race season). When a window opens every engine is measured against the
+// best one (power only, not the whole car) and gets back half of what it is missing (up to 3 points). It can never end up with more power than the best engine,
+// and on no track can it make a car quicker than the fastest car (aduoAt). The help is set when the window opens, so buying parts during it never costs you any of it.
 // In the last window the 3 slowest cars (and own-engine teams well down on power) also get cheaper, stronger power parts and a
 // bigger budget cap next season.
-const ADUO_MAX = 6, ADUO_MIN = 0.5;
+const ADUO_MAX = 6, ADUO_MIN = 0.5, ADUO_SHARE = 0.5;
 function aduoWindows(G) {
   const n = (G.calendar || []).length, w = [];
   if (n < 8) return w;
@@ -1572,8 +1571,9 @@ function aduoWindows(G) {
 }
 const carPts = (t) => (t.aero + t.power) / 2;
 function aduoGaps(G) {                                                   // what each team would get if a window opened now
-  const top = Math.max(...G.teams.map(carPts));
-  return G.teams.map((t) => { const gap = +(top - carPts(t)).toFixed(1); return { i: t.i, gap, b: gap < ADUO_MIN ? 0 : Math.min(ADUO_MAX, gap) }; });
+  // the engine against the best engine, and half of what's missing: a car that is only short of aero gets nothing for its engine, and nobody ends up with more power than the best one
+  const top = Math.max(...G.teams.map((t) => t.power)), car = Math.max(...G.teams.map(carPts));
+  return G.teams.map((t) => { const gap = +(top - t.power).toFixed(1); return { i: t.i, gap, car: +(car - carPts(t)).toFixed(1), b: gap < ADUO_MIN ? 0 : +(Math.min(ADUO_MAX, gap) * ADUO_SHARE).toFixed(1) }; });
 }
 // help with parts goes by where the car ranks today: nothing for the fastest, a bit for the 2nd, more for the 3rd, more again for the 4th, the most from 5th down
 const ADUO_RANK = { small: [0, 0.1, 0.2, 0.3, 0.4], big: [0, 0.2, 0.3, 0.5, 0.6], off: [0, 0.1, 0.15, 0.2, 0.25] };
@@ -1595,14 +1595,14 @@ function aduoCheck(G) {
   let extra = '';
   if (cur.w === 2 && G.aduoSeason !== G.season) {
     G.aduoSeason = G.season;
-    const slow = by.slice(-3).reverse().map((x) => G.teams[x.i]), bestPow = Math.max(...G.teams.map((t) => t.power));
+    const slow = g.slice().sort((a, b) => a.car - b.car).slice(-3).reverse().map((x) => G.teams[x.i]), bestPow = Math.max(...G.teams.map((t) => t.power));
     const help = [...slow, ...G.teams.filter((t) => t.ownEngine && bestPow - t.power >= 3 && !slow.includes(t))];
     G.capBoost = {};
     help.forEach((t, k) => { t.aduo = true; G.capBoost[t.i] = k < 3 ? [0.2, 0.15, 0.1][k] : 0.2; });
     extra = ` ${help.map((t) => t.name).join(', ')} also get power parts 40% cheaper and 25% stronger, and a bigger budget cap next season.`;
   }
-  G.news = [{ r: G.round + 1, gp: TRACKS[G.calendar[G.round]].gp, tag: 'ADUO', title: `ADUO opens for ${races} races: extra engine power for every car slower than the ${fast.name}`,
-    body: `Each car gets 1 point of power for every point it is behind the fastest car (up to ${ADUO_MAX}), about half the gap on an average track. Upgrades ordered in these races get help by where the car ranks that day: nothing for the fastest, a little for the 2nd (10% off), more for the 3rd (15%) and the 4th (20%), and the most from 5th down (25% off, and up to +0.6 extra from a part). ${list || 'Nobody is far enough behind to need it'}.${extra}`, at: Date.now() }, ...(G.news || [])].slice(0, 80);
+  G.news = [{ r: G.round + 1, gp: TRACKS[G.calendar[G.round]].gp, tag: 'ADUO', title: `ADUO opens for ${races} races: extra power for every engine weaker than the ${fast.name} one`,
+    body: `Each engine gets back half of what it is missing to the best one (up to +${ADUO_MAX * ADUO_SHARE}), so nobody ends up with more power than the best engine. Upgrades ordered in these races get help by where the car ranks that day: nothing for the fastest, a little for the 2nd (10% off), more for the 3rd (15%) and the 4th (20%), and the most from 5th down (25% off, and up to +0.6 extra from a part). ${list || 'Nobody is far enough behind to need it'}.${extra}`, at: Date.now() }, ...(G.news || [])].slice(0, 80);
   feed(G, `📐 ADUO is open for ${races} races: ${by.filter((x) => x.b > 0).map((x) => `${G.teams[x.i].short} +${x.b.toFixed(1)}`).join(' · ') || 'nobody needs it'}.`, 'sc');
 }
 // the extra power a team really has on this track: never enough to be quicker there than the quickest car without help
