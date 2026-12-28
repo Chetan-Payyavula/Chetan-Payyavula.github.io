@@ -3,7 +3,7 @@
 'use strict';
 const { TYRES, TRACKS, UPGRADES, SIM_RATE, LENGTHS, QSEG, TRAIN, SPEEDS, STAFF, STAFF_LV } = Sim;
 const PREFIX = 'boxbox-mgr-26-';
-const BUILD = '20261228222833';
+const BUILD = '20261228223117';
 // Browsers keep the game's files for up to 10 minutes. Ask the server which version is current (never cached)
 // and reload onto it if this copy is older, so every friend runs the same version as the host.
 function freshUrl(v) { const q = new URLSearchParams(location.search); q.set('v', v); return `${location.pathname}?${q}`; }
@@ -2987,7 +2987,7 @@ function renderPrerace() {
       <canvas id="premap" class="premap"></canvas>
       <div class="forecast">${forecastText(v.forecast)}</div>${objectivesHTML()}</section>
     <section class="panel"><h4>STARTING GRID <small>🔒 RIVAL TYRES ARE SECRET UNTIL LIGHTS OUT</small></h4>
-      <div class="gridlist">${v.cars.map((c) => { const t = s.teams[c.ti], own = driverOwner(c.ti, c.di); return `<div class="grow ${own ? 'human' : ''} ${mine.some((m) => m.id === c.id) ? 'me' : ''}"><span class="p">${c.pos}</span><i class="sw" style="background:${t.color}"></i><b>${c.code}</b><small>${own ? esc(own) : esc(t.short)}</small>${c.pitlane ? '<em class="penb">PIT LANE</em>' : c.gridPen ? `<em class="penb">+${c.gridPen} GRID</em>` : ''}<span class="qt">${c.pos === 1 && c.q != null ? Sim.fmtLap(c.q) : c.qgap != null ? (c.qgap < 0 ? '−' : '+') + Math.abs(c.qgap).toFixed(3) : 'NO TIME'}</span>${tyreDot(mine.some((m) => m.id === c.id) ? c.tyre : null, 16)}</div>`; }).join('')}</div></section>
+      <div class="gridlist">${v.cars.map((c) => { const t = s.teams[c.ti], own = driverOwner(c.ti, c.di); return `<div class="grow ${own ? 'human' : ''} ${mine.some((m) => m.id === c.id) ? 'me' : ''}"><span class="p">${c.pos}</span><i class="sw" style="background:${t.color}"></i><b>${c.code}</b>${c.pitlane ? '<em class="penb" style="white-space:nowrap" title="Starts from the pit lane">PIT LANE</em>' : c.gridPen ? `<em class="penb" style="white-space:nowrap" title="${c.gridPen}-place grid penalty">−${c.gridPen}</em>` : `<small>${own ? esc(own) : esc(t.short)}</small>`}<span class="qt">${c.pos === 1 && c.q != null ? Sim.fmtLap(c.q) : c.qgap != null ? (c.qgap < 0 ? '−' : '+') + Math.abs(c.qgap).toFixed(3) : 'NO TIME'}</span>${tyreDot(mine.some((m) => m.id === c.id) ? c.tyre : null, 16)}</div>`; }).join('')}</div></section>
     <section class="panel"><h4>${v.kind === 'sprint' ? 'SPRINT: ' : ''}START TYRES &amp; FUEL</h4>
       ${mine.length ? mine.sort((a, b) => a.pos - b.pos).map((c) => { const need = v.laps * 1.5, f = c.fuel ?? need + 0.5, diff = f - need; return `<div class="drv" style="--c:${s.teams[c.ti].color}"><b>P${c.pos} ${esc(c.name)} <small>OVR ${c.ovr}${c.home ? ' · 🏠 HOME' : ''}</small></b><div class="tyrebig">${Object.keys(TYRES).map((k) => `<button class="tb-${k} ${c.tyre === k ? 'on' : ''}" data-tyre="${k}" data-car="${c.id}" data-seat="${c.seat}">${k}</button>`).join('')}</div>
         ${c.comp && c.comp.w ? `<div class="kv"><span>POWER UNIT</span><b class="${c.comp.max >= 95 ? 'bad' : c.comp.max >= 75 ? 'gold' : ''}">MOST WORN PART ${c.comp.max}% · ${Sim.COMP_MODES[c.comp.mode].name.toUpperCase()} MODE${c.comp.power ? ` · ⚡ +${c.comp.power} POWER` : ''}${c.comp.risk > 0.02 ? ` · ${Math.round(c.comp.risk * 100)}% FAILURE RISK` : ''}</b></div>` : ''}
